@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MPL-2.0
+import Foundation
+
+/// A bad or unsupported file is never replaced implicitly by the store.
+public enum SessionStoreError: Error, Equatable, Sendable {
+  /// The on-disk schema is not supported by this version of Sight.
+  case unsupportedVersion(Int)
+  /// A snapshot could not be decoded or violated the session invariants.
+  case corruptSnapshot
+}
+
+/// The provenance of a restored window's state.
+public enum SessionLoad: Equatable, Sendable {
+  case empty
+  case restored(BrowserSession)
+  /// The primary was absent or corrupt. The result came from the previous valid snapshot.
+  case recovered(BrowserSession)
+}
+
+/// Serializes reads and atomic writes for one window directory within a process.
+/// Clients must use a single store per directory and must not edit its files concurrently.
+public actor SessionStore {
+  private struct Header: Decodable { let version: Int }
+
+  private struct Envelope: Codable {
+    let version: Int
+    let session: BrowserSession.Snapshot
+  }
+
+  private static let version = 1
+  private let directory: URL
+  private let primary: URL
+  private let backup: URL
+  private let write: @Sendable (Data, URL) throws -> Void
+
+  /// Creates a store for the given window directory; the directory is created on save.
+  public init(directory: URL) {
+    self.init(directory: directory, write: { try $0.write(to: $1, options: .atomic) })
+  }
+
+  init(directory: URL, write: @escaping @Sendable (Data, URL) throws -> Void) {
+    self.directory = directory
+    primary = directory.appendingPathComponent("session.json")
+    backup = directory.appendingPathComponent("session.previous.json")
+    self.write = write
+  }
+
+  /// Loads the primary, falling back to the last valid snapshot only for a missing or corrupt file.
+  /// Throws for unsupported schemas or I/O failures so callers do not replace the original.
+  public func load() throws -> SessionLoad {
+    let bytes = try read(primary)
+    if let bytes {
+      do {
+        return .restored(try decode(bytes))
+      } catch SessionStoreError.corruptSnapshot {
+        guard let previous = try read(backup) else { throw SessionStoreError.corruptSnapshot }
+        return .recovered(try decode(previous))
+      }
+    }
+    guard let previous = try read(backup) else { return .empty }
+    return .recovered(try decode(previous))
+  }
+
+  /// Saves only non-private metadata and keeps the preceding primary as a recovery snapshot.
+  /// If saving fails, the primary remains unchanged. A corrupt or unsupported primary is protected.
+  public func save(_ session: BrowserSession) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let bytes = try encoder.encode(
+      Envelope(version: Self.version, session: BrowserSession.Snapshot(session))
+    )
+    let existing = try read(primary)
+    if existing == bytes { return }
+    if let existing {
+      _ = try decode(existing)
+      try write(existing, backup)
+    } else if let previous = try read(backup) {
+      _ = try decode(previous)
+    }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try write(bytes, primary)
+  }
+
+  private func read(_ url: URL) throws -> Data? {
+    do {
+      return try Data(contentsOf: url)
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return nil
+    }
+  }
+
+  private func decode(_ bytes: Data) throws -> BrowserSession {
+    let decoder = JSONDecoder()
+    guard let header = try? decoder.decode(Header.self, from: bytes) else {
+      throw SessionStoreError.corruptSnapshot
+    }
+    guard header.version == Self.version else {
+      throw SessionStoreError.unsupportedVersion(header.version)
+    }
+    guard let snapshot = try? decoder.decode(Envelope.self, from: bytes) else {
+      throw SessionStoreError.corruptSnapshot
+    }
+    return try snapshot.session.restore()
+  }
+}
