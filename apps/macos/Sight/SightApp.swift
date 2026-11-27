@@ -44,12 +44,16 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut("t", modifiers: .command)
         .disabled(!browser.ready)
     }
-    CommandMenu("Browser") {
-      Button("Focus Address", action: browser.focusAddress)
-        .keyboardShortcut("l", modifiers: .command)
+    CommandGroup(replacing: .saveItem) {
       Button("Close Tab", action: browser.closeSelected)
         .keyboardShortcut("w", modifiers: .command)
         .disabled(!browser.ready)
+      Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
+        .keyboardShortcut("w", modifiers: [.command, .shift])
+    }
+    CommandMenu("Browser") {
+      Button("Focus Address", action: browser.focusAddress)
+        .keyboardShortcut("l", modifiers: .command)
       Button("Reopen Closed Tab", action: browser.reopenTab)
         .keyboardShortcut("t", modifiers: [.command, .shift])
         .disabled(!browser.session.canReopen)

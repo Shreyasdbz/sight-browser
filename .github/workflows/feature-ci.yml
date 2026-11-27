@@ -33,7 +33,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"
+          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/sight-ci.gitconfig"
+          git config --file "$GIT_CONFIG_GLOBAL" --add safe.directory "$GITHUB_WORKSPACE"
           swift test --package-path packages/sight-core --enable-code-coverage
           bin="$(swift build --package-path packages/sight-core --show-bin-path)"
           llvm-cov export --format=lcov "$bin/SightCorePackageTests.xctest" \

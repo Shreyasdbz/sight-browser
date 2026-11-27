@@ -84,7 +84,7 @@ final class BrowserJourneyTests: XCTestCase {
     assertAddress(second, in: app)
     visit("file:///etc/hosts", in: app)
     XCTAssertTrue(app.staticTexts["page-error"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.staticTexts["committed-origin"].label.contains("http://127.0.0.1:8765"))
+    assertCommittedOrigin("http://127.0.0.1:8765", in: app)
   }
 
   func testRedirectCommitsFinalAddressAndUntrustedTLSDoesNotReplaceIt() {
@@ -99,7 +99,7 @@ final class BrowserJourneyTests: XCTestCase {
     assertTab("Second Fixture", at: 0, in: app)
     visit("https://127.0.0.1:8766/index.html", in: app)
     XCTAssertTrue(app.staticTexts["page-error"].waitForExistence(timeout: 8))
-    XCTAssertTrue(app.staticTexts["committed-origin"].label.contains("http://127.0.0.1:8765"))
+    assertCommittedOrigin("http://127.0.0.1:8765", in: app)
   }
 
   private func visit(_ destination: String, in app: XCUIApplication) {
@@ -111,12 +111,33 @@ final class BrowserJourneyTests: XCTestCase {
     address.typeKey(.return, modifierFlags: [])
   }
 
-  private func assertTab(_ label: String, at index: Int, in app: XCUIApplication) {
+  private func assertTab(
+    _ label: String, at index: Int, in app: XCUIApplication, file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
     let tab = app.buttons["tab-\(index)"]
     let expectation = XCTNSPredicateExpectation(
-      predicate: NSPredicate(format: "exists == true AND label == %@", label), object: tab
+      predicate: NSPredicate { _, _ in
+        tab.exists && (tab.label == label || tab.value as? String == label)
+      }, object: nil
     )
-    XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+    let result = XCTWaiter.wait(for: [expectation], timeout: 10)
+    XCTAssertEqual(
+      result, .completed, "Expected \(label) at tab \(index): \(tab.debugDescription)",
+      file: file, line: line
+    )
+  }
+
+  private func assertCommittedOrigin(
+    _ expected: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let origin = app.staticTexts["committed-origin"]
+    XCTAssertTrue(
+      origin.exists
+        && (origin.label == "Committed origin: \(expected)"
+          || origin.value as? String == expected),
+      "Expected committed origin \(expected): \(origin.debugDescription)", file: file, line: line
+    )
   }
 
   private func assertAddress(_ expected: String, in app: XCUIApplication) {

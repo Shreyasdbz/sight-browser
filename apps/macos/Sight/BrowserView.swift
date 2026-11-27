@@ -67,6 +67,7 @@ struct BrowserView: View {
           selected ? Color.accentColor.opacity(0.22) : Color.clear, in: .rect(cornerRadius: 5))
     }
     .buttonStyle(.plain)
+    .accessibilityLabel(title)
     .accessibilityIdentifier("tab-\(index)")
     .accessibilityAddTraits(selected ? .isSelected : [])
     .contextMenu { Button("Close Tab") { browser.closeTab(tab.id) } }
