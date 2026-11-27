@@ -9,4 +9,6 @@ Sight is an early-stage open-source browser project for macOS. The goal is a qui
 
 **Status:** The first desktop development slice targets macOS 15.4+ on Apple silicon. It provides local navigation, keyboard tabs and session restore. There is no public installer, hosted sync service or deployed Railway project yet. See the [desktop test and profiling guide](docs/engineering/feature-1-session.md) for verification commands. `apps/ios` remains reserved; optional iCloud sync comes before hosted sync and the marketing site.
 
+All independently deployable products live under `apps/`. The [repository layout](docs/architecture/overview.md#repository-layout) reserves `apps/web-site` for the marketing site and `apps/service-sync` for the sync backend.
+
 Start with the [project docs](docs/README.md) and [contributor rules](AGENTS.md). The [Sight Browser GitHub Project](https://github.com/users/Shreyasdbz/projects/9) tracks delivery. Sight is licensed under the [Mozilla Public License 2.0](LICENSE).
