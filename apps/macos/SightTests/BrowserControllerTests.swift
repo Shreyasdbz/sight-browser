@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import Foundation
 import SightCore
+import WebKit
 import XCTest
 
 @testable import Sight
@@ -57,6 +58,42 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertEqual(browser.realizedPageCount, 0)
     XCTAssertEqual(browser.addressText, "unsubmitted search terms")
     XCTAssertNil(browser.status.committedURL)
+  }
+
+  @MainActor
+  func testSameDocumentNavigationUpdatesAddressAndPersistedSession() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SessionStore(directory: directory)
+    let browser = BrowserController(store: store)
+    await browser.start()
+    let origin = "http://127.0.0.1:8765"
+    browser.addressText = origin + "/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.session.tabs.first?.title == "First Fixture" }
+    XCTAssertTrue(loaded)
+    let page = try XCTUnwrap(browser.selectedPage)
+
+    _ = try await page.webView.evaluateJavaScript(
+      "history.pushState(null, '', '/changed?mode=fixture#bookmark'); true")
+
+    let updated = origin + "/changed?mode=fixture#bookmark"
+    let changed = await waitUntil { browser.addressText == updated }
+    XCTAssertTrue(changed)
+    XCTAssertEqual(browser.status.committedURL?.absoluteString, updated)
+    XCTAssertEqual(browser.origin, origin)
+    await browser.flush()
+    let persisted = try await store.load()
+    XCTAssertEqual(persisted, .restored(browser.session))
+  }
+
+  @MainActor
+  private func waitUntil(_ predicate: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(8)
+    while !predicate() && ContinuousClock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+    return predicate()
   }
 
   private func temporaryDirectory() -> URL {

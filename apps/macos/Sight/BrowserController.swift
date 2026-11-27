@@ -176,7 +176,8 @@ final class BrowserController {
     switch change {
     case .started:
       state = PageState(committedURL: state.committedURL, isLoading: true)
-    case .committed(let url, let title), .finished(let url, let title):
+    case .committed(let url, let title), .finished(let url, let title),
+      .sameDocument(let url, let title):
       state.committedURL = url
       if case .finished = change { state.isLoading = false }
       session.update(id, url: url, title: title)

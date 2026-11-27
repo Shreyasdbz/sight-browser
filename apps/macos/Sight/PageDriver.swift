@@ -9,6 +9,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     case started
     case committed(URL, String?)
     case finished(URL, String?)
+    case sameDocument(URL, String?)
     case titleChanged(URL, String?)
     case failed(String)
     case terminated
@@ -19,6 +20,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private(set) var committedURL: URL?
   private var activeNavigation: WKNavigation?
   private var titleObservation: NSKeyValueObservation?
+  private var urlObservation: NSKeyValueObservation?
 
   init(publish: @escaping (Change) -> Void) {
     self.publish = publish
@@ -30,6 +32,9 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     webView.uiDelegate = self
     titleObservation = webView.observe(\.title, options: [.new]) { [weak self] _, _ in
       Task { @MainActor in self?.publishCurrentTitle() }
+    }
+    urlObservation = webView.observe(\.url, options: [.new]) { [weak self] _, _ in
+      Task { @MainActor in self?.publishSameDocumentURL() }
     }
   }
 
@@ -105,6 +110,14 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private func publishCurrentTitle() {
     guard let url = committedURL, webView.url == url else { return }
     publish(.titleChanged(url, webView.title))
+  }
+
+  private func publishSameDocumentURL() {
+    guard let previous = committedURL, let url = webView.url, previous != url,
+      AddressIntent.allowsNavigation(to: url), webView.backForwardList.currentItem?.url == url
+    else { return }
+    committedURL = url
+    publish(.sameDocument(url, webView.title))
   }
 
   private func report(_ error: Error, navigation: WKNavigation?) {
