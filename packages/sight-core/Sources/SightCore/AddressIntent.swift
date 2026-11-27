@@ -31,6 +31,8 @@ public enum AddressIntent: Equatable, Sendable {
       search.scheme = "https"
       search.host = "duckduckgo.com"
       search.queryItems = [URLQueryItem(name: "q", value: input)]
+      search.percentEncodedQuery = search.percentEncodedQuery?.replacingOccurrences(
+        of: "+", with: "%2B")
       self = search.url.map(Self.search) ?? .blocked
     }
   }

@@ -23,7 +23,9 @@ func refusesNonWebAndAmbiguousCredentialAddresses(_ input: String) {
   #expect(AddressIntent(text: input) == .blocked)
 }
 
-@Test(arguments: ["several search terms", "book", "x & y? café", "hello @ world"])
+@Test(arguments: [
+  "several search terms", "book", "x & y? café", "hello @ world", "C++", "C++ & x=%+1/?# café",
+])
 func encodesSearchTextOnlyAsQuery(_ input: String) throws {
   guard case .search(let target) = AddressIntent(text: input) else {
     Issue.record("Expected search intent")
@@ -35,4 +37,7 @@ func encodesSearchTextOnlyAsQuery(_ input: String) throws {
     URLComponents(url: target, resolvingAgainstBaseURL: false)?.queryItems == [
       URLQueryItem(name: "q", value: input)
     ])
+  let encoded = try #require(
+    URLComponents(url: target, resolvingAgainstBaseURL: false)?.percentEncodedQuery)
+  #expect(encoded.replacingOccurrences(of: "+", with: " ").removingPercentEncoding == "q=\(input)")
 }
