@@ -145,6 +145,7 @@ final class BrowserController {
 
   func reload() {
     guard let id = session.selectedID else { return }
+    if selectedPage?.retryProvisionalNavigation() == true { return }
     if let page = pages[id], page.committedURL != nil {
       page.webView.reload()
     } else if let url = session.tabs.first(where: { $0.id == id })?.url {

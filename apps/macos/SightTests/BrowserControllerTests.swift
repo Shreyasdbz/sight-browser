@@ -127,6 +127,31 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testRetryLoadsTheProvisionalFailureWithoutReplacingTheCommittedPage() async throws {
+    let first = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    let untrusted = try XCTUnwrap(URL(string: "https://127.0.0.1:8766/index.html"))
+    var finished = false
+    var failures = 0
+    let page = PageDriver { change in
+      if case .finished = change { finished = true }
+      if case .failed = change { failures += 1 }
+    }
+    page.open(first)
+    let loaded = await waitUntil { finished }
+    XCTAssertTrue(loaded)
+
+    page.open(untrusted)
+    let failed = await waitUntil { failures == 1 }
+    XCTAssertTrue(failed)
+    XCTAssertEqual(page.committedURL, first)
+
+    XCTAssertTrue(page.retryProvisionalNavigation())
+    let retried = await waitUntil { failures == 2 }
+    XCTAssertTrue(retried)
+    XCTAssertEqual(page.committedURL, first)
+  }
+
+  @MainActor
   private func waitUntil(_ predicate: () -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + .seconds(8)
     while !predicate() && ContinuousClock.now < deadline {

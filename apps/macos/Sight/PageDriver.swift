@@ -19,6 +19,8 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private let publish: (Change) -> Void
   private(set) var committedURL: URL?
   private var activeNavigation: WKNavigation?
+  private var explicitLoad: (navigation: WKNavigation, url: URL)?
+  private var failedProvisionalURL: URL?
   private var titleObservation: NSKeyValueObservation?
   private var urlObservation: NSKeyValueObservation?
 
@@ -43,7 +45,16 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       publish(.failed("Only HTTP and HTTPS pages can be opened."))
       return
     }
-    activeNavigation = webView.load(URLRequest(url: url))
+    failedProvisionalURL = nil
+    let navigation = webView.load(URLRequest(url: url))
+    activeNavigation = navigation
+    explicitLoad = navigation.map { ($0, url) }
+  }
+
+  func retryProvisionalNavigation() -> Bool {
+    guard let url = failedProvisionalURL else { return false }
+    open(url)
+    return true
   }
 
   func webView(
@@ -75,6 +86,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    failedProvisionalURL = nil
     activeNavigation = navigation
     publish(.started)
   }
@@ -87,6 +99,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard navigation == activeNavigation, let url = committedURL else { return }
+    explicitLoad = nil
     publish(.finished(url, webView.title))
   }
 
@@ -94,16 +107,18 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
   ) {
-    report(error, navigation: navigation)
+    report(error, navigation: navigation, provisional: true)
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-    report(error, navigation: navigation)
+    report(error, navigation: navigation, provisional: false)
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     committedURL = nil
     activeNavigation = nil
+    explicitLoad = nil
+    failedProvisionalURL = nil
     publish(.terminated)
   }
 
@@ -117,14 +132,28 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       AddressIntent.allowsNavigation(to: url), webView.backForwardList.currentItem?.url == url
     else { return }
     committedURL = url
+    failedProvisionalURL = nil
     publish(.sameDocument(url, webView.title))
   }
 
-  private func report(_ error: Error, navigation: WKNavigation?) {
+  private func report(_ error: Error, navigation: WKNavigation?, provisional: Bool) {
     guard navigation == activeNavigation else { return }
     activeNavigation = nil
-    if (error as NSError).code != NSURLErrorCancelled {
-      publish(.failed("The page could not load. Check the address or try reloading."))
+    let requestedURL = explicitLoad.flatMap { $0.navigation == navigation ? $0.url : nil }
+    explicitLoad = nil
+    let error = error as NSError
+    guard error.code != NSURLErrorCancelled else { return }
+    if provisional {
+      let url =
+        error.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        ?? (error.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap {
+          URL(string: $0)
+        }
+        ?? requestedURL
+      if let url, AddressIntent.allowsNavigation(to: url) {
+        failedProvisionalURL = url
+      }
     }
+    publish(.failed("The page could not load. Check the address or try reloading."))
   }
 }
