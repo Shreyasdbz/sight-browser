@@ -44,6 +44,21 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertNotNil(browser.status.error)
   }
 
+  @MainActor
+  func testReloadDoesNotSubmitAnAddressDraftInAnEmptyTab() async {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(store: SessionStore(directory: directory))
+    await browser.start()
+    browser.addressText = "unsubmitted search terms"
+
+    browser.reload()
+
+    XCTAssertEqual(browser.realizedPageCount, 0)
+    XCTAssertEqual(browser.addressText, "unsubmitted search terms")
+    XCTAssertNil(browser.status.committedURL)
+  }
+
   private func temporaryDirectory() -> URL {
     FileManager.default.temporaryDirectory.appendingPathComponent(
       UUID().uuidString, isDirectory: true)

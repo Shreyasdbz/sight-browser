@@ -144,8 +144,6 @@ final class BrowserController {
       page.webView.reload()
     } else if let url = session.tabs.first(where: { $0.id == id })?.url {
       realize(id).open(url)
-    } else {
-      submitAddress()
     }
   }
 
