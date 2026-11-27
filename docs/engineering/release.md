@@ -15,4 +15,4 @@
 - Before production: version builds/config, pin the runtime, validate health/readiness and domain/TLS in staging, establish resource limits, budgets and alert ownership, run smoke and rollback drills. If storing state, validate migration reversibility/forward recovery, backups and restore; collect redacted structured metrics only. Production promotion follows approval and checks, not automatic first deploy.
 - Local app state, export, and optional service shutdown must be tested independently. Website and sync may be fully deployed to Railway; the native app is installed on the user’s Mac, not hosted there.
 
-**Current state:** The maintainer confirmed the account token works for Railway project listing. There is no Sight infrastructure or app to deploy, and no provisioning is approved. Confirm the target workspace and billing policy before creating resources.
+**Current state:** The maintainer confirmed the account token works for Railway project listing. There is no Sight infrastructure or approved deployment. Confirm the target workspace and billing policy before creating resources.
