@@ -17,6 +17,7 @@ final class BrowserController {
   private static let signposter = OSSignposter(
     subsystem: "com.sightbrowser.Sight", category: "Session")
   private let store: SessionStore
+  private let saveSession: (BrowserSession) async throws -> Void
   private(set) var session = BrowserSession()
   private(set) var ready = false
   private(set) var sessionWarning: String?
@@ -28,8 +29,12 @@ final class BrowserController {
   private var pages: [UUID: PageDriver] = [:]
   private var pageState: [UUID: PageState] = [:]
 
-  init(store: SessionStore? = nil) {
-    self.store = store ?? SessionStore(directory: Self.sessionDirectory())
+  init(
+    store: SessionStore? = nil, saveSession: ((BrowserSession) async throws -> Void)? = nil
+  ) {
+    let store = store ?? SessionStore(directory: Self.sessionDirectory())
+    self.store = store
+    self.saveSession = saveSession ?? { try await store.save($0) }
   }
 
   var selectedPage: PageDriver? { session.selectedID.flatMap { pages[$0] } }
@@ -152,8 +157,13 @@ final class BrowserController {
     if let id = session.selectedID { pageState[id, default: PageState()].isLoading = false }
   }
 
-  /// Lets the application complete the last queued atomic save before clean termination.
-  func flush() async { await pendingWrite?.value }
+  /// Drains the save queue, including snapshots submitted while waiting on a write.
+  func flush() async {
+    while let write = pendingWrite {
+      await write.value
+      if pendingWrite == write { return }
+    }
+  }
 
   private func revealSelection() {
     guard let tab = session.tabs.first(where: { $0.id == session.selectedID }) else { return }
@@ -203,10 +213,10 @@ final class BrowserController {
     guard allowsWrites else { return }
     let snapshot = session
     let previous = pendingWrite
-    pendingWrite = Task { [weak self, store] in
+    pendingWrite = Task { [weak self, saveSession] in
       await previous?.value
       do {
-        try await store.save(snapshot)
+        try await saveSession(snapshot)
       } catch {
         self?.sessionWarning =
           "Sight could not save this session. Your previous snapshot was preserved."

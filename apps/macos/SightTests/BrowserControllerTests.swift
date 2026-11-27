@@ -94,6 +94,39 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testFlushWaitsForASnapshotQueuedDuringAnEarlierWrite() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SessionStore(directory: directory)
+    let permits = AsyncStream<Void>.makeStream()
+    let secondWriteStarted = expectation(description: "Second write started")
+    let flushReturnedEarly = expectation(description: "Flush returned before the second write")
+    flushReturnedEarly.isInverted = true
+    let browser = BrowserController(store: store) { snapshot in
+      if snapshot.tabs.count == 3 { secondWriteStarted.fulfill() }
+      var iterator = permits.stream.makeAsyncIterator()
+      _ = await iterator.next()
+      try await store.save(snapshot)
+    }
+    await browser.start()
+    browser.openTab()
+
+    let enqueue = Task { @MainActor in
+      browser.openTab()
+      permits.continuation.yield(())
+      await fulfillment(of: [secondWriteStarted], timeout: 5)
+      await fulfillment(of: [flushReturnedEarly], timeout: 0.2)
+      permits.continuation.yield(())
+    }
+    await browser.flush()
+    let saved = try await store.load()
+    if saved != .restored(browser.session) { flushReturnedEarly.fulfill() }
+    await enqueue.value
+    permits.continuation.finish()
+    XCTAssertEqual(saved, .restored(browser.session))
+  }
+
+  @MainActor
   private func waitUntil(_ predicate: () -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + .seconds(8)
     while !predicate() && ContinuousClock.now < deadline {
