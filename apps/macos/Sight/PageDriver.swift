@@ -3,8 +3,9 @@ import SightCore
 import WebKit
 
 /// Tracks the main frame separately from WebKit's aggregate loading indicator.
-/// A requested load can become provisional or stay in the same document; only a
-/// matching commit may replace the URL during a provisional load. URL observations
+/// Requests hold retry metadata but do not start or replace the active main-frame
+/// load until WebKit sends a provisional callback. Only a matching commit may
+/// replace the URL during a provisional load. URL observations
 /// for other changes are checked against the rendered main frame, not subresources
 /// or the history cursor. Retry targets never replace the last committed URL.
 @MainActor
@@ -22,6 +23,13 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private enum Target {
     case address(URL)
     case history(WKBackForwardListItem)
+
+    var url: URL {
+      switch self {
+      case .address(let url): url
+      case .history(let item): item.url
+      }
+    }
   }
 
   private struct Attempt {
@@ -31,22 +39,15 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   private enum Phase {
     case idle
-    case requested(Attempt)
     case provisional(Attempt)
     case committed(WKNavigation?)
-
-    var attempt: Attempt? {
-      switch self {
-      case .requested(let attempt), .provisional(let attempt): attempt
-      case .idle, .committed: nil
-      }
-    }
   }
 
   let webView: WKWebView
   private let publish: (Change) -> Void
   private(set) var committedURL: URL?
   private var phase = Phase.idle
+  private var requested: Attempt?
   private var stoppedNavigation: WKNavigation?
   private var retryTarget: Target?
   private var titleObservation: NSKeyValueObservation?
@@ -88,7 +89,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private func begin(_ navigation: WKNavigation?, target: Target?) {
     guard let navigation else { return }
     retryTarget = nil
-    phase = .requested(Attempt(navigation: navigation, target: target))
+    requested = Attempt(navigation: navigation, target: target)
   }
 
   func goBack() {
@@ -118,11 +119,18 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   func stop() {
-    if let attempt = phase.attempt {
+    let attempt: Attempt?
+    switch phase {
+    case .provisional(let active): attempt = active
+    case .idle: attempt = requested
+    case .committed: attempt = nil
+    }
+    if let attempt {
       stoppedNavigation = attempt.navigation
       retryTarget = attempt.target
     }
     phase = .idle
+    requested = nil
     webView.stopLoading()
     publishSameDocumentURL()
   }
@@ -157,8 +165,9 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     if let stoppedNavigation, stoppedNavigation == navigation { return }
-    if let requested = phase.attempt?.navigation, requested != navigation { return }
-    let target = phase.attempt?.target ?? webView.url.flatMap(addressTarget)
+    let matched = requested.flatMap { $0.navigation == navigation ? $0 : nil }
+    let target = matched?.target ?? webView.url.flatMap(addressTarget)
+    requested = nil
     retryTarget = nil
     phase = .provisional(Attempt(navigation: navigation, target: target))
     publish(.started)
@@ -174,7 +183,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-    guard let attempt = phase.attempt, navigation == attempt.navigation,
+    guard case .provisional(let attempt) = phase, navigation == attempt.navigation,
       let url = webView.url, AddressIntent.allowsNavigation(to: url)
     else { return }
     phase = .committed(navigation)
@@ -198,8 +207,16 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       self.stoppedNavigation = nil
       return
     }
-    guard let attempt = phase.attempt, navigation == attempt.navigation else { return }
-    phase = .idle
+    let attempt: Attempt
+    if case .provisional(let active) = phase, active.navigation == navigation {
+      attempt = active
+      phase = .idle
+    } else if let requested, requested.navigation == navigation {
+      attempt = requested
+      self.requested = nil
+    } else {
+      return
+    }
     if (error as NSError).code != NSURLErrorCancelled {
       retryTarget = retryDestination(for: error, attempt: attempt)
       publishFailure()
@@ -217,6 +234,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     committedURL = nil
     phase = .idle
+    requested = nil
     stoppedNavigation = nil
     retryTarget = nil
     publish(.terminated)
@@ -237,7 +255,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       guard let self, !isMainFrameProvisional, webView.url == url, committedURL != url,
         let actual = (try? result.get()) as? String, URL(string: actual) == url
       else { return }
-      if case .requested = phase { phase = .idle }
+      if requested?.target?.url == url { requested = nil }
       committedURL = url
       retryTarget = nil
       publish(.sameDocument(url, webView.title))

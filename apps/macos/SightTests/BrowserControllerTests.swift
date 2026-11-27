@@ -149,6 +149,39 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testIdenticalURLHistoryTraversalDoesNotBlockTheNextPage() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SessionStore(directory: directory)
+    let browser = BrowserController(store: store)
+    await browser.start()
+    let url = "http://127.0.0.1:8765/index.html"
+    browser.addressText = url
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.session.tabs.first?.title == "First Fixture" }
+    XCTAssertTrue(loaded)
+    let page = try XCTUnwrap(browser.selectedPage)
+    _ = try await page.webView.evaluateJavaScript("history.pushState(1, '', location.href); true")
+    let added = await waitUntil { page.webView.backForwardList.backItem?.url.absoluteString == url }
+    XCTAssertTrue(added)
+
+    browser.goBack()
+    let traversed = await waitUntil {
+      page.webView.backForwardList.forwardItem?.url.absoluteString == url
+    }
+    XCTAssertTrue(traversed)
+    XCTAssertEqual(browser.addressText, url)
+    _ = try await page.webView.evaluateJavaScript("document.querySelector('a').click(); true")
+
+    let second = "http://127.0.0.1:8765/second.html"
+    let navigated = await waitUntil { browser.status.committedURL?.absoluteString == second }
+    XCTAssertTrue(navigated)
+    await browser.flush()
+    let saved = try await store.load()
+    XCTAssertEqual(saved, .restored(browser.session))
+  }
+
+  @MainActor
   func testSameDocumentLinkUpdatesTheSessionWhileAnIframeLoads() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -174,7 +207,12 @@ final class BrowserControllerTests: XCTestCase {
     await browser.flush()
     let saved = try await store.load()
     XCTAssertEqual(saved, .restored(browser.session))
-    browser.stop()
+
+    browser.goBack()
+    let returned = await waitUntil { browser.addressText == url }
+    XCTAssertTrue(returned)
+    let finished = await waitUntil { !browser.status.isLoading }
+    XCTAssertTrue(finished)
   }
 
   @MainActor
