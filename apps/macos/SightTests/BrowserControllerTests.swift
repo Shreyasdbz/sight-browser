@@ -149,6 +149,50 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testDirectionalBackMatchesWebKitForAutomaticHistoryEntries() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(store: SessionStore(directory: directory))
+    await browser.start()
+    let first = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    let automatic = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/history-without-gesture"))
+    let reference = WKWebView()
+    reference.load(URLRequest(url: first))
+    let referenceLoaded = await waitUntil { reference.title == "First Fixture" }
+    XCTAssertTrue(referenceLoaded)
+    reference.load(URLRequest(url: automatic))
+    let referenceEntry = await waitUntil {
+      reference.backForwardList.backItem?.url == automatic && !reference.isLoading
+    }
+    XCTAssertTrue(referenceEntry)
+    XCTAssertNotNil(reference.goBack())
+    let referenceReturned = await waitUntil {
+      reference.backForwardList.forwardItem != nil && !reference.isLoading
+    }
+    XCTAssertTrue(referenceReturned)
+    let destination = try XCTUnwrap(reference.backForwardList.currentItem?.url)
+
+    browser.addressText = first.absoluteString
+    XCTAssertTrue(browser.submitAddress())
+    let firstLoaded = await waitUntil { browser.session.tabs.first?.title == "First Fixture" }
+    XCTAssertTrue(firstLoaded)
+    browser.addressText = automatic.absoluteString
+    XCTAssertTrue(browser.submitAddress())
+    let page = try XCTUnwrap(browser.selectedPage)
+    let automaticEntry = await waitUntil {
+      browser.status.committedURL?.absoluteString == automatic.absoluteString + "?automatic"
+        && page.webView.backForwardList.backItem?.url == automatic
+    }
+    XCTAssertTrue(automaticEntry)
+
+    browser.goBack()
+
+    let returned = await waitUntil { browser.status.committedURL == destination }
+    XCTAssertTrue(returned)
+    await browser.flush()
+  }
+
+  @MainActor
   func testIdenticalURLHistoryTraversalDoesNotBlockTheNextPage() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -208,6 +252,7 @@ final class BrowserControllerTests: XCTestCase {
     let saved = try await store.load()
     XCTAssertEqual(saved, .restored(browser.session))
 
+    XCTAssertTrue(browser.status.isLoading)
     browser.goBack()
     let returned = await waitUntil { browser.addressText == url }
     XCTAssertTrue(returned)

@@ -20,14 +20,21 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     case terminated
   }
 
+  private enum Direction {
+    case back
+    case forward
+  }
+
   private enum Target {
     case address(URL)
     case history(WKBackForwardListItem)
+    case directionalHistory(Direction, from: WKBackForwardListItem)
 
-    var url: URL {
+    var url: URL? {
       switch self {
       case .address(let url): url
       case .history(let item): item.url
+      case .directionalHistory: nil
       }
     }
   }
@@ -92,14 +99,20 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     requested = Attempt(navigation: navigation, target: target)
   }
 
-  func goBack() {
-    guard let item = webView.backForwardList.backItem else { return }
-    traverse(to: item)
-  }
+  func goBack() { traverse(.back) }
 
-  func goForward() {
-    guard let item = webView.backForwardList.forwardItem else { return }
-    traverse(to: item)
+  func goForward() { traverse(.forward) }
+
+  private func traverse(_ direction: Direction) {
+    let history = webView.backForwardList
+    guard let origin = history.currentItem else { return }
+    let candidates = direction == .back ? history.backList : history.forwardList
+    let navigation = direction == .back ? webView.goBack() : webView.goForward()
+    guard let navigation else { return }
+    let matching = candidates.filter { $0.url == webView.url }
+    let target: Target =
+      matching.count == 1 ? .history(matching[0]) : .directionalHistory(direction, from: origin)
+    begin(navigation, target: target)
   }
 
   private func traverse(to item: WKBackForwardListItem) {
@@ -110,6 +123,8 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     switch retryTarget {
     case .address(let url): open(url)
     case .history(let item): traverse(to: item)
+    case .directionalHistory(let direction, let origin):
+      if webView.backForwardList.currentItem === origin { traverse(direction) }
     case nil:
       guard let committedURL else { return false }
       let target = webView.backForwardList.currentItem.map(Target.history) ?? .address(committedURL)
@@ -120,10 +135,10 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   func stop() {
     let attempt: Attempt?
-    switch phase {
-    case .provisional(let active): attempt = active
-    case .idle: attempt = requested
-    case .committed: attempt = nil
+    if case .provisional(let active) = phase {
+      attempt = active
+    } else {
+      attempt = requested
     }
     if let attempt {
       stoppedNavigation = attempt.navigation
@@ -263,7 +278,10 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   private func retryDestination(for error: Error, attempt: Attempt) -> Target? {
-    if case .history = attempt.target { return attempt.target }
+    switch attempt.target {
+    case .history, .directionalHistory: return attempt.target
+    case .address, nil: break
+    }
     let error = error as NSError
     let url =
       error.userInfo[NSURLErrorFailingURLErrorKey] as? URL

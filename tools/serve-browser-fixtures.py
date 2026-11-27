@@ -37,6 +37,11 @@ class Handler(SimpleHTTPRequestHandler):
                 b"<title>Slow Frame Host</title><a href='#place'>Jump</a>"
                 b"<h1 id='place'>Destination</h1><iframe src='/slow-frame'></iframe>"
             )
+        elif self.path == "/history-without-gesture":
+            self.send_html(
+                b"<title>Automatic History</title>"
+                b"<script>history.pushState(null, '', '?automatic');</script>"
+            )
         elif self.path == "/slow-frame":
             sleep(4)
             self.send_html(b"<title>Slow Frame</title>")

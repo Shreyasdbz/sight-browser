@@ -26,3 +26,4 @@ This policy applies as each feature lands. For each change test the nearest publ
 
 - `BrowserControllerTests.testReloadDoesNotSubmitAnAddressDraftInAnEmptyTab` covers Reload with an unsubmitted address on a blank tab. The original behavior realized a WebKit view and sent the address. Native verification on macOS 26.6.2 (25G83) exercises Cmd-R and the Reload button with an unsubmitted draft.
 - `BrowserJourneyTests.testKeyboardTabsAndRecoveryAfterWindowCloseForcedExitAndQuit` checks the selected address and order after each relaunch, including a separate clean Cmd-Q cycle.
+- `BrowserControllerTests` covers same-document URL persistence, identical-URL history before a new link, fragment Back during loading, and WebKit's directional Back behavior for history added without a gesture. The slow history fixture checks that Stop keeps the committed session URL and that retry preserves Forward.
