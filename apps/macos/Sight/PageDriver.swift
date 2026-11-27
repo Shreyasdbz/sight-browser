@@ -128,7 +128,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   private func publishSameDocumentURL() {
-    guard let previous = committedURL, let url = webView.url, previous != url,
+    guard !webView.isLoading, let previous = committedURL, let url = webView.url, previous != url,
       AddressIntent.allowsNavigation(to: url), webView.backForwardList.currentItem?.url == url
     else { return }
     committedURL = url

@@ -6,11 +6,15 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import ssl
-from threading import Thread
+from threading import Lock, Thread
+from time import sleep
 
 
 class Handler(SimpleHTTPRequestHandler):
     """Handle explicitly scoped redirects before falling back to static fixtures."""
+
+    history_requests = set()
+    history_lock = Lock()
 
     def do_GET(self):
         """Serve a fixture or redirect to the second fixture."""
@@ -19,8 +23,30 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Location", "/second.html")
             self.send_header("Content-Length", "0")
             self.end_headers()
+        elif self.path.startswith("/slow-history?"):
+            with self.history_lock:
+                repeat = self.path in self.history_requests
+                self.history_requests.add(self.path)
+            if repeat:
+                sleep(4)
+            self.send_html(b"<title>History Fixture</title><iframe src='/slow-frame'></iframe>")
+        elif self.path == "/slow-frame":
+            sleep(4)
+            self.send_html(b"<title>Slow Frame</title>")
         else:
             super().do_GET()
+
+    def send_html(self, body):
+        """Send an uncached fixture response."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except BrokenPipeError:
+            pass
 
 
 def main():
