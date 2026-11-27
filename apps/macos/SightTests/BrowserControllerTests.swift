@@ -226,6 +226,59 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testReloadAfterStoppingACompletedFragmentTraversalWithDuplicateEntries() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(store: SessionStore(directory: directory))
+    await browser.start()
+    let url = "http://127.0.0.1:8765/slow-with-frame"
+    browser.addressText = url
+    XCTAssertTrue(browser.submitAddress())
+    let page = try XCTUnwrap(browser.selectedPage)
+    guard await waitUntil({ browser.session.tabs.first?.title == "Slow Frame Host" }) else {
+      return XCTFail("Expected the main document while its iframe loads")
+    }
+    _ = try await page.webView.evaluateJavaScript(
+      """
+      window.beforeReload = true;
+      history.pushState(1, '', '#place');
+      history.pushState(2, '', '#middle');
+      history.pushState(3, '', '#place');
+      history.pushState(4, '', '#after');
+      true;
+      """)
+    guard await waitUntil({ browser.addressText == url + "#after" }) else {
+      return XCTFail("Expected the last fragment before traversing Back")
+    }
+    let history = page.webView.backForwardList
+    XCTAssertEqual(history.backList.filter { $0.url.absoluteString == url + "#place" }.count, 2)
+    let destination = try XCTUnwrap(history.backItem)
+    browser.goBack()
+    guard
+      await waitUntil({
+        history.currentItem === destination && browser.addressText == url + "#place"
+      })
+    else {
+      return XCTFail("Expected Back to reach the most recent duplicate")
+    }
+    XCTAssertTrue(browser.status.isLoading)
+    XCTAssertFalse(page.isMainFrameProvisional)
+    browser.stop()
+    browser.reload()
+
+    let reloading = await waitUntil { browser.status.isLoading }
+    XCTAssertTrue(reloading)
+    let finished = await waitUntil { !browser.status.isLoading && !page.webView.isLoading }
+    XCTAssertTrue(finished)
+    let replaced = try await page.webView.evaluateJavaScript("window.beforeReload === undefined")
+    XCTAssertEqual(replaced as? Bool, true)
+    XCTAssertEqual(browser.addressText, url + "#place")
+    XCTAssertEqual(history.currentItem, destination)
+    XCTAssertEqual(history.forwardItem?.url.absoluteString, url + "#after")
+    await browser.flush()
+  }
+
+  @MainActor
   func testSameDocumentLinkUpdatesTheSessionWhileAnIframeLoads() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -93,44 +93,50 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     begin(webView.load(request), target: request.url.map(Target.address))
   }
 
-  private func begin(_ navigation: WKNavigation?, target: Target?) {
-    guard let navigation else { return }
+  @discardableResult
+  private func begin(_ navigation: WKNavigation?, target: Target?) -> Bool {
+    guard let navigation else { return false }
     retryTarget = nil
     requested = Attempt(navigation: navigation, target: target)
+    return true
   }
 
   func goBack() { traverse(.back) }
 
   func goForward() { traverse(.forward) }
 
-  private func traverse(_ direction: Direction) {
+  @discardableResult
+  private func traverse(_ direction: Direction) -> Bool {
     let history = webView.backForwardList
-    guard let origin = history.currentItem else { return }
+    guard let origin = history.currentItem else { return false }
     let candidates = direction == .back ? history.backList : history.forwardList
     let navigation = direction == .back ? webView.goBack() : webView.goForward()
-    guard let navigation else { return }
+    guard let navigation else { return false }
     let matching = candidates.filter { $0.url == webView.url }
     let target: Target =
       matching.count == 1 ? .history(matching[0]) : .directionalHistory(direction, from: origin)
-    begin(navigation, target: target)
+    return begin(navigation, target: target)
   }
 
-  private func traverse(to item: WKBackForwardListItem) {
-    begin(webView.go(to: item), target: .history(item))
-  }
-
+  /// Retries unfinished navigation or reloads the current document.
   func reload() -> Bool {
+    let currentItem = webView.backForwardList.currentItem
     switch retryTarget {
-    case .address(let url): open(url)
-    case .history(let item): traverse(to: item)
+    case .address(let url):
+      open(url)
+      return true
+    case .history(let item):
+      if begin(webView.go(to: item), target: .history(item)) { return true }
     case .directionalHistory(let direction, let origin):
-      if webView.backForwardList.currentItem === origin { traverse(direction) }
+      if currentItem === origin, traverse(direction) { return true }
     case nil:
-      guard let committedURL else { return false }
-      let target = webView.backForwardList.currentItem.map(Target.history) ?? .address(committedURL)
-      begin(webView.reload(), target: target)
+      break
     }
-    return true
+
+    // A same-document traversal can move the cursor while the document is still loading.
+    guard let committedURL else { return false }
+    let target = currentItem.map(Target.history) ?? .address(committedURL)
+    return begin(webView.reload(), target: target)
   }
 
   func stop() {
