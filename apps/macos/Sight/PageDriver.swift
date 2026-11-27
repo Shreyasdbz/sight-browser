@@ -9,6 +9,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     case started
     case committed(URL, String?)
     case finished(URL, String?)
+    case titleChanged(URL, String?)
     case failed(String)
     case terminated
   }
@@ -17,6 +18,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private let publish: (Change) -> Void
   private(set) var committedURL: URL?
   private var activeNavigation: WKNavigation?
+  private var titleObservation: NSKeyValueObservation?
 
   init(publish: @escaping (Change) -> Void) {
     self.publish = publish
@@ -26,6 +28,9 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     super.init()
     webView.navigationDelegate = self
     webView.uiDelegate = self
+    titleObservation = webView.observe(\.title, options: [.new]) { [weak self] _, _ in
+      Task { @MainActor in self?.publishCurrentTitle() }
+    }
   }
 
   func open(_ url: URL) {
@@ -95,6 +100,11 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     committedURL = nil
     activeNavigation = nil
     publish(.terminated)
+  }
+
+  private func publishCurrentTitle() {
+    guard let url = committedURL, webView.url == url else { return }
+    publish(.titleChanged(url, webView.title))
   }
 
   private func report(_ error: Error, navigation: WKNavigation?) {

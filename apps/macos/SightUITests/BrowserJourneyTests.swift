@@ -132,10 +132,10 @@ final class BrowserJourneyTests: XCTestCase {
     _ expected: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
   ) {
     let origin = app.staticTexts["committed-origin"]
+    let accessibleOrigin = "Committed origin: \(expected)"
     XCTAssertTrue(
       origin.exists
-        && (origin.label == "Committed origin: \(expected)"
-          || origin.value as? String == expected),
+        && (origin.label == accessibleOrigin || origin.value as? String == accessibleOrigin),
       "Expected committed origin \(expected): \(origin.debugDescription)", file: file, line: line
     )
   }

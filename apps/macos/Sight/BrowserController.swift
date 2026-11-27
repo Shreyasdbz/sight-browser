@@ -184,6 +184,13 @@ final class BrowserController {
       session.update(id, url: url, title: title)
       if session.selectedID == id, !addressIsFocused { addressText = url.absoluteString }
       save()
+    case .titleChanged(let url, let title):
+      guard state.committedURL == url,
+        let tab = session.tabs.first(where: { $0.id == id }), tab.title != title
+      else { return }
+      session.update(id, url: url, title: title)
+      save()
+      return
     case .failed(let message):
       state.isLoading = false
       state.error = message

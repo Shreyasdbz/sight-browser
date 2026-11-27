@@ -67,4 +67,8 @@ jobs:
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8765/ > /dev/null
           xcodebuild -project apps/macos/Sight.xcodeproj -scheme Sight \
             -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/SightBuild" CODE_SIGNING_ALLOWED=NO test
+            -derivedDataPath "$RUNNER_TEMP/SightBuild" CODE_SIGNING_ALLOWED=NO test || {
+              status=$?
+              cat "$RUNNER_TEMP/sight-fixtures.log"
+              exit "$status"
+            }
