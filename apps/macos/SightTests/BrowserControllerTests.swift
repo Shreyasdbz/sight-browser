@@ -103,7 +103,7 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
-  func testProvisionalHistoryNavigationDoesNotReplaceThePersistedPage() async throws {
+  func testProvisionalHistoryKeepsTheSavedPageAndRetryKeepsForwardHistory() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = SessionStore(directory: directory)
@@ -137,6 +137,15 @@ final class BrowserControllerTests: XCTestCase {
     guard case .restored(let session) = saved else { return XCTFail("Expected a saved session") }
     XCTAssertEqual(session.tabs.first?.url?.absoluteString, second)
     browser.stop()
+
+    browser.reload()
+    let retried = await waitUntil { browser.status.committedURL?.absoluteString == slow }
+    XCTAssertTrue(retried)
+    XCTAssertTrue(page.webView.canGoForward)
+    browser.goForward()
+    let wentForward = await waitUntil { browser.status.committedURL?.absoluteString == second }
+    XCTAssertTrue(wentForward)
+    await browser.flush()
   }
 
   @MainActor
@@ -220,7 +229,7 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertTrue(failed)
     XCTAssertEqual(page.committedURL, first)
 
-    XCTAssertTrue(page.retryProvisionalNavigation())
+    XCTAssertTrue(page.reload())
     let retried = await waitUntil { failures == 2 }
     XCTAssertTrue(retried)
     XCTAssertEqual(page.committedURL, first)

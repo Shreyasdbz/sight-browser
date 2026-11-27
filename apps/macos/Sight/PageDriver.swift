@@ -91,9 +91,29 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     phase = .requested(Attempt(navigation: navigation, target: target))
   }
 
-  func retryProvisionalNavigation() -> Bool {
-    guard case .address(let url) = retryTarget else { return false }
-    open(url)
+  func goBack() {
+    guard let item = webView.backForwardList.backItem else { return }
+    traverse(to: item)
+  }
+
+  func goForward() {
+    guard let item = webView.backForwardList.forwardItem else { return }
+    traverse(to: item)
+  }
+
+  private func traverse(to item: WKBackForwardListItem) {
+    begin(webView.go(to: item), target: .history(item))
+  }
+
+  func reload() -> Bool {
+    switch retryTarget {
+    case .address(let url): open(url)
+    case .history(let item): traverse(to: item)
+    case nil:
+      guard let committedURL else { return false }
+      let target = webView.backForwardList.currentItem.map(Target.history) ?? .address(committedURL)
+      begin(webView.reload(), target: target)
+    }
     return true
   }
 
