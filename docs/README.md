@@ -9,4 +9,4 @@ Use this directory for decisions, contracts, research, and release criteria. Use
 | Architecture | [System and repository boundaries](architecture/overview.md) · [Architecture decisions](adr/README.md) |
 | Engineering | [Code and documentation](engineering/standards.md) · [Tests, evaluation and CI](engineering/quality.md) · [Distribution and Railway release](engineering/release.md) |
 
-This is a proposed foundation. Measurements, platform capabilities and release readiness must be validated before they are advertised.
+This is the project foundation; ADRs distinguish accepted decisions from open proposals. Measurements, platform capabilities and release readiness must be validated before they are advertised.

@@ -1,6 +1,6 @@
 # Architecture decision records
 
-All records here are proposed foundations; nothing is implemented or verified by an ADR alone. Amend a record while its assumptions are being verified or supersede it with a new numbered decision once adopted.
+Records state whether the decision is accepted or proposed. Acceptance settles direction, not implementation or feasibility. Supersede accepted decisions with a new numbered ADR if the direction changes.
 
 1. [System WebKit](0001-engine.md)
 2. [Native macOS shell](0002-ui.md)
@@ -9,3 +9,4 @@ All records here are proposed foundations; nothing is implemented or verified by
 5. [Local MCP and opt-in AI](0005-mcp.md)
 6. [Repository boundaries](0006-layout.md)
 7. [Railway services](0007-railway.md)
+8. [MPL-2.0 licensing](0008-license.md)

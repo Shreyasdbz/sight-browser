@@ -2,7 +2,7 @@
 
 **Sight is a quiet Mac browser that remembers your workspace without making you depend on a service.** Arc supplies durable organization, Search the minimal chrome, Dia the ability to ask about exactly what is in front of you. Ordinary browsing must feel familiar before anyone learns Spaces, agent tools or customization.
 
-Desktop is the implementation priority. Defer native Apple account, signing and mobile implementation until separately approved; design portable data and tests now. The later iPhone app should be developed in lockstep with desktop once started: same workspace semantics, portable data and shared acceptance fixtures. No Windows/Linux product in this plan.
+Desktop is the implementation priority: macOS 15.4+ on Apple silicon only. Defer native Apple account, signing and mobile implementation until separately approved; design portable data and tests now. The later iPhone app should be developed in lockstep with desktop once started: same workspace semantics, portable data and shared acceptance fixtures. No Intel Mac, Windows or Linux product in this plan.
 
 ## Target feature set
 
@@ -15,8 +15,8 @@ Tiers describe intended scope, not what exists today. See [roadmap](roadmap.md) 
 | Core | Workspace | Spaces with stable IDs and obvious selection; pins and nested folders/pinned groups, stable home URL, close vs unpin, move across Spaces, bookmark/history search and export/import. | Same Spaces/pins/groups structure, ordering, undo and export format. |
 | Core | Browser safety | Profile isolation and private windows; clear site data; TLS/error/permission UX; limits on popups and external protocol dispatch. No AI or account required. | Isolated data and explicit clear actions; OS-specific permission prompts. |
 | Core | Everyday utility | Safe downloads, file selection, find-in-page, basic PDF/print, zoom, reader/system sharing, native accessibility and settings. | Downloads/share and accessibility; adapt print/zoom to OS. |
-| Core | Compatibility | Built-in Chrome Web Store install of a documented MV3 subset; site grants, update/disable/uninstall, compatibility matrix. Evaluate passkeys, OS autofill, password managers, media, DRM and PiP before claims. | Keep permission semantics portable; verify supported extensions/password flows separately before promising parity. |
-| Product minimum | Continuity | Optional user-iCloud sync, local fallback, device list, status and recovery; replicate workspace metadata and share device tabs. Optional hosted alternative after cost/security gate. | Same synced state and conflict behavior; handoff via shared sanitized tab references. |
+| Core | Compatibility | Built-in Chrome Web Store install of a documented MV3 subset, including the [must-have launch extensions](../adr/0003-extensions.md#must-have-launch-extensions); site grants, update/disable/uninstall and compatibility matrix. Evaluate passkeys, OS autofill, media, DRM and PiP before claims. | Keep permission semantics portable; verify supported extensions/password flows separately before promising parity. |
+| Product minimum | Continuity | Optional user-iCloud sync, local fallback, device list, status and recovery; replicate workspace metadata and share device tabs. Hosted sync is deferred to the later Railway phase with the marketing site, behind separate cost and security gates. | Same synced state and conflict behavior; handoff via shared sanitized tab references. |
 | Product minimum | Developer control | Built-in local MCP opt-in for bounded inspection; page/console and Web Inspector as supported; test-fixture persona evals. Safe scoped actions only after policy review. | Same accept/revoke concept if feasible; no promise of background server or desktop dev tool equivalence. |
 | Product minimum | User AI | Invoke on a selected page or tabs, preview what is sent, cite URLs, cancel; reversible saved workflows and local/bring-your-own-provider options evaluated later. | Same explicit context and consent; touch-first presentation. |
 | Later | Power browsing | Split view, Peek, tab switcher/search, theming, user-configurable shortcuts, optional time/rules-based archiving, profile-specific settings, focused work modes. | Platform-specific UI; preserve workspace and data behaviors. |
@@ -43,7 +43,7 @@ Tiers describe intended scope, not what exists today. See [roadmap](roadmap.md) 
 
 | Decision | Input needed |
 | --- | --- |
-| Public release identity | Maintainer selects license; check name collisions, domain and bundle ID before investing in distribution assets. Do not copy competitor trademarks, artwork, or onboarding copy. |
-| Mac support floor and CPU targets | Validate macOS 15.4 minimum and current OS; decide whether Intel builds have a maintainer and test machine. |
-| “Chrome extensions” release bar | Ask which real extensions are must-haves and test those versions; document the supported set and gaps in public. |
-| Service scope and mobile start | Confirm whether iCloud-first and a Railway website/status service meet minimum scope, or whether hosted sync is required for it; set hosted budget and choose a mobile/Apple integration milestone. |
+| Public release identity | Check name collisions, domain and bundle ID before investing in distribution assets. Do not copy competitor trademarks, artwork, or onboarding copy. [MPL-2.0 is settled](../adr/0008-license.md). |
+| macOS release evidence | Validate macOS 15.4 and the current supported OS with arm64 builds; confirm the signing and distribution setup. |
+| Chrome extension feasibility | Validate the Store distribution path and the [must-have workflows](../adr/0003-extensions.md#must-have-launch-extensions); document versions, gaps and blockers. |
+| Hosted budget and mobile start | Set budget and workspace before Railway provisioning; choose a later mobile/Apple integration milestone. |

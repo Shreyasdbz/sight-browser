@@ -1,6 +1,6 @@
 # Platform feasibility and spike gates
 
-Treat documented API availability, Safari behavior, and behavior inside Sight as three different things. The release matrix needs real signed builds on the minimum and current macOS builds, not only a Safari or Playwright run.
+Treat documented API availability, Safari behavior, and behavior inside Sight as three different things. The release matrix needs real signed arm64 builds on macOS 15.4 and the current supported macOS, not only a Safari or Playwright run.
 
 | Surface | What is known | What blocks release |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ Orion and [Search](search.md) show feasibility for subsets. Ship a compatibility
 
 1. Use a no-extension profile with a fixture site as the negative control; record the engine/OS/app build and permission defaults.
 2. Verify packaging and install/update independently of runtime. Fixtures should include corrupted signatures, expanded permissions, an incompatible required API, and a package update interrupted before commit. No network call should be needed for deterministic validation fixtures.
-3. Exercise fresh launch, second tab, cross-origin navigation, worker idle/wake, app restart, disabling and private browsing. Compare the same fixtures in Chrome; include a policy-reviewed real extension sample for content blocking, popup/storage, and the user’s nominated must-haves.
+3. Exercise fresh launch, second tab, cross-origin navigation, worker idle/wake, app restart, disabling and private browsing. Compare the same fixtures in Chrome; include the [must-have launch extensions](../adr/0003-extensions.md#must-have-launch-extensions) after Store and vendor policy review.
 4. Record whether a failure is in the package source, runtime API, site behavior, host policy, or UI. Do not classify untested extensions as working. Decide whether a narrow compatible set meets the product requirement before locking the engine.
 
 ## Sync and developer control

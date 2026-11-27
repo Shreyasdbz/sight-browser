@@ -1,19 +1,19 @@
 # System architecture
 
-Sight’s first deliverable is a macOS desktop client, not a web UI hosted on Railway. Use Swift for a portable domain/store package and native SwiftUI/AppKit around system WebKit for the desktop shell, subject to platform feasibility and maintainer approval. Defer Apple account/entitlement work and iPhone builds. Keep core model tests free of WebKit so the Linux workflow can make progress without disguising platform gaps.
+Sight’s first deliverable is a native SwiftUI/AppKit desktop client using system WebKit on Apple silicon and macOS 15.4+. Defer Apple account/entitlement work and iPhone builds. The portable Swift core omits WebKit and UI so Linux can validate shared behavior without disguising platform gaps.
 
-## Proposed layout
+## Repository layout
 
 | Path | Owns |
 | --- | --- |
-| `apps/browser-desktop/` | macOS entry point; app/window orchestration, native UI, WebKit adapter, platform service bindings, macOS test target. Name follows the existing repo and isolates the platform behind a desktop boundary. |
-| `apps/browser-mobile/` | Reserved, no production implementation yet. Later iPhone shell shares the domain and contracts, not window or responder code. |
-| `packages/browser-core/` | Portable Swift package: tab/workspace state, navigation intent parsing, repository protocols and versioned interchange types. Add modules only when their boundaries are used. |
-| `apps/web-site/`, `apps/sync-service/` | Suggested future Railway website and gated sync ingress; no dependency from desktop local flows. |
-| `testing/` | Cross-surface fixtures, deterministic persona tasks and harness documentation; colocate unit suites with their modules. |
+| `apps/macos/` | Current app target: native shell, windowing, WebKit adapter, platform bindings and macOS XCTest. Owns its Xcode project and shared schemes when implemented. |
+| `apps/ios/` | Reserved for the later iPhone target, its own project and mobile UI tests. Shares core contracts, not native chrome. |
+| `packages/sight-core/` | Standalone SwiftPM package for `SightCore`: tab/workspace state, navigation intent parsing, repository protocols and versioned interchange. Linux-testable; no AppKit, SwiftUI or WebKit imports. |
+| `apps/web/`, `services/sync/` | Future Railway marketing site and independently gated hosted sync ingress. Not scaffolded or dependencies of the app. |
+| `testing/`, `tools/` | Cross-surface fixtures and persona evals; add shared tooling only as needed. Colocate unit tests with their package and platform tests with their app. |
 | `infra/`, `media/`, `docs/` | Deployment/runbooks, approved design assets, decisions and product planning respectively. |
 
-No JavaScript root tool is required for Swift. Leave placeholder `package.json` and `turbo.json` alone until there's a concrete JS workspace need. Avoid a third macOS-specific app directory; revisit naming if a second desktop implementation is actually scheduled.
+See the [layout ADR](../adr/0006-layout.md) for why each app owns its project and why shared UI/WebKit modules are deferred until real reuse. There is no root JavaScript or SwiftPM workspace.
 
 ## Runtime seams and data flow
 
@@ -25,6 +25,6 @@ No JavaScript root tool is required for Swift. Leave placeholder `package.json` 
 
 ## Development and platform gates
 
-On Linux run portable `swift test`, deterministic fixtures and docs/contract checks as these targets land. No macOS GUI build or signing on Linux. Use pinned GitHub Actions [macOS runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) for the actual Xcode build and XCTest smoke suite. Test minimum and current macOS using entitled test builds on dedicated Macs if hosted runner images do not cover the minimum OS, interactive accessibility, two-device iCloud or drift-sensitive performance. Do not confuse a Playwright WebKit site test with Sight’s integration test.
+On Linux run `swift test --package-path packages/sight-core`, deterministic fixtures and docs/contract checks once the package lands. No macOS GUI build or signing on Linux. Use pinned Apple silicon GitHub Actions [macOS runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) for actual Xcode builds and XCTest smoke. Approved macOS Devin sessions complement CI for Apple-specific implementation and interactive testing. Use suitable entitled builds and hardware when the runner images do not cover the minimum OS, two-device iCloud or drift-sensitive performance. Do not confuse a Playwright WebKit site test with Sight’s integration test.
 
 See the [ADR index](../adr/README.md), [platform feasibility gates](../research/platform.md) and [engineering checks](../engineering/quality.md).
