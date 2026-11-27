@@ -116,10 +116,10 @@ final class BrowserControllerTests: XCTestCase {
     browser.addressText = slow
     XCTAssertTrue(browser.submitAddress())
     let page = try XCTUnwrap(browser.selectedPage)
-    let frameLoading = await waitUntil {
+    let mainDocumentStreaming = await waitUntil {
       browser.status.committedURL?.absoluteString == slow && page.webView.isLoading
     }
-    XCTAssertTrue(frameLoading)
+    XCTAssertTrue(mainDocumentStreaming)
     browser.addressText = second
     XCTAssertTrue(browser.submitAddress())
     let moved = await waitUntil {
@@ -128,16 +128,43 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertTrue(moved)
 
     browser.goBack()
-    let traversalIsProvisional = await waitUntil {
-      page.webView.url?.absoluteString == slow && page.webView.isLoading
-        && page.webView.backForwardList.currentItem?.url.absoluteString == slow
+    guard await waitUntil({ page.isMainFrameProvisional }) else {
+      return XCTFail("Expected history to request an uncached main document")
     }
-    XCTAssertTrue(traversalIsProvisional)
     await browser.flush()
     XCTAssertEqual(browser.status.committedURL?.absoluteString, second)
     let saved = try await store.load()
     guard case .restored(let session) = saved else { return XCTFail("Expected a saved session") }
     XCTAssertEqual(session.tabs.first?.url?.absoluteString, second)
+    browser.stop()
+  }
+
+  @MainActor
+  func testSameDocumentLinkUpdatesTheSessionWhileAnIframeLoads() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SessionStore(directory: directory)
+    let browser = BrowserController(store: store)
+    await browser.start()
+    let url = "http://127.0.0.1:8765/slow-with-frame"
+    browser.addressText = url
+    XCTAssertTrue(browser.submitAddress())
+    let page = try XCTUnwrap(browser.selectedPage)
+    let iframeLoading = await waitUntil {
+      browser.session.tabs.first?.title == "Slow Frame Host" && page.webView.isLoading
+    }
+    XCTAssertTrue(iframeLoading)
+
+    _ = try await page.webView.evaluateJavaScript("document.querySelector('a').click(); true")
+
+    let updated = await waitUntil { browser.addressText == url + "#place" }
+    XCTAssertTrue(updated)
+    XCTAssertTrue(page.webView.isLoading)
+    XCTAssertFalse(page.isMainFrameProvisional)
+    XCTAssertEqual(browser.status.committedURL?.absoluteString, url + "#place")
+    await browser.flush()
+    let saved = try await store.load()
+    XCTAssertEqual(saved, .restored(browser.session))
     browser.stop()
   }
 

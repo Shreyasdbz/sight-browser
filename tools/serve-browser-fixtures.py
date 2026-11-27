@@ -29,22 +29,36 @@ class Handler(SimpleHTTPRequestHandler):
                 self.history_requests.add(self.path)
             if repeat:
                 sleep(4)
-            self.send_html(b"<title>History Fixture</title><iframe src='/slow-frame'></iframe>")
+                self.send_html(b"<title>History Fixture</title>")
+            else:
+                self.send_html(b"<title>History Fixture</title><h1>History fixture</h1>", stream=True)
+        elif self.path == "/slow-with-frame":
+            self.send_html(
+                b"<title>Slow Frame Host</title><a href='#place'>Jump</a>"
+                b"<h1 id='place'>Destination</h1><iframe src='/slow-frame'></iframe>"
+            )
         elif self.path == "/slow-frame":
             sleep(4)
             self.send_html(b"<title>Slow Frame</title>")
         else:
             super().do_GET()
 
-    def send_html(self, body):
+    def send_html(self, body, stream=False):
         """Send an uncached fixture response."""
+        tail = b"</html>" if stream else b""
+        if stream:
+            body += b" " * 4096
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(len(body) + len(tail)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         try:
             self.wfile.write(body)
+            if stream:
+                self.wfile.flush()
+                sleep(6)
+                self.wfile.write(tail)
         except BrokenPipeError:
             pass
 

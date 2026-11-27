@@ -2,7 +2,11 @@
 import SightCore
 import WebKit
 
-/// Owns one tab's page and translates WebKit policy and navigation events for the shell.
+/// Tracks the main frame separately from WebKit's aggregate loading indicator.
+/// A requested load can become provisional or stay in the same document; only a
+/// matching commit may replace the URL during a provisional load. URL observations
+/// for other changes are checked against the rendered main frame, not subresources
+/// or the history cursor. Retry targets never replace the last committed URL.
 @MainActor
 final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   enum Change {
@@ -15,15 +19,43 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     case terminated
   }
 
+  private enum Target {
+    case address(URL)
+    case history(WKBackForwardListItem)
+  }
+
+  private struct Attempt {
+    let navigation: WKNavigation?
+    let target: Target?
+  }
+
+  private enum Phase {
+    case idle
+    case requested(Attempt)
+    case provisional(Attempt)
+    case committed(WKNavigation?)
+
+    var attempt: Attempt? {
+      switch self {
+      case .requested(let attempt), .provisional(let attempt): attempt
+      case .idle, .committed: nil
+      }
+    }
+  }
+
   let webView: WKWebView
   private let publish: (Change) -> Void
   private(set) var committedURL: URL?
-  private var activeNavigation: WKNavigation?
-  private var explicitLoad: (navigation: WKNavigation, url: URL)?
-  private var retryURL: URL?
+  private var phase = Phase.idle
+  private var stoppedNavigation: WKNavigation?
+  private var retryTarget: Target?
   private var titleObservation: NSKeyValueObservation?
   private var urlObservation: NSKeyValueObservation?
-  private var loadingObservation: NSKeyValueObservation?
+
+  var isMainFrameProvisional: Bool {
+    if case .provisional = phase { return true }
+    return false
+  }
 
   init(publish: @escaping (Change) -> Void) {
     self.publish = publish
@@ -39,9 +71,6 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     urlObservation = webView.observe(\.url, options: [.new]) { [weak self] _, _ in
       Task { @MainActor in self?.publishSameDocumentURL() }
     }
-    loadingObservation = webView.observe(\.isLoading, options: [.new]) { [weak self] _, _ in
-      Task { @MainActor in self?.publishSameDocumentURL() }
-    }
   }
 
   func open(_ url: URL) {
@@ -49,25 +78,33 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       publish(.failed("Only HTTP and HTTPS pages can be opened."))
       return
     }
-    retryURL = nil
-    let navigation = webView.load(URLRequest(url: url))
-    activeNavigation = navigation
-    explicitLoad = navigation.map { ($0, url) }
+    load(URLRequest(url: url))
+  }
+
+  private func load(_ request: URLRequest) {
+    begin(webView.load(request), target: request.url.map(Target.address))
+  }
+
+  private func begin(_ navigation: WKNavigation?, target: Target?) {
+    guard let navigation else { return }
+    retryTarget = nil
+    phase = .requested(Attempt(navigation: navigation, target: target))
   }
 
   func retryProvisionalNavigation() -> Bool {
-    guard let url = retryURL else { return false }
+    guard case .address(let url) = retryTarget else { return false }
     open(url)
     return true
   }
 
   func stop() {
-    if webView.isLoading, let url = webView.url, url != committedURL,
-      AddressIntent.allowsNavigation(to: url)
-    {
-      retryURL = url
+    if let attempt = phase.attempt {
+      stoppedNavigation = attempt.navigation
+      retryTarget = attempt.target
     }
+    phase = .idle
     webView.stopLoading()
+    publishSameDocumentURL()
   }
 
   func webView(
@@ -93,80 +130,114 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     if navigationAction.targetFrame == nil, navigationAction.navigationType == .linkActivated,
       let url = navigationAction.request.url, AddressIntent.allowsNavigation(to: url)
     {
-      activeNavigation = webView.load(navigationAction.request)
+      load(navigationAction.request)
     }
     return nil
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-    retryURL = nil
-    activeNavigation = navigation
+    if let stoppedNavigation, stoppedNavigation == navigation { return }
+    if let requested = phase.attempt?.navigation, requested != navigation { return }
+    let target = phase.attempt?.target ?? webView.url.flatMap(addressTarget)
+    retryTarget = nil
+    phase = .provisional(Attempt(navigation: navigation, target: target))
     publish(.started)
   }
 
+  func webView(
+    _ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!
+  ) {
+    guard case .provisional(let attempt) = phase, attempt.navigation == navigation,
+      case .address = attempt.target, let url = webView.url, let target = addressTarget(url)
+    else { return }
+    phase = .provisional(Attempt(navigation: navigation, target: target))
+  }
+
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-    guard navigation == activeNavigation, let url = webView.url else { return }
+    guard let attempt = phase.attempt, navigation == attempt.navigation,
+      let url = webView.url, AddressIntent.allowsNavigation(to: url)
+    else { return }
+    phase = .committed(navigation)
     committedURL = url
     publish(.committed(url, webView.title))
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    guard navigation == activeNavigation, let url = committedURL else { return }
-    explicitLoad = nil
+    guard case .committed(let active) = phase, navigation == active, let url = committedURL
+    else { return }
+    phase = .idle
     publish(.finished(url, webView.title))
+    publishSameDocumentURL()
   }
 
   func webView(
     _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
   ) {
-    report(error, navigation: navigation, provisional: true)
+    if let stoppedNavigation, stoppedNavigation == navigation {
+      self.stoppedNavigation = nil
+      return
+    }
+    guard let attempt = phase.attempt, navigation == attempt.navigation else { return }
+    phase = .idle
+    if (error as NSError).code != NSURLErrorCancelled {
+      retryTarget = retryDestination(for: error, attempt: attempt)
+      publishFailure()
+    }
+    publishSameDocumentURL()
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-    report(error, navigation: navigation, provisional: false)
+    guard case .committed(let active) = phase, navigation == active else { return }
+    phase = .idle
+    if (error as NSError).code != NSURLErrorCancelled { publishFailure() }
+    publishSameDocumentURL()
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     committedURL = nil
-    activeNavigation = nil
-    explicitLoad = nil
-    retryURL = nil
+    phase = .idle
+    stoppedNavigation = nil
+    retryTarget = nil
     publish(.terminated)
   }
 
   private func publishCurrentTitle() {
-    guard let url = committedURL, webView.url == url else { return }
+    guard !isMainFrameProvisional, let url = committedURL, webView.url == url else { return }
     publish(.titleChanged(url, webView.title))
   }
 
   private func publishSameDocumentURL() {
-    guard !webView.isLoading, let previous = committedURL, let url = webView.url, previous != url,
+    guard !isMainFrameProvisional, let previous = committedURL, let url = webView.url,
+      previous != url,
       AddressIntent.allowsNavigation(to: url)
     else { return }
-    committedURL = url
-    retryURL = nil
-    publish(.sameDocument(url, webView.title))
+    webView.evaluateJavaScript("globalThis.location.href", in: nil, in: .defaultClient) {
+      [weak self] result in
+      guard let self, !isMainFrameProvisional, webView.url == url, committedURL != url,
+        let actual = (try? result.get()) as? String, URL(string: actual) == url
+      else { return }
+      if case .requested = phase { phase = .idle }
+      committedURL = url
+      retryTarget = nil
+      publish(.sameDocument(url, webView.title))
+    }
   }
 
-  private func report(_ error: Error, navigation: WKNavigation?, provisional: Bool) {
-    guard navigation == activeNavigation else { return }
-    activeNavigation = nil
-    let requestedURL = explicitLoad.flatMap { $0.navigation == navigation ? $0.url : nil }
-    explicitLoad = nil
+  private func retryDestination(for error: Error, attempt: Attempt) -> Target? {
+    if case .history = attempt.target { return attempt.target }
     let error = error as NSError
-    guard error.code != NSURLErrorCancelled else { return }
-    if provisional {
-      let url =
-        error.userInfo[NSURLErrorFailingURLErrorKey] as? URL
-        ?? (error.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap {
-          URL(string: $0)
-        }
-        ?? requestedURL
-      if let url, AddressIntent.allowsNavigation(to: url) {
-        retryURL = url
-      }
-    }
+    let url =
+      error.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+      ?? (error.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap { URL(string: $0) }
+    return url.flatMap(addressTarget) ?? attempt.target
+  }
+
+  private func addressTarget(_ url: URL) -> Target? {
+    AddressIntent.allowsNavigation(to: url) ? .address(url) : nil
+  }
+
+  private func publishFailure() {
     publish(.failed("The page could not load. Check the address or try reloading."))
   }
 }
