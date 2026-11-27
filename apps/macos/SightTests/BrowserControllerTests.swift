@@ -7,6 +7,12 @@ import XCTest
 @testable import Sight
 
 final class BrowserControllerTests: XCTestCase {
+  func testAppTransportSecurityExceptionIsScopedToWebViews() throws {
+    let settings = try XCTUnwrap(
+      Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Bool])
+    XCTAssertEqual(settings, ["NSAllowsArbitraryLoadsInWebContent": true])
+  }
+
   @MainActor
   func testRestoreOnlyRealizesSelectedPageForOneTwentyAndOneHundredTabs() async throws {
     for count in [1, 20, 100] {
