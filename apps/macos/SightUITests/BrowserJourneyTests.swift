@@ -8,7 +8,7 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
-  func testKeyboardTabsAndRecoveryAfterWindowCloseAndForcedExit() throws {
+  func testKeyboardTabsAndRecoveryAfterWindowCloseForcedExitAndQuit() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let app = XCUIApplication()
@@ -65,6 +65,11 @@ final class BrowserJourneyTests: XCTestCase {
     assertTab("First Fixture", at: 1, in: app)
     app.typeKey("q", modifierFlags: .command)
     XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+
+    app.launch()
+    assertAddress(first, in: app)
+    assertTab("Second Fixture", at: 0, in: app)
+    assertTab("First Fixture", at: 1, in: app)
   }
 
   func testNavigationHistoryAndBlockedSchemeKeepCommittedOrigin() {

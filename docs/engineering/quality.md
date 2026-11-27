@@ -21,3 +21,8 @@ This policy applies as each feature lands. For each change test the nearest publ
 ## CI plan
 
 [Browser CI](../../.github/workflows/feature-ci.yml) builds SightCore, checks formatting and runs tests in Swift 6.2.3 on Linux, enforcing total and changed executable line coverage from LLVM LCOV. The Apple silicon `macos-15` job uses Xcode 16.4 to build the unsigned app and run unit and UI tests against loopback fixtures. See the [desktop test and profiling guide](feature-1-session.md) for local commands and coverage limits. Split minimum-OS and signed-entitlement verification into explicit pre-release evidence when hosted runners do not provide that environment. Use macOS sessions for interactive checks. Nightly long-run, compatibility and persona suites remain planned. Never expose deployment secrets to fork PRs or untrusted code; sign only reviewed release refs in protected jobs. Protect main with required checks and review.
+
+## Feature 1 regression evidence
+
+- `BrowserControllerTests.testReloadDoesNotSubmitAnAddressDraftInAnEmptyTab` covers Reload with an unsubmitted address on a blank tab. The original behavior realized a WebKit view and sent the address. Native verification on macOS 26.6.2 (25G83) exercises Cmd-R and the Reload button with an unsubmitted draft.
+- `BrowserJourneyTests.testKeyboardTabsAndRecoveryAfterWindowCloseForcedExitAndQuit` checks the selected address and order after each relaunch, including a separate clean Cmd-Q cycle.
