@@ -23,6 +23,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private var failedProvisionalURL: URL?
   private var titleObservation: NSKeyValueObservation?
   private var urlObservation: NSKeyValueObservation?
+  private var loadingObservation: NSKeyValueObservation?
 
   init(publish: @escaping (Change) -> Void) {
     self.publish = publish
@@ -36,6 +37,9 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       Task { @MainActor in self?.publishCurrentTitle() }
     }
     urlObservation = webView.observe(\.url, options: [.new]) { [weak self] _, _ in
+      Task { @MainActor in self?.publishSameDocumentURL() }
+    }
+    loadingObservation = webView.observe(\.isLoading, options: [.new]) { [weak self] _, _ in
       Task { @MainActor in self?.publishSameDocumentURL() }
     }
   }
@@ -129,7 +133,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   private func publishSameDocumentURL() {
     guard !webView.isLoading, let previous = committedURL, let url = webView.url, previous != url,
-      AddressIntent.allowsNavigation(to: url), webView.backForwardList.currentItem?.url == url
+      AddressIntent.allowsNavigation(to: url)
     else { return }
     committedURL = url
     failedProvisionalURL = nil

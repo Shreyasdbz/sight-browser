@@ -91,6 +91,15 @@ final class BrowserControllerTests: XCTestCase {
     await browser.flush()
     let persisted = try await store.load()
     XCTAssertEqual(persisted, .restored(browser.session))
+
+    _ = try await page.webView.evaluateJavaScript("history.back(); true")
+
+    let returned = await waitUntil { browser.addressText == origin + "/index.html" }
+    XCTAssertTrue(returned)
+    XCTAssertEqual(browser.status.committedURL?.absoluteString, origin + "/index.html")
+    await browser.flush()
+    let restored = try await store.load()
+    XCTAssertEqual(restored, .restored(browser.session))
   }
 
   @MainActor
