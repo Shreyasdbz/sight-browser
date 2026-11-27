@@ -33,6 +33,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"
           swift test --package-path packages/sight-core --enable-code-coverage
           bin="$(swift build --package-path packages/sight-core --show-bin-path)"
           llvm-cov export --format=lcov "$bin/SightCorePackageTests.xctest" \
@@ -57,7 +58,10 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = arm64
           xcodebuild -version
-          python3 -m http.server 8765 --bind 127.0.0.1 --directory testing/fixtures > "$RUNNER_TEMP/sight-fixtures.log" 2>&1 &
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -keyout "$RUNNER_TEMP/sight-fixture.key" -out "$RUNNER_TEMP/sight-fixture.crt" > /dev/null 2>&1
+          python3 tools/serve-browser-fixtures.py --tls-cert "$RUNNER_TEMP/sight-fixture.crt" \
+            --tls-key "$RUNNER_TEMP/sight-fixture.key" > "$RUNNER_TEMP/sight-fixtures.log" 2>&1 &
           trap 'kill "$!" 2>/dev/null || true' EXIT
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8765/ > /dev/null
           xcodebuild -project apps/macos/Sight.xcodeproj -scheme Sight \

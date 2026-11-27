@@ -1,0 +1,248 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		000000000000000000000014 /* SightApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000C; };
+		000000000000000000000015 /* BrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000D; };
+		000000000000000000000016 /* BrowserController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000E; };
+		000000000000000000000017 /* PageDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000F; };
+		000000000000000000000018 /* BrowserControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000010; };
+		000000000000000000000019 /* BrowserJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000011; };
+		00000000000000000000001A /* SightCore in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000048; };
+		00000000000000000000001B /* SightCore in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000049; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		000000000000000000000032 = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 000000000000000000000002; remoteInfo = Sight; };
+		000000000000000000000033 = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 000000000000000000000002; remoteInfo = Sight; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		000000000000000000000008 /* Sight.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sight.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000009 /* SightTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SightTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		00000000000000000000000A /* SightUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SightUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		00000000000000000000000C /* SightApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SightApp.swift; sourceTree = "<group>"; };
+		00000000000000000000000D /* BrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserView.swift; sourceTree = "<group>"; };
+		00000000000000000000000E /* BrowserController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserController.swift; sourceTree = "<group>"; };
+		00000000000000000000000F /* PageDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageDriver.swift; sourceTree = "<group>"; };
+		000000000000000000000010 /* BrowserControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserControllerTests.swift; sourceTree = "<group>"; };
+		000000000000000000000011 /* BrowserJourneyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserJourneyTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		000000000000000000000021 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000001A); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000022 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000001B); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000023 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		000000000000000000000005 = {isa = PBXGroup; children = (000000000000000000000028, 000000000000000000000029, 00000000000000000000002A, 000000000000000000000006); sourceTree = "<group>"; };
+		000000000000000000000006 = {isa = PBXGroup; children = (000000000000000000000008, 000000000000000000000009, 00000000000000000000000A); name = Products; sourceTree = "<group>"; };
+		000000000000000000000028 = {isa = PBXGroup; children = (00000000000000000000000C, 00000000000000000000000D, 00000000000000000000000E, 00000000000000000000000F); path = Sight; sourceTree = "<group>"; };
+		000000000000000000000029 = {isa = PBXGroup; children = (000000000000000000000010); path = SightTests; sourceTree = "<group>"; };
+		00000000000000000000002A = {isa = PBXGroup; children = (000000000000000000000011); path = SightUITests; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		000000000000000000000002 /* Sight */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000005A;
+			buildPhases = (00000000000000000000001E, 000000000000000000000021, 000000000000000000000024);
+			buildRules = ();
+			dependencies = ();
+			name = Sight;
+			packageProductDependencies = (000000000000000000000048);
+			productName = Sight;
+			productReference = 000000000000000000000008;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000003 /* SightTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000005C;
+			buildPhases = (00000000000000000000001F, 000000000000000000000022, 000000000000000000000025);
+			buildRules = ();
+			dependencies = (000000000000000000000034);
+			name = SightTests;
+			packageProductDependencies = (000000000000000000000049);
+			productName = SightTests;
+			productReference = 000000000000000000000009;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		000000000000000000000004 /* SightUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000005E;
+			buildPhases = (000000000000000000000020, 000000000000000000000023, 000000000000000000000026);
+			buildRules = ();
+			dependencies = (000000000000000000000035);
+			name = SightUITests;
+			packageProductDependencies = ();
+			productName = SightUITests;
+			productReference = 00000000000000000000000A;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		000000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1640;
+				TargetAttributes = {
+					000000000000000000000002 = {CreatedOnToolsVersion = 16.4; };
+					000000000000000000000003 = {CreatedOnToolsVersion = 16.4; TestTargetID = 000000000000000000000002; };
+					000000000000000000000004 = {CreatedOnToolsVersion = 16.4; TestTargetID = 000000000000000000000002; };
+				};
+			};
+			buildConfigurationList = 000000000000000000000060;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base);
+			mainGroup = 000000000000000000000005;
+			packageReferences = (000000000000000000000047);
+			productRefGroup = 000000000000000000000006;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (000000000000000000000002, 000000000000000000000003, 000000000000000000000004);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		000000000000000000000024 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000025 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000026 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		00000000000000000000001E = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000014, 000000000000000000000015, 000000000000000000000016, 000000000000000000000017); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000001F = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000018); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000020 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000019); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		000000000000000000000034 = {isa = PBXTargetDependency; target = 000000000000000000000002; targetProxy = 000000000000000000000032; };
+		000000000000000000000035 = {isa = PBXTargetDependency; target = 000000000000000000000002; targetProxy = 000000000000000000000033; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		000000000000000000000050 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.4;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		000000000000000000000051 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.4;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		000000000000000000000052 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sightbrowser.Sight;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		000000000000000000000053 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sightbrowser.Sight;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		000000000000000000000054 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sightbrowser.SightTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Sight.app/Contents/MacOS/Sight";
+			};
+			name = Debug;
+		};
+		000000000000000000000055 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sightbrowser.SightTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Sight.app/Contents/MacOS/Sight";
+			};
+			name = Release;
+		};
+		000000000000000000000056 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sightbrowser.SightUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = Sight;
+			};
+			name = Debug;
+		};
+		000000000000000000000057 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sightbrowser.SightUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = Sight;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		00000000000000000000005A = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000052, 000000000000000000000053); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		00000000000000000000005C = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000054, 000000000000000000000055); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		00000000000000000000005E = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000056, 000000000000000000000057); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		000000000000000000000060 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000050, 000000000000000000000051); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		000000000000000000000047 /* SightCore */ = {isa = XCLocalSwiftPackageReference; relativePath = "../../packages/sight-core"; };
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		000000000000000000000048 /* SightCore */ = {isa = XCSwiftPackageProductDependency; package = 000000000000000000000047; productName = SightCore; };
+		000000000000000000000049 /* SightCore */ = {isa = XCSwiftPackageProductDependency; package = 000000000000000000000047; productName = SightCore; };
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 000000000000000000000001 /* Project object */;
+}

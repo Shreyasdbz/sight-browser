@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MPL-2.0
+import AppKit
+import Darwin
+import XCTest
+
+final class BrowserJourneyTests: XCTestCase {
+  private let first = "http://127.0.0.1:8765/index.html"
+  private let second = "http://127.0.0.1:8765/second.html"
+  private let bundleID = "com.sightbrowser.Sight"
+
+  func testKeyboardTabsAndRecoveryAfterWindowCloseAndForcedExit() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    let field = app.textFields["address"]
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    visit(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+
+    app.typeKey("t", modifierFlags: .command)
+    visit(second, in: app)
+    assertTab("Second Fixture", at: 1, in: app)
+    app.typeKey(.leftArrow, modifierFlags: [.command, .shift])
+    assertTab("Second Fixture", at: 0, in: app)
+    app.typeKey("w", modifierFlags: .command)
+    assertTab("First Fixture", at: 0, in: app)
+    app.typeKey("t", modifierFlags: [.command, .shift])
+    assertTab("Second Fixture", at: 0, in: app)
+    assertAddress(second, in: app)
+
+    let close = app.windows.firstMatch.buttons[XCUIIdentifierCloseWindow]
+    XCTAssertTrue(close.exists)
+    close.click()
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    app.launch()
+    assertAddress(second, in: app)
+    assertTab("Second Fixture", at: 0, in: app)
+    assertTab("First Fixture", at: 1, in: app)
+
+    app.typeKey(.rightArrow, modifierFlags: [.command, .option])
+    assertAddress(first, in: app)
+    let primary = directory.appendingPathComponent("session.json")
+    let saved = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        guard let data = try? Data(contentsOf: primary),
+          let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let session = root["session"] as? [String: Any],
+          let tabs = session["tabs"] as? [[String: Any]]
+        else { return false }
+        return session["selectedID"] as? String == tabs.last?["id"] as? String
+      }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 10), .completed)
+    let running = try XCTUnwrap(
+      NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first)
+    XCTAssertEqual(kill(running.processIdentifier, SIGKILL), 0)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+
+    app.launch()
+    assertAddress(first, in: app)
+    assertTab("Second Fixture", at: 0, in: app)
+    assertTab("First Fixture", at: 1, in: app)
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+  }
+
+  func testNavigationHistoryAndBlockedSchemeKeepCommittedOrigin() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { app.terminate() }
+    visit(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+    visit(second, in: app)
+    assertTab("Second Fixture", at: 0, in: app)
+    app.buttons["go-back"].click()
+    assertAddress(first, in: app)
+    app.buttons["go-forward"].click()
+    assertAddress(second, in: app)
+    visit("file:///etc/hosts", in: app)
+    XCTAssertTrue(app.staticTexts["page-error"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["committed-origin"].label.contains("http://127.0.0.1:8765"))
+  }
+
+  func testRedirectCommitsFinalAddressAndUntrustedTLSDoesNotReplaceIt() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { app.terminate() }
+    visit("http://127.0.0.1:8765/redirect", in: app)
+    assertAddress(second, in: app)
+    assertTab("Second Fixture", at: 0, in: app)
+    visit("https://127.0.0.1:8766/index.html", in: app)
+    XCTAssertTrue(app.staticTexts["page-error"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["committed-origin"].label.contains("http://127.0.0.1:8765"))
+  }
+
+  private func visit(_ destination: String, in app: XCUIApplication) {
+    let address = app.textFields["address"]
+    XCTAssertTrue(address.waitForExistence(timeout: 10))
+    address.click()
+    address.typeKey("a", modifierFlags: .command)
+    address.typeText(destination)
+    address.typeKey(.return, modifierFlags: [])
+  }
+
+  private func assertTab(_ label: String, at index: Int, in app: XCUIApplication) {
+    let tab = app.buttons["tab-\(index)"]
+    let expectation = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "exists == true AND label == %@", label), object: tab
+    )
+    XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+  }
+
+  private func assertAddress(_ expected: String, in app: XCUIApplication) {
+    let field = app.textFields["address"]
+    let expectation = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value == %@", expected), object: field
+    )
+    XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+  }
+}
