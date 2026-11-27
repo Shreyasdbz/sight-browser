@@ -154,7 +154,7 @@ final class BrowserController {
   }
 
   func stop() {
-    selectedPage?.webView.stopLoading()
+    selectedPage?.stop()
     if let id = session.selectedID { pageState[id, default: PageState()].isLoading = false }
   }
 

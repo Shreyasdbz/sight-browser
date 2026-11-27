@@ -200,6 +200,30 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testReloadRetriesAFirstLoadStoppedBeforeCommit() async {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(store: SessionStore(directory: directory))
+    await browser.start()
+    let url = "http://127.0.0.1:8765/slow-frame"
+    browser.addressText = url
+    XCTAssertTrue(browser.submitAddress())
+    let started = await waitUntil { browser.status.isLoading }
+    XCTAssertTrue(started)
+    XCTAssertNil(browser.status.committedURL)
+
+    browser.stop()
+    XCTAssertNil(browser.status.committedURL)
+    browser.addressText = "this draft is not a retry destination"
+    browser.reload()
+
+    let retried = await waitUntil { browser.status.committedURL?.absoluteString == url }
+    XCTAssertTrue(retried)
+    XCTAssertNil(browser.status.error)
+    await browser.flush()
+  }
+
+  @MainActor
   private func waitUntil(_ predicate: () -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + .seconds(8)
     while !predicate() && ContinuousClock.now < deadline {

@@ -20,7 +20,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private(set) var committedURL: URL?
   private var activeNavigation: WKNavigation?
   private var explicitLoad: (navigation: WKNavigation, url: URL)?
-  private var failedProvisionalURL: URL?
+  private var retryURL: URL?
   private var titleObservation: NSKeyValueObservation?
   private var urlObservation: NSKeyValueObservation?
   private var loadingObservation: NSKeyValueObservation?
@@ -49,16 +49,25 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       publish(.failed("Only HTTP and HTTPS pages can be opened."))
       return
     }
-    failedProvisionalURL = nil
+    retryURL = nil
     let navigation = webView.load(URLRequest(url: url))
     activeNavigation = navigation
     explicitLoad = navigation.map { ($0, url) }
   }
 
   func retryProvisionalNavigation() -> Bool {
-    guard let url = failedProvisionalURL else { return false }
+    guard let url = retryURL else { return false }
     open(url)
     return true
+  }
+
+  func stop() {
+    if webView.isLoading, let url = webView.url, url != committedURL,
+      AddressIntent.allowsNavigation(to: url)
+    {
+      retryURL = url
+    }
+    webView.stopLoading()
   }
 
   func webView(
@@ -90,7 +99,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-    failedProvisionalURL = nil
+    retryURL = nil
     activeNavigation = navigation
     publish(.started)
   }
@@ -122,7 +131,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     committedURL = nil
     activeNavigation = nil
     explicitLoad = nil
-    failedProvisionalURL = nil
+    retryURL = nil
     publish(.terminated)
   }
 
@@ -136,7 +145,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       AddressIntent.allowsNavigation(to: url)
     else { return }
     committedURL = url
-    failedProvisionalURL = nil
+    retryURL = nil
     publish(.sameDocument(url, webView.title))
   }
 
@@ -155,7 +164,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         ?? requestedURL
       if let url, AddressIntent.allowsNavigation(to: url) {
-        failedProvisionalURL = url
+        retryURL = url
       }
     }
     publish(.failed("The page could not load. Check the address or try reloading."))
