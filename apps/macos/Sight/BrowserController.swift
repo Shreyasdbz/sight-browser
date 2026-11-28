@@ -505,6 +505,19 @@ final class BrowserController {
     libraryPanel = panel
   }
 
+  var canImportBookmarks: Bool { ready && !isPrivateSelection && allowsLibraryWrites }
+
+  func importBookmarks(_ preview: BookmarkImport.Preview, into destination: Profile) {
+    guard canImportBookmarks, profile.id == destination.id, library.importBookmarks(preview) > 0 else { return }
+    saveLibrary()
+  }
+
+  func undoBookmarkImport() {
+    guard canImportBookmarks, library.canUndoBookmarkImport else { return }
+    library.undoBookmarkImport()
+    saveLibrary()
+  }
+
   func bookmarkSelected() {
     guard ready, let tab = session.selectedID.flatMap(session.tab), !tab.isPrivate,
       let url = status.committedURL

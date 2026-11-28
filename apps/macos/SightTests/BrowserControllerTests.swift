@@ -1360,6 +1360,54 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testBookmarkHTMLPreviewIsOfflineProfileBoundAndUndoable() async throws {
+    let directory = temporaryDirectory()
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    let html = """
+      <!DOCTYPE NETSCAPE-Bookmark-file-1>
+      <DL><p><DT><H3>Personal</H3><DL><p><DT><H3>Recipes</H3><DL>
+      <DT><A HREF='https://tea.test/?a=1&amp;b=2'>茶 &amp; Café</A>
+      <DD>See <a href='https://description.test/'>details</a>
+      </DL></DL><DT><H3>Work</H3><DL><DT><H3>Recipes</H3><DL>
+      <DT><A HREF='https://tea.test/?a=1&amp;b=2'>Another title</A>
+      <DT><A HREF='https://coffee.test/'>Coffee</A><DT><A HREF='file:///local'>Skip</A>
+      <DT><A>Missing URL</A><script src='http://127.0.0.1:8765/never'></script>
+      """
+    let file = directory.appendingPathComponent("export.html")
+    try Data(html.utf8).write(to: file)
+    let parsed = try BookmarkHTMLFile.read(file)
+    let preview = parsed.preview(in: browser.library)
+    XCTAssertEqual(preview.additions.map(\.title), ["茶 & Café", "Coffee"])
+    XCTAssertEqual(preview.additions.map(\.folderPath), [["Personal", "Recipes"], ["Work", "Recipes"]])
+    XCTAssertEqual(preview.duplicates, 1)
+    XCTAssertEqual(preview.skipped, 2)
+    XCTAssertTrue(browser.library.bookmarks.isEmpty)
+    let profile = browser.profile
+    browser.openPrivateTab()
+    browser.importBookmarks(preview, into: profile)
+    XCTAssertTrue(browser.library.bookmarks.isEmpty)
+    browser.closeSelected()
+    browser.importBookmarks(preview, into: .init(id: UUID(), name: "Other"))
+    XCTAssertTrue(browser.library.bookmarks.isEmpty)
+    browser.importBookmarks(preview, into: profile)
+    XCTAssertEqual(browser.library.bookmarks, preview.additions)
+    XCTAssertEqual(browser.realizedPageCount, 0)
+    await browser.flush()
+    let reopened = BrowserController(sessionDirectory: directory)
+    await reopened.start()
+    XCTAssertTrue(reopened.library.canUndoBookmarkImport)
+    reopened.undoBookmarkImport()
+    await reopened.flush()
+    let saved = try await BrowsingLibraryStore(directory: directory).load()
+    XCTAssertTrue(saved.bookmarks.isEmpty)
+    XCTAssertFalse(saved.canUndoBookmarkImport)
+    XCTAssertThrowsError(try BookmarkHTMLFile.parse(Data("<a href='https://example.test/'>x</a>".utf8)))
+  }
+
+  @MainActor
   func testExternalLinksDuringRestoreKeepOrderAndSavedTabsDormant() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

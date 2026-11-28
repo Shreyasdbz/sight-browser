@@ -11,12 +11,19 @@ public struct BrowsingLibrary: Codable, Equatable, Sendable {
     public let url: URL
     /// The observed page title, if available at the time of capture.
     public let title: String?
+    /// Containing folders from a browser export, from outermost to innermost.
+    public internal(set) var folderPath: [String]? = nil
   }
 
   /// Visited addresses in most-recent-first order.
   public private(set) var history: [Page] = []
   /// Explicit bookmarks in most-recent-first order.
   public private(set) var bookmarks: [Page] = []
+
+  private var lastImportedURLs: Set<URL>?
+
+  /// Whether the latest import still has bookmarks that can be removed.
+  public var canUndoBookmarkImport: Bool { lastImportedURLs?.isEmpty == false }
 
   /// Creates an empty, account-free library.
   public init() {}
@@ -61,18 +68,42 @@ public struct BrowsingLibrary: Codable, Equatable, Sendable {
   /// Saves a regular address only when the user explicitly requests a bookmark.
   public mutating func bookmark(_ url: URL, title: String?, isPrivate: Bool) {
     guard !isPrivate, AddressIntent.allowsNavigation(to: url) else { return }
-    bookmarks.removeAll { $0.url == url }
-    bookmarks.insert(Page(url: url, title: title), at: 0)
+    let folders = bookmarks.first { $0.url == url }?.folderPath
+    removeBookmark(url)
+    bookmarks.insert(Page(url: url, title: title, folderPath: folders), at: 0)
   }
 
   /// Removes one visited address without affecting bookmarks.
   public mutating func removeVisit(_ url: URL) { history.removeAll { $0.url == url } }
 
   /// Removes one bookmark without affecting history.
-  public mutating func removeBookmark(_ url: URL) { bookmarks.removeAll { $0.url == url } }
+  public mutating func removeBookmark(_ url: URL) {
+    bookmarks.removeAll { $0.url == url }
+    lastImportedURLs?.remove(url)
+  }
+
+  /// Adds previously unseen web addresses in file order, preserving existing bookmarks.
+  /// A successful import replaces the previous undo receipt. An empty import leaves it available.
+  @discardableResult
+  public mutating func importBookmarks(_ preview: BookmarkImport.Preview) -> Int {
+    let existing = Set(bookmarks.map(\.url))
+    let additions = preview.additions.filter { !existing.contains($0.url) }
+    guard !additions.isEmpty else { return 0 }
+    bookmarks.append(contentsOf: additions)
+    lastImportedURLs = Set(additions.map(\.url))
+    return additions.count
+  }
+
+  /// Removes only entries still owned by the latest import, including after relaunch.
+  public mutating func undoBookmarkImport() {
+    guard let lastImportedURLs else { return }
+    bookmarks.removeAll { lastImportedURLs.contains($0.url) }
+    self.lastImportedURLs = nil
+  }
 
   fileprivate var isValid: Bool {
     history.count <= 1_000 && Self.valid(history) && Self.valid(bookmarks)
+      && (lastImportedURLs?.isSubset(of: bookmarks.map(\.url)) ?? true)
   }
 
   private static func valid(_ pages: [Page]) -> Bool {
