@@ -32,7 +32,7 @@ import Testing
     #expect(session.pairSelected(with: c) == false)
     #expect(session.activeSplit?.fraction == 0.5)
     session.select(d)
-    #expect(session.splitCandidates.isEmpty)
+    #expect(session.splitCandidates.map(\.id) == [b, c, unpaired])
     #expect(session.activeSplit?.left == a)
     #expect(session.resizeSelectedSplit(to: 8) == true)
     #expect(session.activeSplit?.fraction == 0.8)

@@ -112,9 +112,7 @@ public enum WorkspaceArchive {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     let snapshot = BrowserSession.Snapshot(session)
-    // An older Sight can still open unpaired workspaces, and will preserve a v3 file on downgrade.
-    let version = snapshot.spaces.contains { $0.splits != nil } ? 3 : 2
-    return try encoder.encode(Envelope(version: version, session: snapshot))
+    return try encoder.encode(Envelope(version: snapshot.version, session: snapshot))
   }
 
   /// Validates a portable archive, omitting extension pages from older exports.
@@ -138,11 +136,12 @@ public enum WorkspaceArchive {
         throw SessionStoreError.corruptSnapshot
       }
       return try snapshot.session.restore(allowExtensionPages: allowExtensionPages)
-    case 2, 3:
+    case 2, 3, 4:
       guard let snapshot = try? decoder.decode(Envelope.self, from: bytes) else {
         throw SessionStoreError.corruptSnapshot
       }
-      return try snapshot.session.restore(allowExtensionPages: allowExtensionPages)
+      return try snapshot.session.restore(
+        version: header.version, allowExtensionPages: allowExtensionPages)
     default:
       throw SessionStoreError.unsupportedVersion(header.version)
     }
