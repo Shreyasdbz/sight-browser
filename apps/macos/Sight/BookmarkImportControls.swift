@@ -45,15 +45,21 @@ struct BookmarkImportControls: View {
       guard let url = selectedFile else { return }
       defer { if !Task.isCancelled { selectedFile = nil } }
       let profile = browser.profile
+      let library = browser.library
       message = nil
       do {
-        let file = try await Task.detached(priority: .userInitiated) {
-          try BookmarkHTMLFile.read(url)
-        }.value
+        let worker = Task.detached(priority: .userInitiated) {
+          try BookmarkHTMLFile.read(url).preview(in: library)
+        }
+        let preview = try await withTaskCancellationHandler {
+          try await worker.value
+        } onCancel: {
+          worker.cancel()
+        }
         guard !Task.isCancelled, browser.profile.id == profile.id, browser.canImportBookmarks else {
           return
         }
-        review = Review(profile: profile, preview: file.preview(in: browser.library))
+        review = Review(profile: profile, preview: preview)
       } catch {
         if !Task.isCancelled {
           message =

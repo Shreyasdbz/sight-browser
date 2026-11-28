@@ -18,15 +18,19 @@ enum BookmarkHTMLFile {
   private static let limit = 32 * 1024 * 1024
 
   static func read(_ file: URL) throws -> BookmarkImport {
+    guard file.isFileURL, file.host == nil || file.host == "" || file.host == "localhost" else {
+      throw ReadError.notAnExport
+    }
     let scoped = file.startAccessingSecurityScopedResource()
     defer { if scoped { file.stopAccessingSecurityScopedResource() } }
     let info = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-    guard file.isFileURL, info.isRegularFile == true else { throw ReadError.notAnExport }
+    guard info.isRegularFile == true else { throw ReadError.notAnExport }
     guard (info.fileSize ?? 0) <= limit else { throw ReadError.tooLarge }
     let handle = try FileHandle(forReadingFrom: file)
     defer { try? handle.close() }
     var data = Data()
     while let part = try handle.read(upToCount: 256 * 1024), !part.isEmpty {
+      try Task.checkCancellation()
       guard part.count <= limit - data.count else { throw ReadError.tooLarge }
       data.append(part)
     }
@@ -35,6 +39,7 @@ enum BookmarkHTMLFile {
 
   static func parse(_ data: Data) throws -> BookmarkImport {
     guard data.count <= limit else { throw ReadError.tooLarge }
+    try Task.checkCancellation()
     let flags =
       HTML_PARSE_NONET.rawValue | HTML_PARSE_NOERROR.rawValue | HTML_PARSE_NOWARNING.rawValue
     // Most modern exports are UTF-8 even when they omit the encoding declaration.
@@ -62,6 +67,7 @@ enum BookmarkHTMLFile {
     func walk(_ first: xmlNodePtr?, inList: Bool, inTerm: Bool, folderBytes: Int) throws {
       var next = first
       while let node = next {
+        try Task.checkCancellation()
         next = node.pointee.next
         guard node.pointee.type == XML_ELEMENT_NODE else { continue }
         switch String(cString: node.pointee.name) {
