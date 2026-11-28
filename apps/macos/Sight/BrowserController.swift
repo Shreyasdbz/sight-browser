@@ -255,8 +255,12 @@ final class BrowserController {
     save()
   }
 
-  func reorder(_ source: WorkspaceRow, onto target: WorkspaceRow) -> Bool {
-    guard ready, session.reorder(source, onto: target) else { return false }
+  func reorder(
+    _ source: WorkspaceRow, onto target: WorkspaceRow, profileID: UUID?, spaceID: UUID
+  ) -> Bool {
+    guard ready, profile.id == profileID, session.selectedSpaceID == spaceID,
+      session.reorder(source, onto: target)
+    else { return false }
     save()
     return true
   }

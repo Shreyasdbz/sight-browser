@@ -20,7 +20,7 @@ struct BrowserView: View {
   @State private var name = ""
   @State private var showNamePrompt = false
   @State private var dragWindow = UUID()
-  @State private var targetedRow: WorkspaceRow?
+  @State private var draggedRow: SidebarRowPayload?
   @State private var expandedGroups: Set<UUID> = []
   @State private var pendingImport: BrowserSession?
   @State private var showImportConfirmation = false
@@ -355,7 +355,7 @@ struct BrowserView: View {
           .padding(.trailing, 30)
           .accessibilityIdentifier("pinned-group-\(group.id)")
           .contextMenu { groupActions(group, in: space) }
-          .modifier(rowDrag(.group(group.id), in: space))
+          .modifier(rowDrag(.group(group.id), siblings: .groups(group.parentID), in: space))
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .overlay(alignment: .topTrailing) {
@@ -401,18 +401,16 @@ struct BrowserView: View {
     .accessibilityIdentifier("tab-\(index)")
     .accessibilityAddTraits(selected ? .isSelected : [])
     .contextMenu { tabActions(tab, in: space) }
-    .modifier(rowDrag(.tab(tab.id), in: space))
+    .modifier(rowDrag(.tab(tab.id), siblings: tab.pin.map { .pins($0.groupID) } ?? .tabs, in: space))
   }
 
-  private func rowDrag(_ row: WorkspaceRow, in space: BrowserSpace) -> SidebarRowDrag {
-    let profile = browser.profile.id
-    return SidebarRowDrag(
-      payload: SidebarRowPayload(window: dragWindow, profile: profile, space: space.id, row: row),
-      targeted: $targetedRow
-    ) { source in
-      guard browser.profile.id == profile, browser.session.selectedSpaceID == space.id
-      else { return false }
-      return browser.reorder(source, onto: row)
+  private func rowDrag(
+    _ row: WorkspaceRow, siblings: SidebarRowPayload.Siblings, in space: BrowserSpace
+  ) -> SidebarRowDrag {
+    let payload = SidebarRowPayload(
+      window: dragWindow, profile: browser.profile.id, space: space.id, siblings: siblings, row: row)
+    return SidebarRowDrag(payload: payload, dragged: $draggedRow) { source in
+      browser.reorder(source, onto: row, profileID: payload.profile, spaceID: payload.space)
     }
   }
 
@@ -825,10 +823,20 @@ private struct PageHost: NSViewRepresentable {
 }
 
 private struct SidebarRowPayload: Codable, Transferable {
+  enum Siblings: Codable, Equatable {
+    case tabs, pins(UUID?), groups(UUID?)
+  }
+
   let window: UUID
   let profile: UUID?
   let space: UUID
+  let siblings: Siblings
   let row: WorkspaceRow
+
+  func canDrop(onto target: Self) -> Bool {
+    window == target.window && profile == target.profile && space == target.space
+      && siblings == target.siblings && row != target.row
+  }
 
   static var transferRepresentation: some TransferRepresentation {
     CodableRepresentation(contentType: UTType(exportedAs: "com.sightbrowser.workspace-row"))
@@ -838,27 +846,29 @@ private struct SidebarRowPayload: Codable, Transferable {
 
 private struct SidebarRowDrag: ViewModifier {
   let payload: SidebarRowPayload
-  @Binding var targeted: WorkspaceRow?
+  @Binding var dragged: SidebarRowPayload?
+  @State private var hovered = false
   let reorder: (WorkspaceRow) -> Bool
 
   func body(content: Content) -> some View {
     content
       .contentShape(Rectangle())
-      .draggable(payload)
+      .onDrag {
+        dragged = payload
+        let provider = NSItemProvider()
+        provider.register(payload)
+        return provider
+      }
       .overlay {
-        if targeted == payload.row {
+        if hovered && dragged?.canDrop(onto: payload) == true {
           RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor)
             .allowsHitTesting(false).accessibilityHidden(true)
         }
       }
       .dropDestination(for: SidebarRowPayload.self) { items, _ in
-        guard items.count == 1, let item = items.first,
-          item.window == payload.window, item.profile == payload.profile, item.space == payload.space
-        else { return false }
+        defer { dragged = nil }
+        guard items.count == 1, let item = items.first, item.canDrop(onto: payload) else { return false }
         return reorder(item.row)
-      } isTargeted: { inside in
-        if inside { targeted = payload.row }
-        else if targeted == payload.row { targeted = nil }
-      }
+      } isTargeted: { hovered = $0 }
   }
 }
