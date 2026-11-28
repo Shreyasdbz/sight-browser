@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<meta charset="utf-8">
+<title>Print fixture</title>
+<style>@media print { section + section { break-before: page; } }</style>
+<section><h1>Field notebook</h1><p>First page specimen.</p></section>
+<section><h1>Second observation</h1><p>Last page specimen.</p></section>
+<script>
+  if (new URLSearchParams(location.search).get("private") === "true") {
+    document.querySelector("h1").textContent = "Private notebook";
+  }
+</script>

@@ -56,6 +56,16 @@ private struct BrowserCommands: Commands {
       Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
         .keyboardShortcut("w", modifiers: [.command, .shift])
     }
+    CommandGroup(replacing: .printItem) {
+      Button("Print…") {
+        guard let window = browser.selectedPage?.webView.window,
+          let operation = browser.printOperation()
+        else { return }
+        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+      }
+      .keyboardShortcut("p", modifiers: .command)
+      .disabled(!browser.canPrint)
+    }
     CommandGroup(after: .textEditing) {
       Button("Find in Page", action: browser.requestFind)
         .keyboardShortcut("f", modifiers: .command)

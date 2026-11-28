@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import Foundation
+import PDFKit
 import SightCore
 import WebKit
 import XCTest
@@ -15,6 +16,51 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertEqual(SidebarWidth.fit(-100, to: narrow), 190)
     XCTAssertEqual(SidebarWidth.fit(1000, to: wide), 440)
     XCTAssertEqual(SidebarWidth.fit(.nan, to: wide), 222)
+  }
+
+  @MainActor
+  func testPrintUsesSelectedPageAndSavesPaginatedPDFInRegularAndPrivateTabs() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    XCTAssertNil(browser.printOperation())
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+
+    for isPrivate in [false, true] {
+      if isPrivate { browser.openPrivateTab() }
+      browser.addressText = "http://127.0.0.1:8765/print.html?private=\(isPrivate)"
+      XCTAssertTrue(browser.submitAddress())
+      let loaded = await waitUntil {
+        browser.selectedPage?.webView.title == "Print fixture" && !browser.status.isLoading
+      }
+      XCTAssertTrue(loaded)
+      let webView = try XCTUnwrap(browser.selectedPage?.webView)
+      window.contentView = webView
+      let operation = try XCTUnwrap(browser.printOperation())
+      if isPrivate { XCTAssertEqual(operation.jobTitle, "Private Page") }
+      let destination = directory.appendingPathComponent("fixture-\(isPrivate).pdf")
+      operation.printInfo.jobDisposition = .save
+      operation.printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = destination
+      operation.showsPrintPanel = false
+      operation.showsProgressPanel = false
+      let completion = PrintCompletion()
+      operation.runModal(for: window, delegate: completion,
+                         didRun: #selector(PrintCompletion.finished(_:success:context:)), contextInfo: nil)
+      await fulfillment(of: [completion.done], timeout: 12)
+      XCTAssertTrue(completion.succeeded)
+      let pdf = try XCTUnwrap(PDFDocument(url: destination))
+      XCTAssertEqual(pdf.pageCount, 2)
+      let firstPage = try XCTUnwrap(pdf.page(at: 0)?.string)
+      XCTAssertTrue(firstPage.contains(isPrivate ? "Private notebook" : "Field notebook"))
+      XCTAssertTrue(firstPage.contains("First page specimen."))
+      XCTAssertTrue(pdf.page(at: 1)?.string?.contains("Last page specimen.") == true)
+    }
+    await browser.flush()
+    XCTAssertFalse(browser.library.history.contains { $0.url.query == "private=true" })
   }
 
   func testStoreFetcherDistinguishesNoPackageFromInvalidResponses() throws {
@@ -1642,5 +1688,15 @@ final class BrowserControllerTests: XCTestCase {
   private func temporaryDirectory() -> URL {
     FileManager.default.temporaryDirectory.appendingPathComponent(
       UUID().uuidString, isDirectory: true)
+  }
+}
+
+private final class PrintCompletion: NSObject {
+  let done = XCTestExpectation(description: "WebKit finished printing")
+  private(set) var succeeded = false
+
+  @objc func finished(_ operation: NSPrintOperation, success: Bool, context: UnsafeMutableRawPointer?) {
+    succeeded = success
+    done.fulfill()
   }
 }

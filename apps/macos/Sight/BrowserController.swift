@@ -92,6 +92,21 @@ final class BrowserController {
   var selectedPage: PageDriver? { session.selectedID.flatMap { pages[$0] } }
   var isPrivateSelection: Bool { session.selectedID.flatMap(session.tab)?.isPrivate == true }
   var status: PageState { session.selectedID.flatMap { pageState[$0] } ?? PageState() }
+  var canPrint: Bool { ready && selectedPage != nil && status.committedURL != nil }
+
+  func printOperation() -> NSPrintOperation? {
+    guard canPrint, let webView = selectedPage?.webView,
+      let info = NSPrintInfo.shared.copy() as? NSPrintInfo
+    else { return nil }
+    info.horizontalPagination = .fit
+    info.isHorizontallyCentered = false
+    let operation = webView.printOperation(with: info)
+    operation.canSpawnSeparateThread = true
+    operation.view?.frame = webView.bounds
+    if isPrivateSelection { operation.jobTitle = "Private Page" }
+    return operation
+  }
+
   var realizedPageCount: Int { pages.count }
   var selectedIndex: Int? { session.tabs.firstIndex { $0.id == session.selectedID } }
 
