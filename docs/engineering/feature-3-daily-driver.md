@@ -9,6 +9,12 @@ Use an unsigned Apple silicon debug build and a fresh app state or disposable ma
 | Downloads | Authenticated loopback attachment, duplicate destination rejection, cancelled picker, write failure and private list teardown. | Use the actual destination sheet, cancel a slow transfer, test quarantine/metadata on the saved file and check that no file auto-opens. Transfers are session-only and cancel on profile switch. Private downloads explicitly saved to disk remain after private mode ends. |
 | Local library and utilities | History and bookmark separation, regular-only persistence, private guards, removal, WebKit text search, and zoom/reset. | Check Find focus and next/previous matching, bookmark add/open/remove, history deletion, and menu and sheet accessibility. Zoom is per realized page, not a stored site setting. |
 
+## Clipboard commands
+
+Use **Copy Address** (Cmd+Shift+C) to copy the selected tab’s last committed web address while editing a draft. **Browser → Copy Clean Link** removes known campaign fields and keeps the remaining query fields and fragment in their original encoding. Links with recognized signature or authorization fields are copied in full. Both commands put text and a URL on the clipboard. A private tab requests a device-local clipboard.
+
+**Paste and Go** (Cmd+Option+Return) reads the clipboard when invoked. It accepts a web address or search text using the same rules as Return in the address field. Empty or non-text clipboards leave the draft alone.
+
 ## Platform constraints
 
 - The app-mediated media permission path covers camera and microphone. Public WKUIDelegate geolocation mediation is not available on the minimum SDK/OS; this feature does not promise location, website notifications, or a general browser permission API.

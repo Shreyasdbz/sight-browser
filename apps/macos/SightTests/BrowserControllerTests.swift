@@ -1334,6 +1334,67 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testClipboardCommandsLeaveBlankTabsAndUnusableClipboardAlone() async {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    let board = NSPasteboard(name: .init("SightTests-" + UUID().uuidString))
+    defer { board.releaseGlobally() }
+    board.clearContents()
+    board.setString("untouched", forType: .string)
+    browser.addressText = "my draft"
+    browser.copyAddress(clean: false, to: board)
+    XCTAssertEqual(board.string(forType: .string), "untouched")
+    for payload in ["   ", ""] {
+      board.clearContents()
+      board.setString(payload, forType: .string)
+      browser.pasteAndGo(from: board)
+      XCTAssertEqual(browser.addressText, "my draft")
+    }
+    board.clearContents()
+    board.setData(Data([0, 1, 2]), forType: .init("com.example.sight-test"))
+    browser.pasteAndGo(from: board)
+    XCTAssertEqual(browser.addressText, "my draft")
+    XCTAssertEqual(browser.realizedPageCount, 0)
+  }
+
+  @MainActor
+  func testClipboardFollowsPrivateSelectionAndFinalRedirectAddress() async {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    let board = NSPasteboard(name: .init("SightTests-" + UUID().uuidString))
+    defer { board.releaseGlobally() }
+    let base = "http://127.0.0.1:8765"
+    browser.addressText = base + "/index.html?utm_source=test#public"
+    XCTAssertTrue(browser.submitAddress())
+    let regular = await waitUntil { browser.session.tabs.first?.title == "First Fixture" }
+    XCTAssertTrue(regular)
+    browser.openPrivateTab()
+    XCTAssertNil(browser.addressForCopy)
+    let item = NSPasteboardItem()
+    item.setString("  ", forType: .string)
+    item.setString(base + "/redirect", forType: .URL)
+    board.clearContents()
+    board.writeObjects([item])
+    browser.pasteAndGo(from: board)
+    let redirected = await waitUntil { browser.status.committedURL?.path == "/second.html" }
+    XCTAssertTrue(redirected)
+    browser.addressText = "private draft"
+    browser.copyAddress(clean: false, to: board)
+    XCTAssertEqual(board.string(forType: .URL), base + "/second.html")
+    XCTAssertEqual(board.string(forType: .string), base + "/second.html")
+    XCTAssertEqual(browser.addressText, "private draft")
+    browser.closeSelected()
+    browser.copyAddress(clean: true, to: board)
+    XCTAssertEqual(board.string(forType: .string), base + "/index.html#public")
+    XCTAssertFalse(browser.library.history.contains { $0.url.path == "/second.html" })
+    await browser.flush()
+  }
+
+  @MainActor
   func testUncommittedAddressDoesNotStartWebKit() async {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

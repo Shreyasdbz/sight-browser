@@ -8,6 +8,52 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testClipboardCommandsUseCommittedPageAndExplicitNavigation() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let board = NSPasteboard(name: .init("SightTests-" + UUID().uuidString))
+    defer { board.releaseGlobally() }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launchEnvironment["SIGHT_TEST_PASTEBOARD"] = board.name.rawValue
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    let committed = first + "?utm_source=test&keep=a%2Fb#part"
+    visit(committed, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+    let field = app.textFields["address"]
+    field.click()
+    field.typeKey("a", modifierFlags: .command)
+    field.typeText("unsubmitted draft")
+    app.typeKey("c", modifierFlags: [.command, .shift])
+    XCTAssertEqual(board.string(forType: .string), committed)
+    XCTAssertEqual(board.string(forType: .URL), committed)
+    assertAddress("unsubmitted draft", in: app)
+    app.menuBars.menuBarItems["Browser"].click()
+    app.menuItems["Copy Clean Link"].click()
+    XCTAssertEqual(board.string(forType: .string), first + "?keep=a%2Fb#part")
+
+    board.clearContents()
+    board.setString("file:///rejected", forType: .string)
+    app.typeKey(.return, modifierFlags: [.command, .option])
+    XCTAssertTrue(app.staticTexts["page-error"].waitForExistence(timeout: 5))
+    app.typeKey("c", modifierFlags: [.command, .shift])
+    XCTAssertEqual(board.string(forType: .string), committed)
+
+    board.clearContents()
+    let item = NSPasteboardItem()
+    item.setString(" ", forType: .string)
+    item.setString(second, forType: .URL)
+    board.writeObjects([item])
+    app.typeKey(.return, modifierFlags: [.command, .option])
+    assertTab("Second Fixture", at: 0, in: app)
+    assertAddress(second, in: app)
+    app.typeKey("c", modifierFlags: [.command, .shift])
+    XCTAssertEqual(board.string(forType: .string), second)
+  }
+
   func testAddressCompletionWaitsForCommitAndStaysOutOfPrivateTabs() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -38,6 +38,16 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
 private struct BrowserCommands: Commands {
   let browser: BrowserController
 
+  private var addressPasteboard: NSPasteboard {
+    #if DEBUG
+      let environment = ProcessInfo.processInfo.environment
+      if environment["SIGHT_TEST_SESSION_PATH"] != nil, let name = environment["SIGHT_TEST_PASTEBOARD"] {
+        return NSPasteboard(name: NSPasteboard.Name(name))
+      }
+    #endif
+    return .general
+  }
+
   var body: some Commands {
     CommandGroup(replacing: .newItem) {
       Button("New Tab", action: browser.openTab)
@@ -81,6 +91,14 @@ private struct BrowserCommands: Commands {
         .disabled(browser.status.committedURL == nil || browser.isPrivateSelection)
     }
     CommandMenu("Browser") {
+      Button("Copy Address") { browser.copyAddress(clean: false, to: addressPasteboard) }
+        .keyboardShortcut("c", modifiers: [.command, .shift])
+        .disabled(browser.addressForCopy == nil)
+      Button("Copy Clean Link") { browser.copyAddress(clean: true, to: addressPasteboard) }
+        .disabled(browser.addressForCopy == nil)
+      Button("Paste and Go") { browser.pasteAndGo(from: addressPasteboard) }
+        .keyboardShortcut(.return, modifiers: [.command, .option])
+        .disabled(!browser.ready)
       Button("Focus Address", action: browser.focusAddress)
         .keyboardShortcut("l", modifiers: .command)
       Button("Reopen Closed Tab", action: browser.reopenTab)

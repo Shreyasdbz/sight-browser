@@ -72,6 +72,7 @@ struct BrowserView: View {
       if browser.ready && browser.selectedPage == nil { addressFocused = true }
     }
     .onChange(of: browser.focusRequest) { addressFocused = true }
+    .onChange(of: browser.addressSubmission) { addressFocused = false }
     .onChange(of: browser.findRequest) {
       showFind = true
       findFocused = true
@@ -578,8 +579,7 @@ struct BrowserView: View {
 
   private func commitAddress(_ destination: URL?) {
     dismissAddressSuggestions()
-    let submitted = destination.map(browser.submitAddressSuggestion) ?? browser.submitAddress()
-    if submitted { addressFocused = false }
+    _ = destination.map(browser.submitAddressSuggestion) ?? browser.submitAddress()
   }
 
   private var navigationBar: some View {
