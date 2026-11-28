@@ -63,7 +63,7 @@ def main():
             data["version"] = version
             manifest.write_text(json.dumps(data))
             (directory / "sites.js").write_text("const fixtureURLs = " + json.dumps(urls) + ";\n")
-            command = [str(chrome), f"--user-data-dir={root / 'packer'}", f"--pack-extension={directory}"]
+            command = [str(chrome), "--use-mock-keychain", f"--user-data-dir={root / 'packer'}", f"--pack-extension={directory}"]
             if version == "2":
                 command.append(f"--pack-extension-key={root / 'v1.pem'}")
             subprocess.run(command, check=True)

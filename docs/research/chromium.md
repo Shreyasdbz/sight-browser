@@ -80,7 +80,9 @@ The benchmark alternates five launches per engine with a new workspace or CEF pr
 
 ## Repeat the checks
 
-Download the matching macOS arm64 **client** archive from the upstream builds and verify its digest before extraction. From the repository root, set `CEF_APP` to the extracted `cefclient.app`. The Node 22+ check starts its own loopback fixture and controls only the spawned client over inherited pipes.
+Download the matching macOS arm64 **client** archive from the upstream builds and verify its digest before extraction. From the repository root, set `CEF_APP` to the extracted `cefclient.app`. The disposable macOS launchers select `--use-mock-keychain` before startup. Chromium uses an in-memory test keychain for Safe Storage. A fresh user-data directory alone still uses the login keychain. Use only synthetic browser data in these runs. [Chromium key provider](https://github.com/chromium/chromium/blob/158.0.8127.89/components/os_crypt/async/browser/keychain_key_provider.mm#L43-L58)
+
+The Node 22+ check starts its own loopback fixture and controls only the spawned client over inherited pipes.
 
 ```sh
 node testing/engine-spike/check-cef.mjs "$CEF_APP/Contents/MacOS/cefclient"
@@ -93,7 +95,7 @@ python3 testing/engine-spike/compare-launch.py \
   "$study/build/Build/Products/Debug/Sight.app" "$CEF_APP"
 ```
 
-For the interactive comparison, copy [counter.html](../../testing/engine-spike/counter.html) to a temporary fixture directory. Put React and React DOM 18.3.1’s `umd/react.development.js` and `umd/react-dom.development.js` and Redux 4.2.1’s `dist/redux.js` alongside it. Serve the directory using `python3 -m http.server --bind 127.0.0.1`. Launch cefclient with `--cache-path` and `--user-data-dir` pointing to a disposable directory, then install the listed versions through the Store. Load `/counter.html`, increment the counter, open the Redux action, and use F12 to inspect React’s Components panel. Use a disposable macOS account with synthetic credentials for any pairing or fill test.
+For the interactive comparison, copy [counter.html](../../testing/engine-spike/counter.html) to a temporary fixture directory. Put React and React DOM 18.3.1’s `umd/react.development.js` and `umd/react-dom.development.js` and Redux 4.2.1’s `dist/redux.js` alongside it. Serve the directory using `python3 -m http.server --bind 127.0.0.1`. Launch cefclient with `--use-mock-keychain`, `--cache-path` and `--user-data-dir` pointing to a disposable directory, then install the listed versions through the Store. Load `/counter.html`, increment the counter, open the Redux action, and use F12 to inspect React’s Components panel. Use a disposable macOS account with synthetic credentials for any pairing or fill test.
 
 ## Distribution ownership
 

@@ -19,7 +19,7 @@ const profile = resolve(directory);
 await access(resolve(executable), constants.X_OK);
 await access(profile, constants.W_OK);
 const browser = spawn(resolve(executable), [
-  '--enable-features=ExtensionInstallSiteAccessOptions', '--remote-debugging-pipe',
+  '--enable-features=ExtensionInstallSiteAccessOptions', '--use-mock-keychain', '--remote-debugging-pipe',
   '--cache-path=' + profile, '--user-data-dir=' + profile, '--url=about:blank',
 ], { cwd: profile, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
 const closed = once(browser, 'close');
