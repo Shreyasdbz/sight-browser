@@ -78,6 +78,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   private weak var popupAnchor: NSView?
   private weak var popup: NSPopover?
   private var popupRequest: (id: String, tab: UUID, time: Date)?
+  var needsPopupAnchor: Bool { popupRequest != nil || popup != nil }
   private(set) var items: [Item] = []
   private(set) var review: Review?
   private(set) var busy = false
@@ -561,8 +562,15 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     else { return }
     closePopup()
     popupAnchor = view
-    popupRequest = (id, tab.id, .now)
+    let issued = Date.now
+    popupRequest = (id, tab.id, issued)
     context.performAction(for: tab)
+    // An action may handle the click without asking WebKit for a popup.
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(5))
+      guard let self, self.popupRequest?.time == issued else { return }
+      self.closePopup()
+    }
   }
 
   func webExtensionController(
@@ -578,6 +586,8 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     }
     popupRequest = nil
     popup = popover
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(popupDidClose(_:)), name: NSPopover.didCloseNotification, object: popover)
     popover.behavior = .transient
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
     completionHandler(nil)
@@ -686,8 +696,18 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     browser?.session.spaces.flatMap(\.tabs).filter { !$0.isPrivate } ?? []
   }
 
+  @objc private func popupDidClose(_ notice: Notification) {
+    guard let closed = notice.object as? NSPopover, closed === popup else { return }
+    NotificationCenter.default.removeObserver(self, name: NSPopover.didCloseNotification, object: closed)
+    popup = nil
+    popupAnchor = nil
+  }
+
   private func closePopup() {
-    popup?.close()
+    if let popup {
+      NotificationCenter.default.removeObserver(self, name: NSPopover.didCloseNotification, object: popup)
+      popup.close()
+    }
     popup = nil
     popupRequest = nil
     popupAnchor = nil

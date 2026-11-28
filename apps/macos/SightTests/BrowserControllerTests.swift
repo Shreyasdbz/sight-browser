@@ -565,7 +565,7 @@ final class BrowserControllerTests: XCTestCase {
         });
         """
       for (name, contents) in [
-        "manifest.json": manifest, "popup.html": "<title>User Agent Fixture</title>",
+        "manifest.json": manifest, "popup.html": "<title>User Agent Fixture</title><body style='width:180px;height:90px'>Fixture action</body>",
         "worker.js": worker,
       ] {
         try Data(contents.utf8).write(to: fixture.appendingPathComponent(name))
@@ -598,6 +598,27 @@ final class BrowserControllerTests: XCTestCase {
       await manager.approve()
       let context = try XCTUnwrap(manager.controller.extensionContexts.first)
       let tab = try XCTUnwrap(manager.activeTab(for: context))
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 160),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let button = NSButton(title: "Open action", target: nil, action: nil)
+      let stack = NSStackView(views: [button, page])
+      stack.orientation = .vertical
+      window.contentView = stack
+      window.makeKeyAndOrderFront(nil)
+      let action = try XCTUnwrap(context.action(for: tab))
+      XCTAssertTrue(action.presentsPopup)
+      let shown = expectation(forNotification: NSPopover.didShowNotification, object: nil)
+      let item = try XCTUnwrap(manager.items.first)
+      manager.runAction(item.id, anchoredAt: button)
+      XCTAssertTrue(manager.needsPopupAnchor)
+      await fulfillment(of: [shown], timeout: 8)
+      XCTAssertTrue(manager.needsPopupAnchor)
+      action.popupPopover?.close()
+      let released = await waitUntil { !manager.needsPopupAnchor }
+      XCTAssertTrue(released)
+
       let popup = try XCTUnwrap(context.action(for: tab)?.popupWebView)
       XCTAssertEqual(page.configuration.websiteDataStore.identifier, profileID)
       XCTAssertEqual(popup.configuration.websiteDataStore.identifier, profileID)

@@ -21,12 +21,13 @@ struct WorkspaceSplitView<Sidebar: View, Content: View>: View {
   let hasRail: Bool
   let autoHide: Bool
   @Binding var revealed: Bool
-  let keepsKeyboardFocus: Bool
+  let keepsRailOpen: Bool
   let revealWithKeyboard: () -> Void
   @ViewBuilder let sidebar: Sidebar
   @ViewBuilder let content: Content
   @AppStorage("workspace-sidebar-width") private var preferredWidth = Double(SidebarWidth.standard)
   @State private var draggingWidth: CGFloat?
+  @State private var pointerInRail = false
 
   var body: some View {
     GeometryReader { geometry in
@@ -50,7 +51,8 @@ struct WorkspaceSplitView<Sidebar: View, Content: View>: View {
             }
             .background(.background)
             .onHover { inside in
-              if autoHide && !inside && !keepsKeyboardFocus { revealed = false }
+              pointerInRail = inside
+              if autoHide && !inside && !keepsRailOpen { revealed = false }
             }
           } else {
             Button(action: revealWithKeyboard) {
@@ -64,6 +66,9 @@ struct WorkspaceSplitView<Sidebar: View, Content: View>: View {
             .onHover { if $0 { revealed = true } }
           }
         }
+      }
+      .onChange(of: keepsRailOpen) {
+        if autoHide && !keepsRailOpen && !pointerInRail { revealed = false }
       }
     }
   }

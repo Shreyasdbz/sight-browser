@@ -9,6 +9,7 @@ import WebKit
 struct BrowserView: View {
   @Bindable var browser: BrowserController
   @State private var showAddressOverlay = false
+  @State private var overlayFocusRequest = 0
   @State private var railRevealed = false
   @State private var keyboardRail = false
   @FocusState private var railFocused: Bool
@@ -70,7 +71,7 @@ struct BrowserView: View {
     WorkspaceSplitView(
       hasRail: browser.appearance.layout != .horizontal,
       autoHide: browser.appearance.autoHidesRail, revealed: $railRevealed,
-      keepsKeyboardFocus: keyboardRail || showDownloads || showExtensions,
+      keepsRailOpen: keyboardRail || showDownloads || showExtensions || browser.extensions?.needsPopupAnchor == true,
       revealWithKeyboard: revealRail
     ) {
       sidebar
@@ -93,10 +94,14 @@ struct BrowserView: View {
         Color.black.opacity(0.12).onTapGesture { closeAddressOverlay() }.accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 6) {
           HStack {
-            addressField
+            OverlayAddressField(text: addressBinding, focusRequest: overlayFocusRequest) {
+              commitAddress(highlightedAddress)
+            }
+            .background { suggestionKeys }
             control(
               "Close Address", image: "xmark", id: "close-address-overlay",
               action: closeAddressOverlay)
+              .keyboardShortcut(.cancelAction)
           }
           if !addressMatches.isEmpty { addressMatchList }
           HStack {
@@ -108,7 +113,6 @@ struct BrowserView: View {
         .padding(12).frame(maxWidth: 540)
         .background(.regularMaterial, in: .rect(cornerRadius: 10))
         .shadow(radius: 8).padding()
-        .onAppear { addressFocused = true }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("address-overlay")
       }
@@ -127,8 +131,14 @@ struct BrowserView: View {
         railRevealed = false
         showWorkspace = false
         let wasEditing = showAddressOverlay || addressFocused
+        addressFocused = false
         showAddressOverlay = wasEditing && browser.appearance.layout == .vertical
-        if wasEditing { Task { @MainActor in addressFocused = true } }
+        if wasEditing && !showAddressOverlay {
+          Task { @MainActor in
+            await Task.yield()
+            addressFocused = true
+          }
+        }
         dismissAddressSuggestions()
       }
       .onChange(of: browser.appearance.autoHidesRail) { railRevealed = false }
@@ -137,6 +147,9 @@ struct BrowserView: View {
         showAddressOverlay = false
         addressFocused = false
         railRevealed = false
+      }
+      .onChange(of: showAddressOverlay) {
+        browser.addressIsFocused = addressFocused || showAddressOverlay
       }
       .onChange(of: browser.findRequest) {
         if showAddressOverlay { closeAddressOverlay() }
@@ -147,13 +160,16 @@ struct BrowserView: View {
       .onChange(of: browser.session.selectedID) {
         showWorkspace = false
         railRevealed = false
-        if browser.selectedPage != nil && showAddressOverlay { closeAddressOverlay() }
+        if browser.selectedPage != nil && showAddressOverlay {
+          showAddressOverlay = false
+          addressFocused = false
+        }
         closeFind()
         dismissAddressSuggestions()
       }
       .onChange(of: addressFocused) {
-        browser.addressIsFocused = addressFocused
-        if !addressFocused { dismissAddressSuggestions() }
+        browser.addressIsFocused = addressFocused || showAddressOverlay
+        if !browser.addressIsFocused { dismissAddressSuggestions() }
       }
   }
 
@@ -640,7 +656,7 @@ struct BrowserView: View {
   }
 
   private var addressMatches: [BrowsingLibrary.Page] {
-    guard addressFocused, suggestingAddresses else { return [] }
+    guard addressFocused || showAddressOverlay, suggestingAddresses else { return [] }
     return browser.addressSuggestions
   }
 
@@ -710,8 +726,13 @@ struct BrowserView: View {
   }
 
   private func focusAddress() {
-    if browser.appearance.layout == .vertical { showAddressOverlay = true }
-    addressFocused = true
+    if browser.appearance.layout == .vertical {
+      addressFocused = false
+      overlayFocusRequest += 1
+      showAddressOverlay = true
+    } else {
+      addressFocused = true
+    }
   }
 
   private func closeAddressOverlay() {
@@ -825,42 +846,45 @@ struct BrowserView: View {
       .accessibilityIdentifier("committed-origin")
   }
 
+  private var addressBinding: Binding<String> {
+    Binding(
+      get: { browser.addressText },
+      set: {
+        browser.addressText = $0
+        highlightedAddress = nil
+        suggestingAddresses = true
+      })
+  }
+
   private var addressField: some View {
-    TextField(
-      "Address or search",
-      text: Binding(
-        get: { browser.addressText },
-        set: {
-          browser.addressText = $0
-          highlightedAddress = nil
-          suggestingAddresses = true
-        })
-    )
-    .focused($addressFocused)
-    .accessibilityIdentifier("address")
-    .disabled(!browser.ready)
-    .background {
-      if showAddressOverlay || !addressMatches.isEmpty {
-        AddressSuggestionKeys { key in
-          switch key {
-          case .next:
-            guard !addressMatches.isEmpty else { return false }
-            stepAddressSuggestion(1)
-          case .previous:
-            guard !addressMatches.isEmpty else { return false }
-            stepAddressSuggestion(-1)
-          case .dismiss:
-            if showAddressOverlay { closeAddressOverlay() } else { dismissAddressSuggestions() }
-          case .accept:
-            guard let highlightedAddress else { return false }
-            commitAddress(highlightedAddress)
-            }
-          return true
-          }
-        .accessibilityHidden(true)
+    TextField("Address or search", text: addressBinding)
+      .focused($addressFocused)
+      .accessibilityIdentifier("address")
+      .disabled(!browser.ready)
+      .background { suggestionKeys }
+      .onSubmit { commitAddress(highlightedAddress) }
+  }
+
+  @ViewBuilder private var suggestionKeys: some View {
+    if showAddressOverlay || !addressMatches.isEmpty {
+      AddressSuggestionKeys { key in
+        switch key {
+        case .next:
+          guard !addressMatches.isEmpty else { return false }
+          stepAddressSuggestion(1)
+        case .previous:
+          guard !addressMatches.isEmpty else { return false }
+          stepAddressSuggestion(-1)
+        case .dismiss:
+          if showAddressOverlay { closeAddressOverlay() } else { dismissAddressSuggestions() }
+        case .accept:
+          guard let highlightedAddress else { return false }
+          commitAddress(highlightedAddress)
         }
+        return true
       }
-    .onSubmit { commitAddress(highlightedAddress) }
+      .accessibilityHidden(true)
+    }
   }
 
   private var navigationBar: some View {
