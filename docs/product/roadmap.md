@@ -38,4 +38,16 @@ Epic: [**Spaces, pins and pinned groups (#9)**](https://github.com/Shreyasdbz/si
 | [Native sidebar (#19)](https://github.com/Shreyasdbz/sight-browser/issues/19) | Switch Spaces, manage pins and folders, and move items with labeled native controls and keyboard commands. Explicit Go to Pin Home and Unpin actions; closing a pin leaves its home in the sidebar. |
 | [Feature 2 exit verification (#20)](https://github.com/Shreyasdbz/sight-browser/issues/20) | Clean-profile keyboard and VoiceOver journeys, visually reviewed sidebar, post-quit/forced-exit restore, and export/import round trip. |
 
-Imports are explicit replacements after confirmation, not a merge. A workspace file contains browsing metadata and must be treated as sensitive. No sync, profile isolation, mobile UI, or new page privileges are included. Feature 1’s remaining release measurements and exact-OS checks are tracked in [#16](https://github.com/Shreyasdbz/sight-browser/issues/16).
+Imports are explicit replacements after confirmation, not a merge. A workspace file contains browsing metadata and must be treated as sensitive. No sync, profile isolation, mobile UI, or new page privileges are included. See the [native verification report](../engineering/feature-2-spaces.md). Exact macOS 15.4 verification for Features 1–2 and physical-Mac performance budgets are tracked in [#16](https://github.com/Shreyasdbz/sight-browser/issues/16); [sidebar resizing (#22)](https://github.com/Shreyasdbz/sight-browser/issues/22) and [drag-and-drop reordering (#23)](https://github.com/Shreyasdbz/sight-browser/issues/23) are follow-ups.
+
+## GitHub Project: Feature 3
+
+Epic: [**Daily-driver fundamentals (#10)**](https://github.com/Shreyasdbz/sight-browser/issues/10). Scenario: browse in two local profiles and a private context, manage site access and files explicitly, and return to regular browsing without leaking private activity into browser records. No extensions, sync, or mobile work.
+
+| Sub-issue | Acceptance evidence |
+| --- | --- |
+| [Profiles and private browsing (#24)](https://github.com/Shreyasdbz/sight-browser/issues/24) | Persistent WebKit stores and workspaces are isolated by profile; private browsing uses an ephemeral store and is excluded from restore, export, undo, and history. Verify storage isolation, teardown, and relaunch. |
+| [Site permissions (#25)](https://github.com/Shreyasdbz/sight-browser/issues/25) | Explicit current-origin consent for supported capabilities; reject ambiguous origins and verify allow, deny, revocation, OS denial, and navigation during the request. |
+| [Native downloads (#26)](https://github.com/Shreyasdbz/sight-browser/issues/26) | User-selected destinations, safe names, progress and cancellation; fixture evidence for authenticated files, duplicates, failure paths, and no auto-open. |
+| [History, bookmarks, find and zoom (#27)](https://github.com/Shreyasdbz/sight-browser/issues/27) | Local regular-profile history, explicit bookmarks and deletion, plus keyboard-accessible Find in Page and zoom. Verify durability, corruption handling, and private exclusion. |
+| [Feature 3 exit verification (#28)](https://github.com/Shreyasdbz/sight-browser/issues/28) | Run the site/file/permission fixture and keyboard/VoiceOver matrix on Apple silicon. Document actual passkey, media, and DRM behavior separately from supported browser workflows. |
