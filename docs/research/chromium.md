@@ -128,7 +128,7 @@ The Node 22+ check starts its own loopback fixture and controls only the spawned
 node testing/engine-spike/check-cef.mjs "$CEF_APP/Contents/MacOS/cefclient"
 
 study=$(mktemp -d)
-xcodebuild -project apps/macos/Sight.xcodeproj -scheme Sight -configuration Debug \
+tools/xcodebuild-sight -configuration Debug \
   -destination 'platform=macOS,arch=arm64' -derivedDataPath "$study/build" \
   PRODUCT_BUNDLE_IDENTIFIER=org.sightbrowser.EngineStudy CODE_SIGN_IDENTITY=- build
 python3 testing/engine-spike/compare-launch.py \
