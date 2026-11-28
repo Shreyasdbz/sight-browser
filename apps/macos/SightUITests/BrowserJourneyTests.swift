@@ -47,7 +47,8 @@ final class BrowserJourneyTests: XCTestCase {
     suggestion.click()
     assertAddress(url, in: app)
     app.typeKey("n", modifierFlags: [.command, .shift])
-    XCTAssertTrue(app.descendants(matching: .any)["private-browsing"].waitForExistence(timeout: 5))
+    let privateBadge = app.descendants(matching: .any)["private-browsing"]
+    XCTAssertTrue(privateBadge.waitForExistence(timeout: 5))
     field.click()
     field.typeText("Address cand")
     XCTAssertFalse(suggestion.exists)
@@ -58,9 +59,10 @@ final class BrowserJourneyTests: XCTestCase {
     prompt.textFields["Name"].typeText("Other")
     prompt.buttons["Create Profile"].click()
     let other = app.descendants(matching: .any)["profile-switcher"].firstMatch
-    let switched = XCTNSPredicateExpectation(
-      predicate: NSPredicate { _, _ in other.label.contains("Other") }, object: nil)
-    XCTAssertEqual(XCTWaiter.wait(for: [switched], timeout: 8), .completed)
+    XCTAssertTrue(privateBadge.waitForNonExistence(timeout: 8))
+    other.click()
+    XCTAssertTrue(app.menuItems["Other"].exists)
+    app.typeKey(.escape, modifierFlags: [])
     field.click()
     field.typeText("Address cand")
     XCTAssertFalse(suggestion.exists)
