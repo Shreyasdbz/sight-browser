@@ -8,6 +8,28 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testReaderShortcutReturnsToTheSourceAndKeepsItsAddress() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+    let article = "http://127.0.0.1:8765/article.html"
+    visit(article, in: app)
+    assertTab("Field report | Journal", at: 0, in: app)
+    let original = app.webViews.links["Journal navigation"]
+    XCTAssertTrue(original.waitForExistence(timeout: 8))
+    app.typeKey("r", modifierFlags: [.command, .shift])
+    XCTAssertTrue(original.waitForNonExistence(timeout: 8))
+    XCTAssertTrue(app.webViews.links["second field report"].exists)
+    assertAddress(article, in: app)
+    app.buttons["toggle-reader"].click()
+    XCTAssertTrue(original.waitForExistence(timeout: 8))
+    assertAddress(article, in: app)
+  }
+
   func testClipboardCommandsUseCommittedPageAndExplicitNavigation() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

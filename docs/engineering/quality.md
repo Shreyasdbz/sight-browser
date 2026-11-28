@@ -82,6 +82,12 @@ Typing in the address field queries at most 1,000 committed history entries from
 
 The portable regression covers ranking, case folding, scheme and www prefixes, result limits and deletion. The native journey seeds a synthetic history file and checks the fixture’s request counter before and after Return. It also exercises pointer activation, Escape, private tabs and a second profile. A separate native run on arm64 macOS 27.2.1 highlighted the second of two results with zero fixture requests, then observed exactly one request for that result after Return. Keypad Enter selected the first result in another run. With no highlight, Return loaded the typed address. The tab-switch chord continued to work while matches were open. Spoken VoiceOver output and IME behavior were outside the native run.
 
+## Article Reader
+
+On arm64 macOS 27.2.1, Cmd+Shift+R opened the fixture article and kept its original address and HTTP origin visible. Closing Reader restored the unsaved form value and the page’s measured scroll position of 1,190 pixels. Following a Reader link navigated the original tab, and Back returned to the article. A directory page remained visible with unavailable feedback. The private article address was absent from both saved session snapshots and library history after quit. In a separate fresh navigation, the fixture server recorded seven initial requests. Its log was byte-identical before opening Reader, after the reading surface rendered and after returning to the original page.
+
+Native WebKit regressions check article headings, prose, relative links, image-link descriptions, script and form exclusion, and rejection of teaser indexes and whitespace-only prose. They exercise independent zoom, transient data stores, source navigation, and recovery when the reading view reports process termination. The keyboard journey is also recorded in the UI suite. Minimum-OS and spoken VoiceOver qualification remain open.
+
 ## Bookmark HTML import
 
 Portable fixtures cover duplicate URLs, Unicode, repeated folder names across branches, an address saved while the preview is open, manual re-saving, and undo after archive decoding. Native parser fixtures cover Safari’s top-level entries, Chrome-style nested lists, incomplete HTML, glossary rejection and exclusion of description links. A native disk failure on import and on undo preserves the last committed state. Retrying each operation succeeds.

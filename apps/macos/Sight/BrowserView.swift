@@ -77,6 +77,7 @@ struct BrowserView: View {
       showFind = true
       findFocused = true
     }
+    .onChange(of: browser.selectedPage?.reader.view) { closeFind() }
     .onChange(of: browser.session.selectedID) {
       closeFind()
       dismissAddressSuggestions()
@@ -142,7 +143,11 @@ struct BrowserView: View {
       }
       Divider()
       if let page = browser.selectedPage {
-        PageHost(page: page.webView)
+        if page.reader.unavailable {
+          Text("Reader is unavailable for this page.").font(.callout)
+            .accessibilityIdentifier("reader-unavailable")
+        }
+        PageHost(page: page.displayedView)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if browser.status.extensionPageUnavailable {
         ContentUnavailableView(
@@ -632,6 +637,10 @@ struct BrowserView: View {
             }
           }
           .onSubmit { commitAddress(highlightedAddress) }
+        control(browser.selectedPage?.reader.view == nil ? "Show Reader" : "Hide Reader",
+                image: browser.selectedPage?.reader.view == nil ? "doc.plaintext" : "doc.plaintext.fill",
+                id: "toggle-reader", action: browser.toggleReader)
+          .disabled(!browser.canToggleReader)
         control("Close Tab", image: "xmark.square", id: "close-tab", action: browser.closeSelected)
           .disabled(!browser.ready)
         control("Downloads", image: "arrow.down.circle", id: "downloads") { showDownloads.toggle() }

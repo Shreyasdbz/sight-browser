@@ -9,6 +9,12 @@ Use an unsigned Apple silicon debug build and a fresh app state or disposable ma
 | Downloads | Authenticated loopback attachment, duplicate destination rejection, cancelled picker, write failure and private list teardown. | Use the actual destination sheet, cancel a slow transfer, test quarantine/metadata on the saved file and check that no file auto-opens. Transfers are session-only and cancel on profile switch. Private downloads explicitly saved to disk remain after private mode ends. |
 | Local library and utilities | History and bookmark separation, regular-only persistence, private guards, removal, WebKit text search, and zoom/reset. | Check Find focus and next/previous matching, bookmark add/open/remove, history deletion, and menu and sheet accessibility. Zoom is per realized page, not a stored site setting. |
 
+## Reading articles
+
+Choose **Browser → Show Reader**, click the document button beside the address field, or press **Cmd+Shift+R**. The address and origin remain visible. Reader uses the loaded page, retains headings and web links, and displays descriptive image text when available. Find, zoom and print target the reading view. Press the shortcut again or click **Hide Reader** to return to the same page and scroll position. Following a web link opens it in that tab.
+
+Reader works in regular and private tabs. If the page has no identifiable article, Sight leaves it open and shows a short explanation. Reader does not persist article copies or fetch a separate article feed.
+
 ## Importing bookmarks
 
 In a regular profile, open **Library → Bookmarks** (Cmd+Shift+B) and choose **Import Bookmark HTML…** (Cmd+Shift+I). The preview shows the destination profile, new addresses and their folder paths, duplicate count, and entries skipped because they lack an eligible web address. Import adds the reviewed entries in file order. Existing bookmarks keep their titles and places. Equal folder names under different parents retain their paths. The library displays folders as breadcrumbs on bookmarks. Empty folders have no entry in the library.

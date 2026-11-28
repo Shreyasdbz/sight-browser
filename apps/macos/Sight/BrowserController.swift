@@ -98,8 +98,17 @@ final class BrowserController {
   var status: PageState { session.selectedID.flatMap { pageState[$0] } ?? PageState() }
   var canPrint: Bool { ready && selectedPage != nil && status.committedURL != nil }
 
+  var canToggleReader: Bool {
+    ready && !status.isLoading && status.committedURL != nil && selectedPage?.canReadArticle == true
+  }
+
+  func toggleReader() {
+    guard canToggleReader, let page = selectedPage else { return }
+    Task { await page.reader.toggle(for: page) }
+  }
+
   func printOperation() -> NSPrintOperation? {
-    guard canPrint, let webView = selectedPage?.webView,
+    guard canPrint, let webView = selectedPage?.displayedView,
       let info = NSPrintInfo.shared.copy() as? NSPrintInfo
     else { return nil }
     info.horizontalPagination = .fit
@@ -594,24 +603,24 @@ final class BrowserController {
   }
 
   func find(_ text: String, backwards: Bool) async -> Bool {
-    guard !text.isEmpty, let page = selectedPage else { return false }
+    guard !text.isEmpty, let view = selectedPage?.displayedView else { return false }
     let configuration = WKFindConfiguration()
     configuration.backwards = backwards
     configuration.wraps = true
     let matched = await withCheckedContinuation { continuation in
-      page.webView.find(text, configuration: configuration) { result in
+      view.find(text, configuration: configuration) { result in
         continuation.resume(returning: result.matchFound)
       }
     }
-    return page === selectedPage && matched
+    return view === selectedPage?.displayedView && matched
   }
 
   func zoom(by change: Double) {
-    guard let view = selectedPage?.webView else { return }
+    guard let view = selectedPage?.displayedView else { return }
     view.pageZoom = min(3, max(0.5, view.pageZoom + change))
   }
 
-  func resetZoom() { selectedPage?.webView.pageZoom = 1 }
+  func resetZoom() { selectedPage?.displayedView.pageZoom = 1 }
 
   func revokePagePermissions() {
     selectedPage?.revokeMediaPermissions()
