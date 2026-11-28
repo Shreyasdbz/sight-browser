@@ -35,3 +35,12 @@ This policy applies as each feature lands. For each change test the nearest publ
 - `BrowserControllerTests` checks lazy restore across Spaces, closing a pin without deleting it, and protecting the current session when import cannot be saved. `BrowserJourneyTests` checks keyboard Space switching and pin-home navigation after relaunch. The [exit issue](https://github.com/Shreyasdbz/sight-browser/issues/20) tracks interactive visual, keyboard, and VoiceOver checks.
 - Workspace decoding rejects open and recently closed tab URLs disallowed by the navigation policy in both v1 and v2 archives.
 - `BrowserJourneyTests.testRestoreAndNextTabRevealSelectedPinsInNestedGroups` checks nested pin visibility and indentation on restore, the tab action menu's explicit name, and that Next Tab reveals a sibling pin after its ancestor is collapsed. The [native verification report](feature-2-spaces.md) records the keyboard and VoiceOver passes, real workspace dialogs, interrupted-write recovery, and the five-Space launch and memory sample.
+
+## Feature 3 regression evidence
+
+- Profile and private-store tests cover WebKit cookie isolation, resetting the ephemeral store when the last private tab closes, and case-specific workspace restore. The private-tab UI journey checks the visible mode indicator and regular-only restore. SightCore tests exclude private tabs from undo, snapshots, and export.
+- The regular-profile browsing library has portable tests for ordering, removal, history bounds and corrupt-file preservation. Native tests use the fixture page to check history and explicit bookmarks, private exclusion, WebKit find results, and zoom/reset.
+- Permission tests verify origin normalization and require a selected, committed main-frame origin both before and after asynchronous media consent. Download tests exercise a WebKit transfer from a cookie-authenticated attachment, duplicate destinations, picker cancellation, a failed destination, and private transfer teardown.
+- Review regressions cover recovery after a library write error, preserving history deletions over passive tab restoration, WebKit blob/data download links, and revoking media consent without losing Back/Forward navigation.
+- Repeated authenticated attachment clicks stay on the source page without a page-load error. Save, duplicate destination, cancellation, and write failures report their outcome through Downloads.
+- A delayed attachment response in a background tab clears the tab's loading state without starting a download or replacing the committed page.

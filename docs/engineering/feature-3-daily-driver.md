@@ -1,0 +1,56 @@
+# Feature 3 daily-driver verification
+
+Use an unsigned Apple silicon debug build and a fresh app state or disposable macOS user. Start the [loopback HTTP/TLS fixture server](../../tools/serve-browser-fixtures.py) and run the shared Sight Xcode scheme's unit and UI tests. [Issue #28](https://github.com/Shreyasdbz/sight-browser/issues/28) tracks the interactive exit evidence.
+
+| Surface | Automated check | Native exit check |
+| --- | --- | --- |
+| Profiles and private tabs | Distinct WebKit cookie stores, private teardown, separate workspace restore, private-mode accessibility label and relaunch. | Repeat across two named profiles with local storage and service workers. Switch with only the keyboard and VoiceOver. Confirm the Default profile can still restore an existing Feature 2 workspace. Named profile deletion and shared-profile windows are not implemented. |
+| Camera and microphone | Permission input matches the selected, committed top-level origin; cross-origin and background contexts, deny, and selection changes do not grant. Revocation invalidates pending consent and preserves Back/Forward history. | Use a trusted fixture and physical camera/microphone. Exercise browser consent and macOS system denial independently, cross-origin iframe and background requests, navigation during consent, and Revoke Camera and Microphone Access. Confirm capture ends and a subsequent request prompts again. No remembered browser grant is written to disk. |
+| Downloads | Authenticated loopback attachment, duplicate destination rejection, cancelled picker, write failure and private list teardown. | Use the actual destination sheet, cancel a slow transfer, test quarantine/metadata on the saved file and check that no file auto-opens. Transfers are session-only and cancel on profile switch. Private downloads explicitly saved to disk remain after private mode ends. |
+| Local library and utilities | History and bookmark separation, regular-only persistence, private guards, removal, WebKit text search, and zoom/reset. | Check Find focus and next/previous matching, bookmark add/open/remove, history deletion, and menu and sheet accessibility. Zoom is per realized page, not a stored site setting. |
+
+## Platform constraints
+
+- The app-mediated media permission path covers camera and microphone. Public WKUIDelegate geolocation mediation is not available on the minimum SDK/OS; this feature does not promise location, website notifications, or a general browser permission API.
+- Passkeys and platform credential integration are **not verified**. Do not infer availability from Safari or these unsigned tests; see the [platform feasibility gates](../research/platform.md#platform-feasibility-and-spike-gates).
+- Unencrypted audio/video and device capture depend on the OS, WebKit, codecs and permissions. DRM playback, including FairPlay site compatibility, is **not verified**; there is no Widevine support claim or work-around.
+
+In the exit report include the app SHA, OS build (minimum 15.4 and current supported system), hardware, actual fixture outcomes and any deviation. Separate interactive observation from CI results. Do not record site data or consent fixture secrets.
+
+## Apple silicon verification
+
+The full local Xcode suite, performance sample, and final desktop recording used app revision `e2e7859d5f5051ec06737e5c9d9db47cbc65919a`. The environment was macOS 26.6.2 (25G83) and Xcode 27.0 (27A266a) on an Apple M4 Pro VM (`VirtualMac2,1`, 12 vCPUs, 16 GiB). Desktop checks used an isolated session directory and a disposable bundle identifier so WebKit started with independent data. The HTTP and untrusted TLS servers ran on loopback. Exact macOS 15.4 remains open.
+
+The final desktop pass repeated private browsing, per-profile libraries, minimum-width layout, and the delayed background attachment. The ordinary attachment, keyboard Find and zoom, and media checks were run on `f1771fb`. VoiceOver evidence covers the specific actions below. Full per-control VoiceOver coverage, including consent and active download cancellation, remains open.
+
+| Criterion | Native result |
+| --- | --- |
+| Named profiles | **Pass.** Alpha and Beta independently held local storage and cookies. A service worker registered in Alpha was absent from Beta. Alpha recovered its local storage and worker after restart. Profile switching worked with the keyboard and VoiceOver. |
+| Private tabs | **Pass.** A private visit stayed out of History and Cmd-Shift-T, and Cmd-D created no bookmark. With a marked private page open, the real export sheet produced an archive containing only the two regular tabs. Clean Cmd-Q and relaunch restored those two tabs. VoiceOver announced Private and the selected private tab. Closing the last private tab cleared its Downloads entry. The file explicitly saved to disk remained. The next private session started with empty cookies and local storage while the regular profile retained its own state. |
+| Camera and microphone | **Blocked by absent devices.** The loopback requests returned `OverconstrainedError` before the Sight consent sheet. The VM exposed zero devices. The Revoke Camera and Microphone Access command preserved the existing document. Actual consent, macOS privacy denial, stopping a live stream, and prompting again after revocation remain open. |
+| Downloads | **Pass for the checked transfer actions.** An authenticated attachment used the real save sheet. The saved file carried `com.apple.quarantine` and stayed closed. Confirming Replace in the macOS sheet for an existing file ended in “Could not save” and preserved the original bytes. Keyboard cancellation stopped a progressing transfer. WebKit left a 2,031,616-byte partial file at the selected destination. VoiceOver opened Downloads and read the filename and Saved status. |
+| History and bookmarks | **Pass.** Alpha and Beta showed separate entries in both native sheets. Cmd-Y opened History. Activating an entry opened its URL in a new tab. VoiceOver removed a History entry, and the deletion held after relaunch. Cmd-D saved a bookmark. Cmd-Shift-B opened Bookmarks, and VoiceOver announced its title and URL, opened it in a new regular tab, and removed it. |
+| Find and zoom | **Pass for the checked controls.** Cmd-F focused Find. Return advanced between matches and Tab/Space activated Previous. An unmatched query showed “No matches,” which VoiceOver reached before activating Close Find. Cmd-=, Cmd--, and Cmd-0 enlarged, reduced, and reset the page. VoiceOver named all three zoom commands. |
+
+Repeated attachment links had opened the save sheet while showing a false page-load error. The patch in `f1771fb` handles WebKit's policy interruption as part of the download handoff. The repeated-link XCTest failed on the prior build and passed after the fix. The patched desktop build passed save, existing-destination rejection, and slow-transfer cancellation. On `e2e7859`, switching tabs during a delayed attachment prevented the save sheet and transfer from starting. Returning to the original tab showed Reload and the committed source page.
+
+### Visual review
+
+At the 640-point minimum, Sight's Find bar and Library sheet fit without overlap or clipped controls. Compared with Arc and Dia's published sidebar and profile layouts, Sight's fixed sidebar leaves less room to read the address and page at narrow widths. A collapsible or resizable sidebar and a searchable library with more room for long titles are larger polish items. The comparison used the public references and the native Sight window. [Arc](https://arc.net/) · [Dia](https://www.diabrowser.com/)
+
+### Launch and memory
+
+The Default profile restored a seeded Feature 2 v2 workspace with two Spaces, ten tabs, and nested pinned groups. The saved tab IDs, order, selections, group links and pin homes matched the seed. The selected loopback page loaded and each run started one WebContent process.
+
+| Run | Enabled address field | Selected fixture heading | Sight footprint | Sight + WebKit footprint |
+| --- | ---: | ---: | ---: | ---: |
+| Cold, one after purging disk caches | 1.73 s | 3.37 s | 37.5 MiB | 64.1 MiB |
+| Warm, median of three | 380 ms | 1.44 s | 35.8 MiB | 62.6 MiB |
+
+Timing starts at process launch and uses native accessibility readiness. Footprint is sampled five seconds after the heading and includes the attributable GPU, Networking and WebContent processes. This VM sample uses a ten-tab workload and serves as a spot check.
+
+### Automated checks
+
+- **Local Xcode at `e2e7859`.** 25 unit tests and six XCUITests passed with zero failures or skips, including `testBackgroundAttachmentEndsLoadingWithoutStartingADownload`, repeated attachment clicks, restored-history deletion, and private-tab relaunch. The first run passed all unit tests but timed out waiting for macOS to authorize UI automation. The full rerun passed after approval. Xcode reported 75.99% line coverage for `Sight.app`.
+- **Local SightCore.** 25 tests passed. Line coverage was 99.58% overall and 99.46% on lines changed relative to `origin/main`. Strict Swift format checks passed for the package.
+- **Hosted checks.** GitHub Actions billing blocked Linux and macOS CI for [PR #29](https://github.com/Shreyasdbz/sight-browser/pull/29). The local results above use the latest code from the PR for this verification.

@@ -243,6 +243,7 @@ public struct BrowserSession: Equatable, Sendable {
 
   /// Closes an ordinary tab, or resets a pinned tab to its home without removing it.
   /// The selection moves to the closest remaining tab if one exists.
+  /// Private tabs are never available through undo.
   public mutating func close(_ id: UUID) {
     guard let location = locate(id) else { return }
     if let home = spaces[location.space].tabs[location.tab].pin?.home {
@@ -256,6 +257,7 @@ public struct BrowserSession: Equatable, Sendable {
       return
     }
     let tab = removeTab(from: location)
+    guard !tab.isPrivate else { return }
     closed.append(
       ClosedTab(tab: tab, originalIndex: location.tab, spaceID: spaces[location.space].id))
     if closed.count > Self.closeLimit { closed.removeFirst() }

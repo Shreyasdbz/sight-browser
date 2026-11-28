@@ -45,6 +45,27 @@ class Handler(SimpleHTTPRequestHandler):
         elif self.path == "/slow-frame":
             sleep(4)
             self.send_html(b"<title>Slow Frame</title>")
+        elif self.path == "/download-auth":
+            body = b"<title>Download Fixture</title><a href='/fixture-download'>Get file</a>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Set-Cookie", "sight_download=allowed; Path=/; HttpOnly")
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path in ("/fixture-download", "/fixture-download?slow"):
+            if "sight_download=allowed" not in self.headers.get("Cookie", "").split("; "):
+                self.send_error(403)
+                return
+            if self.path.endswith("?slow"):
+                sleep(4)
+            body = b"Sight synthetic download\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", 'attachment; filename="fixture.txt"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         else:
             super().do_GET()
 

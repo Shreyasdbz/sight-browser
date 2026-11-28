@@ -7,6 +7,381 @@ import XCTest
 @testable import Sight
 
 final class BrowserControllerTests: XCTestCase {
+  @MainActor
+  func testRestoringATabDoesNotRecreateDeletedHistoryButVisitingDoes() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    let initial = BrowserController(sessionDirectory: directory)
+    await initial.start()
+    initial.addressText = url.absoluteString
+    XCTAssertTrue(initial.submitAddress())
+    let visited = await waitUntil { initial.library.history.first?.url == url }
+    XCTAssertTrue(visited)
+    let entry = try XCTUnwrap(initial.library.history.first)
+    initial.removeLibraryPage(entry, from: .history)
+    await initial.flush()
+
+    let restored = BrowserController(sessionDirectory: directory)
+    await restored.start()
+    let loaded = await waitUntil {
+      restored.status.committedURL == url && !restored.status.isLoading
+    }
+    XCTAssertTrue(loaded)
+    XCTAssertTrue(restored.library.history.isEmpty)
+    await restored.flush()
+    let library = try await BrowsingLibraryStore(directory: directory).load()
+    XCTAssertTrue(library.history.isEmpty)
+
+    restored.addressText = url.absoluteString
+    XCTAssertTrue(restored.submitAddress())
+    let revisited = await waitUntil { restored.library.history.first?.url == url }
+    XCTAssertTrue(revisited)
+    await restored.flush()
+  }
+
+  @MainActor
+  func testLibrarySaveRetriesAfterTransientFailure() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    browser.addressText = "http://127.0.0.1:8765/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.library.history.first?.title == "First Fixture" }
+    XCTAssertTrue(loaded)
+    await browser.flush()
+
+    let file = directory.appendingPathComponent("library.json")
+    let parked = directory.appendingPathComponent("parked-library.json")
+    try FileManager.default.moveItem(at: file, to: parked)
+    try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+    browser.bookmarkSelected()
+    await browser.flush()
+    XCTAssertNotNil(browser.libraryWarning)
+
+    try FileManager.default.removeItem(at: file)
+    try FileManager.default.moveItem(at: parked, to: file)
+    browser.bookmarkSelected()
+    await browser.flush()
+    XCTAssertNil(browser.libraryWarning)
+    let restored = try await BrowsingLibraryStore(directory: directory).load()
+    XCTAssertEqual(restored.bookmarks.map { $0.url.path }, ["/index.html"])
+  }
+
+  @MainActor
+  func testAuthenticatedDownloadUsesExplicitDestinationWithoutReplacingFiles() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let newFile = directory.appendingPathComponent("fixture.txt")
+    var destination: URL? = newFile
+    var proposals: [String] = []
+    let downloads = DownloadCenter { name in
+      proposals.append(name)
+      return destination
+    }
+    let browser = BrowserController(sessionDirectory: directory, downloads: downloads)
+    await browser.start()
+    browser.openPrivateTab()
+    let authPage = "http://127.0.0.1:8765/download-auth"
+    browser.addressText = authPage
+    XCTAssertTrue(browser.submitAddress())
+    let loggedIn = await waitUntil { browser.status.committedURL?.absoluteString == authPage }
+    XCTAssertTrue(loggedIn)
+    let webView = try XCTUnwrap(browser.selectedPage?.webView)
+
+    _ = try await webView.evaluateJavaScript("document.querySelector('a').click()")
+    let saved = await waitUntil { downloads.items.first?.state == .completed }
+    XCTAssertTrue(saved)
+    XCTAssertEqual(try Data(contentsOf: newFile), Data("Sight synthetic download\n".utf8))
+    XCTAssertEqual(browser.status.committedURL?.absoluteString, authPage)
+    XCTAssertFalse(browser.status.isLoading)
+    XCTAssertNil(browser.status.error)
+
+    _ = try await webView.evaluateJavaScript("document.querySelector('a').click()")
+    let protected = await waitUntil { downloads.items.first?.state == .failed }
+    XCTAssertTrue(protected)
+    XCTAssertEqual(try Data(contentsOf: newFile), Data("Sight synthetic download\n".utf8))
+    XCTAssertNil(browser.status.error)
+    XCTAssertFalse(browser.status.isLoading)
+
+    destination = nil
+    _ = try await webView.evaluateJavaScript("document.querySelector('a').click()")
+    let cancelled = await waitUntil { downloads.items.first?.state == .cancelled }
+    XCTAssertTrue(cancelled)
+    XCTAssertNil(browser.status.error)
+
+    destination = directory.appendingPathComponent("missing/new.txt")
+    _ = try await webView.evaluateJavaScript("document.querySelector('a').click()")
+    let failed = await waitUntil { downloads.items.first?.state == .failed }
+    XCTAssertTrue(failed)
+    XCTAssertNil(browser.status.error)
+    XCTAssertEqual(proposals, Array(repeating: "fixture.txt", count: 4))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(destination).path))
+    browser.closeSelected()
+    XCTAssertTrue(downloads.items.isEmpty)
+  }
+
+  @MainActor
+  func testBackgroundAttachmentEndsLoadingWithoutStartingADownload() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let downloads = DownloadCenter { _ in
+      XCTFail("A background attachment must not request a destination")
+      return nil
+    }
+    let browser = BrowserController(sessionDirectory: directory, downloads: downloads)
+    await browser.start()
+    browser.openPrivateTab()
+    let authPage = "http://127.0.0.1:8765/download-auth"
+    browser.addressText = authPage
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil {
+      browser.status.committedURL?.absoluteString == authPage && !browser.status.isLoading
+    }
+    XCTAssertTrue(loaded)
+    let page = try XCTUnwrap(browser.selectedPage)
+    let tab = try XCTUnwrap(browser.session.selectedID)
+
+    browser.addressText = "http://127.0.0.1:8765/fixture-download?slow"
+    XCTAssertTrue(browser.submitAddress())
+    guard await waitUntil({ browser.status.isLoading && page.isMainFrameProvisional }) else {
+      return XCTFail("Expected the attachment navigation to start")
+    }
+    browser.openTab()
+    XCTAssertNotEqual(browser.session.selectedID, tab)
+    guard await waitUntil({ !page.isMainFrameProvisional && !page.webView.isLoading }) else {
+      return XCTFail("Expected WebKit to end the background navigation")
+    }
+
+    browser.selectTab(tab)
+    XCTAssertFalse(browser.status.isLoading)
+    XCTAssertNil(browser.status.error)
+    XCTAssertEqual(browser.status.committedURL?.absoluteString, authPage)
+    XCTAssertTrue(downloads.items.isEmpty)
+  }
+
+  @MainActor
+  func testBlobAndDataDownloadLinksUseTheDestinationPicker() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let downloads = DownloadCenter { directory.appendingPathComponent($0) }
+    let browser = BrowserController(sessionDirectory: directory, downloads: downloads)
+    await browser.start()
+    let fixture = "http://127.0.0.1:8765/index.html"
+    browser.addressText = fixture
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.status.committedURL?.absoluteString == fixture }
+    XCTAssertTrue(loaded)
+    let webView = try XCTUnwrap(browser.selectedPage?.webView)
+    for (name, expression) in [
+      ("blob.txt", "URL.createObjectURL(new Blob(['fixture'], { type: 'text/plain' }))"),
+      ("data.txt", "'data:text/plain,fixture'"),
+    ] {
+      _ = try await webView.evaluateJavaScript(
+        """
+        (() => {
+          const link = document.createElement('a');
+          link.href = \(expression);
+          link.download = '\(name)';
+          document.body.appendChild(link);
+          link.click();
+        })();
+        """)
+      let saved = await waitUntil {
+        downloads.items.contains { $0.name == name && $0.state == .completed }
+      }
+      XCTAssertTrue(saved, "Expected a completed \(name) download")
+      XCTAssertEqual(
+        try Data(contentsOf: directory.appendingPathComponent(name)), Data("fixture".utf8))
+      XCTAssertEqual(browser.status.committedURL?.absoluteString, fixture)
+    }
+  }
+
+  @MainActor
+  func testDownloadNameTreatsPathAndControlCharactersAsData() {
+    let name = DownloadCenter.safeName("../elsewhere\\foo:\nbar")
+    XCTAssertEqual(name, "_elsewhere_foo__bar")
+    XCTAssertEqual(DownloadCenter.safeName("..."), "Download")
+    XCTAssertLessThanOrEqual(
+      DownloadCenter.safeName(String(repeating: "💾", count: 100)).utf8.count, 180)
+  }
+
+  @MainActor
+  func testRevokingMediaKeepsTheCurrentPageAndBackForwardHistory() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    let fixture = "http://127.0.0.1:8765/index.html"
+    for address in [fixture, fixture + "?second", fixture + "?third"] {
+      browser.addressText = address
+      XCTAssertTrue(browser.submitAddress())
+      let loaded = await waitUntil {
+        browser.status.committedURL?.absoluteString == address && !browser.status.isLoading
+      }
+      XCTAssertTrue(loaded)
+    }
+    browser.goBack()
+    let returned = await waitUntil {
+      browser.status.committedURL?.absoluteString == fixture + "?second"
+        && !browser.status.isLoading
+    }
+    XCTAssertTrue(returned)
+    let page = try XCTUnwrap(browser.selectedPage)
+    XCTAssertTrue(page.webView.canGoBack)
+    XCTAssertTrue(page.webView.canGoForward)
+
+    browser.revokePagePermissions()
+    XCTAssertTrue(browser.selectedPage === page)
+    XCTAssertEqual(browser.status.committedURL?.absoluteString, fixture + "?second")
+    XCTAssertTrue(page.webView.canGoBack)
+    XCTAssertTrue(page.webView.canGoForward)
+    await browser.flush()
+  }
+
+  @MainActor
+  func testMediaConsentIsBoundToAnActiveCommittedMainFrame() async throws {
+    var selected = true
+    let driver = PageDriver(
+      dataStore: .nonPersistent(), isSelected: { selected }, publish: { _ in })
+    let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    let origin = try XCTUnwrap(WebOrigin(url))
+    let foreign = try XCTUnwrap(WebOrigin(scheme: "http", host: origin.host, port: 8766))
+    let beforeCommit = await driver.authorizeMedia(origin, mainFrame: true) { true }
+    XCTAssertEqual(beforeCommit, .deny)
+    driver.open(url)
+    let loaded = await waitUntil { driver.committedURL == url }
+    XCTAssertTrue(loaded)
+    let rejectedFrame = await driver.authorizeMedia(origin, mainFrame: false) {
+      XCTFail("A subframe must not prompt")
+      return true
+    }
+    XCTAssertEqual(rejectedFrame, .deny)
+    let rejectedOrigin = await driver.authorizeMedia(foreign, mainFrame: true) {
+      XCTFail("A mismatched origin must not prompt")
+      return true
+    }
+    XCTAssertEqual(rejectedOrigin, .deny)
+    let denied = await driver.authorizeMedia(origin, mainFrame: true) { false }
+    XCTAssertEqual(denied, .deny)
+    let granted = await driver.authorizeMedia(origin, mainFrame: true) { true }
+    XCTAssertEqual(granted, .grant)
+    let revoked = await driver.authorizeMedia(origin, mainFrame: true) {
+      driver.revokeMediaPermissions()
+      return true
+    }
+    XCTAssertEqual(revoked, .deny)
+    let stale = await driver.authorizeMedia(origin, mainFrame: true) {
+      selected = false
+      return true
+    }
+    XCTAssertEqual(stale, .deny)
+  }
+
+  @MainActor
+  func testLibraryRecordsRegularVisitsOnlyAndWebKitFindAndZoomWork() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    browser.addressText = "http://127.0.0.1:8765/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.library.history.first?.title == "First Fixture" }
+    XCTAssertTrue(loaded)
+    let found = await browser.find("First fixture page", backwards: false)
+    let missing = await browser.find("not on this page", backwards: true)
+    XCTAssertTrue(found)
+    XCTAssertFalse(missing)
+    browser.zoom(by: 0.2)
+    XCTAssertEqual(try XCTUnwrap(browser.selectedPage?.webView.pageZoom), 1.2, accuracy: 0.001)
+    browser.resetZoom()
+    XCTAssertEqual(browser.selectedPage?.webView.pageZoom, 1)
+    browser.bookmarkSelected()
+    browser.openPrivateTab()
+    browser.addressText = "http://127.0.0.1:8765/second.html"
+    XCTAssertTrue(browser.submitAddress())
+    let privateLoaded = await waitUntil { browser.status.committedURL?.path == "/second.html" }
+    XCTAssertTrue(privateLoaded)
+    browser.bookmarkSelected()
+    await browser.flush()
+    let stored = try await BrowsingLibraryStore(directory: directory).load()
+    XCTAssertEqual(stored.history.map { $0.url.path }, ["/index.html"])
+    XCTAssertEqual(stored.bookmarks.map { $0.url.path }, ["/index.html"])
+  }
+
+  @MainActor
+  func testProfileAndPrivateStoresIsolateCookiesAndWorkspaces() async throws {
+    let directory = temporaryDirectory()
+    let suite = "Sight.Tests.\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer {
+      defaults.removePersistentDomain(forName: suite)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await browser.start()
+    browser.openRegularTab()
+    let originallySelected = browser.session.selectedID
+    await browser.createProfile("Work")
+    let workID = try XCTUnwrap(browser.profile.id)
+    XCTAssertNotEqual(browser.session.selectedID, originallySelected)
+
+    browser.addressText = "http://127.0.0.1:8765/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let workStore = try XCTUnwrap(browser.selectedPage?.webView.configuration.websiteDataStore)
+    XCTAssertEqual(workStore.identifier, workID)
+    let workLoaded = await waitUntil { browser.status.committedURL?.path == "/index.html" }
+    XCTAssertTrue(workLoaded)
+    let workTab = browser.session.selectedID
+    let cookie = try XCTUnwrap(
+      HTTPCookie(properties: [
+        .domain: "example.test", .path: "/", .name: "fixture", .value: "work",
+      ]))
+    await workStore.httpCookieStore.setCookie(cookie)
+    let workCookies = await workStore.httpCookieStore.allCookies()
+    XCTAssertTrue(workCookies.contains { $0.name == cookie.name })
+
+    browser.openPrivateTab()
+    browser.addressText = "http://127.0.0.1:8765/second.html"
+    XCTAssertTrue(browser.submitAddress())
+    let privateStore = try XCTUnwrap(browser.selectedPage?.webView.configuration.websiteDataStore)
+    XCTAssertFalse(privateStore.isPersistent)
+    let privateCookies = await privateStore.httpCookieStore.allCookies()
+    XCTAssertTrue(privateCookies.isEmpty)
+    await privateStore.httpCookieStore.setCookie(cookie)
+    browser.closeSelected()
+    XCTAssertFalse(browser.session.canReopen)
+    browser.openPrivateTab()
+    browser.addressText = "http://127.0.0.1:8765/second.html"
+    XCTAssertTrue(browser.submitAddress())
+    let freshStore = try XCTUnwrap(browser.selectedPage?.webView.configuration.websiteDataStore)
+    let freshCookies = await freshStore.httpCookieStore.allCookies()
+    XCTAssertFalse(freshStore === privateStore)
+    XCTAssertTrue(freshCookies.isEmpty)
+
+    await browser.selectProfile(nil)
+    XCTAssertEqual(browser.session.selectedID, originallySelected)
+    browser.addressText = "http://127.0.0.1:8765/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let regularStore = try XCTUnwrap(browser.selectedPage?.webView.configuration.websiteDataStore)
+    let regularCookies = await regularStore.httpCookieStore.allCookies()
+    XCTAssertTrue(regularStore.isPersistent)
+    XCTAssertFalse(regularCookies.contains { $0.domain == cookie.domain && $0.name == cookie.name })
+    await browser.flush()
+
+    let reopened = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await reopened.start()
+    XCTAssertTrue(reopened.profiles.contains { $0.id == workID })
+    await reopened.selectProfile(workID)
+    XCTAssertEqual(reopened.session.selectedID, workTab)
+    XCTAssertFalse(reopened.session.tabs.contains(where: \.isPrivate))
+    await reopened.selectProfile(nil)
+    await workStore.httpCookieStore.delete(cookie)
+  }
+
   func testAppTransportSecurityExceptionIsScopedToWebViews() throws {
     let settings = try XCTUnwrap(
       Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Bool])
@@ -410,7 +785,7 @@ final class BrowserControllerTests: XCTestCase {
     let untrusted = try XCTUnwrap(URL(string: "https://127.0.0.1:8766/index.html"))
     var finished = false
     var failures = 0
-    let page = PageDriver { change in
+    let page = PageDriver(dataStore: .nonPersistent()) { change in
       if case .finished = change { finished = true }
       if case .failed = change { failures += 1 }
     }

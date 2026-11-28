@@ -9,6 +9,12 @@ import WebKit
 struct BrowserView: View {
   @Bindable var browser: BrowserController
   @FocusState private var addressFocused: Bool
+  @FocusState private var findFocused: Bool
+  @State private var showFind = false
+  @State private var findText = ""
+  @State private var findFeedback: String?
+  @State private var findTask: Task<Void, Never>?
+  @State private var showDownloads = false
   @State private var naming: NameAction?
   @State private var name = ""
   @State private var showNamePrompt = false
@@ -23,6 +29,7 @@ struct BrowserView: View {
   }
 
   private enum NameAction {
+    case newProfile
     case newSpace
     case renameSpace(UUID)
     case newGroup(UUID?)
@@ -30,6 +37,7 @@ struct BrowserView: View {
 
     var title: String {
       switch self {
+      case .newProfile: "New Profile"
       case .newSpace: "New Space"
       case .renameSpace: "Rename Space"
       case .newGroup: "New Pinned Group"
@@ -39,6 +47,7 @@ struct BrowserView: View {
 
     var confirmation: String {
       switch self {
+      case .newProfile: "Create Profile"
       case .newSpace: "Create Space"
       case .newGroup: "Create Group"
       case .renameSpace, .renameGroup: "Rename"
@@ -57,7 +66,15 @@ struct BrowserView: View {
       if browser.ready && browser.selectedPage == nil { addressFocused = true }
     }
     .onChange(of: browser.focusRequest) { addressFocused = true }
+    .onChange(of: browser.findRequest) {
+      showFind = true
+      findFocused = true
+    }
+    .onChange(of: browser.session.selectedID) { closeFind() }
     .onChange(of: addressFocused) { browser.addressIsFocused = addressFocused }
+    .sheet(item: $browser.libraryPanel) { panel in
+      libraryView(panel)
+    }
     .alert(naming?.title ?? "Name", isPresented: $showNamePrompt) {
       TextField("Name", text: $name)
       Button("Cancel", role: .cancel) {}
@@ -87,6 +104,7 @@ struct BrowserView: View {
   private var browserContent: some View {
     VStack(spacing: 0) {
       navigationBar
+      if showFind { findBar }
       if let warning = browser.sessionWarning {
         Text(warning).padding(6).accessibilityIdentifier("session-warning")
       }
@@ -107,9 +125,98 @@ struct BrowserView: View {
     }
   }
 
+  private var findBar: some View {
+    HStack {
+      TextField("Find in Page", text: $findText)
+        .focused($findFocused)
+        .accessibilityIdentifier("find-in-page")
+        .onSubmit { searchPage(backwards: false) }
+        .onChange(of: findText) {
+          findTask?.cancel()
+          findFeedback = nil
+        }
+        .onExitCommand(perform: closeFind)
+      control("Previous Match", image: "chevron.up", id: "find-previous") {
+        searchPage(backwards: true)
+      }
+      control("Next Match", image: "chevron.down", id: "find-next") {
+        searchPage(backwards: false)
+      }
+      control("Close Find", image: "xmark", id: "close-find", action: closeFind)
+      if let findFeedback { Text(findFeedback).accessibilityIdentifier("find-result") }
+    }
+    .padding(6)
+  }
+
+  private func searchPage(backwards: Bool) {
+    findTask?.cancel()
+    guard !findText.isEmpty else { return }
+    let text = findText
+    findTask = Task {
+      let found = await browser.find(text, backwards: backwards)
+      guard !Task.isCancelled else { return }
+      findFeedback = found ? "Match found" : "No matches"
+    }
+  }
+
+  private func closeFind() {
+    findTask?.cancel()
+    showFind = false
+    findText = ""
+    findFeedback = nil
+  }
+
+  private func libraryView(_ panel: BrowserController.LibraryPanel) -> some View {
+    let entries = panel == .history ? browser.library.history : browser.library.bookmarks
+    return VStack(alignment: .leading) {
+      Text(panel.rawValue).font(.headline)
+      if let warning = browser.libraryWarning { Text(warning) }
+      if entries.isEmpty { Text("No \(panel.rawValue.lowercased()) entries.") }
+      List(entries) { page in
+        HStack {
+          Button {
+            browser.openLibraryPage(page)
+          } label: {
+            VStack(alignment: .leading) {
+              Text(page.title ?? page.url.host ?? "Page")
+              Text(page.url.absoluteString).font(.caption).foregroundStyle(.secondary)
+            }
+          }
+          .buttonStyle(.plain)
+          Spacer()
+          Button("Remove") { browser.removeLibraryPage(page, from: panel) }
+            .accessibilityLabel("Remove \(page.title ?? page.url.absoluteString)")
+        }
+      }
+      Button("Done") { browser.libraryPanel = nil }
+        .keyboardShortcut(.cancelAction)
+    }
+    .padding()
+    .frame(minWidth: 450, minHeight: 300)
+  }
+
   private var sidebar: some View {
     let space = browser.session.selectedSpace
     return VStack(alignment: .leading, spacing: 10) {
+      Menu {
+        ForEach(browser.profiles) { profile in
+          Button {
+            Task { await browser.selectProfile(profile.id) }
+          } label: {
+            if profile.id == browser.profile.id {
+              Label(profile.name, systemImage: "checkmark")
+            } else {
+              Text(profile.name)
+            }
+          }
+        }
+        Divider()
+        Button("New Profile…") { prompt(.newProfile) }
+      } label: {
+        Label(browser.profile.name, systemImage: "person.crop.circle").lineLimit(1)
+      }
+      .accessibilityLabel("Profiles: \(browser.profile.name)")
+      .accessibilityIdentifier("profile-switcher")
       HStack {
         Menu {
           ForEach(browser.session.spaces) { entry in
@@ -261,14 +368,14 @@ struct BrowserView: View {
       browser.selectTab(tab.id)
       if browser.selectedPage != nil { addressFocused = false }
     } label: {
-      Label(title, systemImage: tab.pin == nil ? "globe" : "pin")
+      Label(title, systemImage: tab.isPrivate ? "eye.slash" : (tab.pin == nil ? "globe" : "pin"))
         .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
           selected ? Color.accentColor.opacity(0.22) : Color.clear, in: .rect(cornerRadius: 5))
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(title)
+    .accessibilityLabel(tab.isPrivate ? "Private tab: \(title)" : title)
     .accessibilityIdentifier("tab-\(index)")
     .accessibilityAddTraits(selected ? .isSelected : [])
     .contextMenu { tabActions(tab, in: space) }
@@ -322,6 +429,9 @@ struct BrowserView: View {
 
   private func saveName() {
     switch naming {
+    case .newProfile:
+      let profileName = name
+      Task { await browser.createProfile(profileName) }
     case .newSpace: browser.createSpace(name)
     case .renameSpace(let id): browser.renameSpace(id, to: name)
     case .newGroup(let parent):
@@ -374,6 +484,11 @@ struct BrowserView: View {
   private var navigationBar: some View {
     VStack(alignment: .leading, spacing: 3) {
       HStack(spacing: 6) {
+        if browser.isPrivateSelection {
+          Label("Private", systemImage: "eye.slash")
+            .font(.caption)
+            .accessibilityIdentifier("private-browsing")
+        }
         control("Back", image: "chevron.left", id: "go-back", action: browser.goBack)
           .disabled(browser.selectedPage?.webView.canGoBack != true)
         control("Forward", image: "chevron.right", id: "go-forward", action: browser.goForward)
@@ -394,6 +509,8 @@ struct BrowserView: View {
           }
         control("Close Tab", image: "xmark.square", id: "close-tab", action: browser.closeSelected)
           .disabled(!browser.ready)
+        control("Downloads", image: "arrow.down.circle", id: "downloads") { showDownloads.toggle() }
+          .popover(isPresented: $showDownloads) { downloadList }
       }
       Text(browser.origin)
         .font(.caption.monospaced())
@@ -404,6 +521,35 @@ struct BrowserView: View {
         .accessibilityIdentifier("committed-origin")
     }
     .padding(6)
+  }
+
+  private var downloadList: some View {
+    let items = browser.downloads.items.filter { $0.isPrivate == browser.isPrivateSelection }
+    return VStack(alignment: .leading, spacing: 8) {
+      Text("Downloads").font(.headline)
+      if items.isEmpty { Text("No downloads in this session.") }
+      ForEach(items.prefix(12)) { item in
+        VStack(alignment: .leading) {
+          Text(item.name).lineLimit(1)
+          HStack {
+            if item.state == .transferring {
+              TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                ProgressView(value: browser.downloads.progress(for: item.id))
+                  .accessibilityLabel(item.state.rawValue)
+              }
+            } else {
+              Text(item.state.rawValue).foregroundStyle(.secondary)
+            }
+            if item.state == .transferring || item.state == .choosing {
+              Button("Cancel") { browser.downloads.cancel(item.id) }
+                .accessibilityLabel("Cancel \(item.name)")
+            }
+          }
+        }
+      }
+    }
+    .padding()
+    .frame(width: 300)
   }
 
   private func control(

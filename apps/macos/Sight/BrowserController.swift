@@ -2,12 +2,25 @@
 import Foundation
 import Observation
 import SightCore
+import WebKit
 import os
 
 /// Coordinates one window. The selected page is realized on demand, not while decoding a session.
 @MainActor
 @Observable
 final class BrowserController {
+  struct Profile: Codable, Identifiable {
+    let id: UUID?
+    let name: String
+  }
+
+  enum LibraryPanel: String, Identifiable {
+    case history = "History"
+    case bookmarks = "Bookmarks"
+
+    var id: Self { self }
+  }
+
   struct PageState {
     var committedURL: URL?
     var isLoading = false
@@ -16,8 +29,20 @@ final class BrowserController {
 
   private static let signposter = OSSignposter(
     subsystem: "com.sightbrowser.Sight", category: "Session")
-  private let store: SessionStore
-  private let saveSession: (BrowserSession) async throws -> Void
+  private let sessionDirectory: URL
+  private let profileDefaults: UserDefaults
+  private let defaultStore: SessionStore
+  private var store: SessionStore
+  private var libraryStore: BrowsingLibraryStore
+  private let saveOverride: ((BrowserSession) async throws -> Void)?
+  private var regularDataStore: WKWebsiteDataStore = .default()
+  let downloads: DownloadCenter
+  private(set) var profiles: [Profile]
+  private(set) var profile = Profile(id: nil, name: "Default")
+  private(set) var library = BrowsingLibrary()
+  private(set) var libraryWarning: String?
+  var libraryPanel: LibraryPanel?
+  private(set) var findRequest = 0
   private(set) var session = BrowserSession()
   private(set) var ready = false
   private(set) var sessionWarning: String?
@@ -25,19 +50,37 @@ final class BrowserController {
   var addressText = ""
   var addressIsFocused = false
   private var allowsWrites = true
+  private var allowsLibraryWrites = true
   private var pendingWrite: Task<Void, Never>?
+  private var pendingLibraryWrite: Task<Void, Never>?
   private var pages: [UUID: PageDriver] = [:]
   private var pageState: [UUID: PageState] = [:]
+  private var privateDataStore: WKWebsiteDataStore?
 
   init(
-    store: SessionStore? = nil, saveSession: ((BrowserSession) async throws -> Void)? = nil
+    store: SessionStore? = nil, sessionDirectory: URL? = nil,
+    profileDefaults: UserDefaults? = nil, downloads: DownloadCenter? = nil,
+    saveSession: ((BrowserSession) async throws -> Void)? = nil
   ) {
-    let store = store ?? SessionStore(directory: Self.sessionDirectory())
-    self.store = store
-    self.saveSession = saveSession ?? { try await store.save($0) }
+    let directory = sessionDirectory ?? Self.defaultSessionDirectory()
+    let defaults = profileDefaults ?? Self.defaultProfilePreferences(directory: directory)
+    self.sessionDirectory = directory
+    self.profileDefaults = defaults
+    let defaultStore = store ?? SessionStore(directory: directory)
+    self.defaultStore = defaultStore
+    self.store = defaultStore
+    self.downloads = downloads ?? DownloadCenter()
+    libraryStore = BrowsingLibraryStore(directory: directory)
+    saveOverride = saveSession
+    let saved =
+      defaults.data(forKey: "local-profiles").flatMap {
+        try? JSONDecoder().decode([Profile].self, from: $0)
+      } ?? []
+    profiles = [Profile(id: nil, name: "Default")] + saved.filter { $0.id != nil }
   }
 
   var selectedPage: PageDriver? { session.selectedID.flatMap { pages[$0] } }
+  var isPrivateSelection: Bool { session.selectedID.flatMap(session.tab)?.isPrivate == true }
   var status: PageState { session.selectedID.flatMap { pageState[$0] } ?? PageState() }
   var realizedPageCount: Int { pages.count }
   var selectedIndex: Int? { session.tabs.firstIndex { $0.id == session.selectedID } }
@@ -49,6 +92,50 @@ final class BrowserController {
     let displayHost = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
     let port = url.port.map { ":\($0)" } ?? ""
     return "\(scheme)://\(displayHost)\(port)"
+  }
+
+  func createProfile(_ name: String) async {
+    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard ready, !clean.isEmpty, !profiles.contains(where: { $0.name == clean }) else { return }
+    let entry = Profile(id: UUID(), name: clean)
+    let named = profiles.filter { $0.id != nil } + [entry]
+    guard let data = try? JSONEncoder().encode(named) else { return }
+    profileDefaults.set(data, forKey: "local-profiles")
+    profiles.append(entry)
+    await selectProfile(entry.id)
+  }
+
+  func selectProfile(_ id: UUID?) async {
+    guard ready, profile.id != id, let target = profiles.first(where: { $0.id == id })
+    else { return }
+    ready = false
+    await flush()
+    pendingWrite = nil
+    pendingLibraryWrite = nil
+    pages.removeAll()
+    pageState.removeAll()
+    privateDataStore = nil
+    downloads.clear()
+    session = BrowserSession()
+    sessionWarning = nil
+    library = BrowsingLibrary()
+    libraryWarning = nil
+    allowsLibraryWrites = true
+    libraryPanel = nil
+    allowsWrites = true
+    profile = target
+    if let id {
+      regularDataStore = WKWebsiteDataStore(forIdentifier: id)
+      let directory = sessionDirectory.appendingPathComponent("Profiles", isDirectory: true)
+        .appendingPathComponent(id.uuidString, isDirectory: true)
+      store = SessionStore(directory: directory)
+      libraryStore = BrowsingLibraryStore(directory: directory)
+    } else {
+      regularDataStore = .default()
+      store = defaultStore
+      libraryStore = BrowsingLibraryStore(directory: sessionDirectory)
+    }
+    await start()
   }
 
   /// Restores metadata and only wakes the selected page.
@@ -71,25 +158,37 @@ final class BrowserController {
       sessionWarning =
         "Sight could not read the saved session. The original files will not be changed."
     }
+    do {
+      library = try await libraryStore.load()
+    } catch {
+      allowsLibraryWrites = false
+      libraryWarning = "Sight could not read the browsing library. Its file will not be changed."
+    }
     if session.spaces.count == 1, session.tabs.isEmpty { session.open() }
     ready = true
     revealSelection()
   }
 
   /// Queues an empty tab and moves keyboard focus to its address field.
-  func openTab() {
+  func openTab() { openTab(isPrivate: isPrivateSelection) }
+
+  func openPrivateTab() { openTab(isPrivate: true) }
+
+  func openRegularTab() { openTab(isPrivate: false) }
+
+  private func openTab(isPrivate: Bool) {
     guard ready else { return }
-    session.open()
+    session.open(isPrivate: isPrivate)
     revealSelection()
     focusAddress()
-    save()
+    if !isPrivate { save() }
   }
 
   func selectTab(_ id: UUID) {
-    guard ready, session.tab(id) != nil else { return }
+    guard ready, let tab = session.tab(id) else { return }
     session.select(id)
     revealSelection()
-    save()
+    if !tab.isPrivate { save() }
   }
 
   func focusAddress() { focusRequest += 1 }
@@ -100,10 +199,14 @@ final class BrowserController {
   }
 
   func closeTab(_ id: UUID) {
-    guard ready, session.tab(id) != nil else { return }
+    guard ready, let tab = session.tab(id) else { return }
     session.close(id)
     pages[id] = nil
     pageState[id] = nil
+    if tab.isPrivate, !session.spaces.contains(where: { $0.tabs.contains(where: \.isPrivate) }) {
+      privateDataStore = nil
+      downloads.clear(privateOnly: true)
+    }
     if session.tabs.isEmpty || session.selectedID == id { session.open() }
     revealSelection()
     save()
@@ -217,7 +320,7 @@ final class BrowserController {
     ready = false
     defer { ready = true }
     await flush()
-    let write = Task { try await saveSession(imported) }
+    let write = Task { try await writeSession(imported) }
     pendingWrite = Task { _ = await write.result }
     do {
       try await write.value
@@ -226,6 +329,8 @@ final class BrowserController {
     }
     pages.removeAll()
     pageState.removeAll()
+    privateDataStore = nil
+    downloads.clear(privateOnly: true)
     session = imported
     revealSelection()
     return true
@@ -264,11 +369,73 @@ final class BrowserController {
     if let id = session.selectedID { pageState[id, default: PageState()].isLoading = false }
   }
 
+  func showLibrary(_ panel: LibraryPanel) {
+    guard ready, !isPrivateSelection else { return }
+    libraryPanel = panel
+  }
+
+  func bookmarkSelected() {
+    guard ready, let tab = session.selectedID.flatMap(session.tab), !tab.isPrivate,
+      let url = status.committedURL
+    else { return }
+    library.bookmark(url, title: tab.title, isPrivate: false)
+    saveLibrary()
+  }
+
+  func openLibraryPage(_ entry: BrowsingLibrary.Page) {
+    guard ready, !isPrivateSelection else { return }
+    libraryPanel = nil
+    let tab = session.open()
+    realize(tab).open(entry.url)
+    revealSelection()
+    save()
+  }
+
+  func removeLibraryPage(_ entry: BrowsingLibrary.Page, from panel: LibraryPanel) {
+    guard ready, !isPrivateSelection else { return }
+    switch panel {
+    case .history: library.removeVisit(entry.url)
+    case .bookmarks: library.removeBookmark(entry.url)
+    }
+    saveLibrary()
+  }
+
+  func requestFind() {
+    if selectedPage != nil { findRequest += 1 }
+  }
+
+  func find(_ text: String, backwards: Bool) async -> Bool {
+    guard !text.isEmpty, let page = selectedPage else { return false }
+    let configuration = WKFindConfiguration()
+    configuration.backwards = backwards
+    configuration.wraps = true
+    let matched = await withCheckedContinuation { continuation in
+      page.webView.find(text, configuration: configuration) { result in
+        continuation.resume(returning: result.matchFound)
+      }
+    }
+    return page === selectedPage && matched
+  }
+
+  func zoom(by change: Double) {
+    guard let view = selectedPage?.webView else { return }
+    view.pageZoom = min(3, max(0.5, view.pageZoom + change))
+  }
+
+  func resetZoom() { selectedPage?.webView.pageZoom = 1 }
+
+  func revokePagePermissions() {
+    selectedPage?.revokeMediaPermissions()
+  }
+
   /// Drains the save queue, including snapshots submitted while waiting on a write.
   func flush() async {
-    while let write = pendingWrite {
-      await write.value
-      if pendingWrite == write { return }
+    while true {
+      let workspace = pendingWrite
+      let library = pendingLibraryWrite
+      await workspace?.value
+      await library?.value
+      if pendingWrite == workspace && pendingLibraryWrite == library { return }
     }
   }
 
@@ -278,41 +445,84 @@ final class BrowserController {
       return
     }
     addressText = tab.url?.absoluteString ?? ""
-    if pages[tab.id] == nil, let url = tab.url { realize(tab.id).open(url) }
+    if pages[tab.id] == nil, let url = tab.url { realize(tab.id).open(url, restoring: true) }
   }
 
   private func realize(_ id: UUID) -> PageDriver {
     if let existing = pages[id] { return existing }
     let interval = Self.signposter.beginInterval("RealizePage")
     defer { Self.signposter.endInterval("RealizePage", interval) }
-    let page = PageDriver { [weak self] change in self?.receive(change, for: id) }
+    let dataStore: WKWebsiteDataStore
+    if session.tab(id)?.isPrivate == true {
+      let ephemeral = privateDataStore ?? .nonPersistent()
+      privateDataStore = ephemeral
+      dataStore = ephemeral
+    } else {
+      dataStore = regularDataStore
+    }
+    let instance = UUID()
+    let page = PageDriver(
+      dataStore: dataStore, instanceID: instance,
+      isSelected: { [weak self] in
+        self?.ready == true && self?.session.selectedID == id
+          && self?.pages[id]?.instanceID == instance
+      },
+      onDownload: { [weak self] download, window in
+        guard let self, self.pages[id]?.instanceID == instance,
+          let tab = self.session.tab(id)
+        else {
+          download.cancel(nil)
+          return
+        }
+        self.downloads.accept(download, in: window, isPrivate: tab.isPrivate)
+      },
+      publish: { [weak self] change in
+        guard let self, self.pages[id]?.instanceID == instance else { return }
+        self.receive(change, for: id)
+      }
+    )
     pages[id] = page
     return page
   }
 
   private func receive(_ change: PageDriver.Change, for id: UUID) {
-    guard ready, pages[id] != nil else { return }
+    guard ready, pages[id] != nil, let tab = session.tab(id) else { return }
     var state = pageState[id, default: PageState()]
     switch change {
     case .started:
       state = PageState(committedURL: state.committedURL, isLoading: true)
-    case .committed(let url, let title), .finished(let url, let title),
+    case .committed(let url, let title, _), .finished(let url, let title),
       .sameDocument(let url, let title):
       state.committedURL = url
       if case .finished = change { state.isLoading = false }
       session.update(id, url: url, title: title)
       if session.selectedID == id, !addressIsFocused { addressText = url.absoluteString }
-      save()
+      if !tab.isPrivate {
+        save()
+        switch change {
+        case .committed(_, _, restoring: false), .sameDocument:
+          library.visit(url, title: title, isPrivate: false)
+          saveLibrary()
+        case .finished:
+          updateVisitTitle(title, url: url)
+        default: break
+        }
+      }
     case .titleChanged(let url, let title):
       guard state.committedURL == url,
-        let tab = session.tab(id), tab.title != title
+        tab.title != title
       else { return }
       session.update(id, url: url, title: title)
-      save()
+      if !tab.isPrivate {
+        save()
+        updateVisitTitle(title, url: url)
+      }
       return
     case .failed(let message):
       state.isLoading = false
       state.error = message
+    case .loadEnded:
+      state.isLoading = false
     case .terminated:
       state = PageState(error: "This page stopped unexpectedly. Reload to recover it.")
     }
@@ -323,10 +533,16 @@ final class BrowserController {
     guard allowsWrites else { return }
     let snapshot = session
     let previous = pendingWrite
-    pendingWrite = Task { [weak self, saveSession] in
+    let store = store
+    let saveOverride = saveOverride
+    pendingWrite = Task { [weak self] in
       await previous?.value
       do {
-        try await saveSession(snapshot)
+        if let saveOverride {
+          try await saveOverride(snapshot)
+        } else {
+          try await store.save(snapshot)
+        }
       } catch {
         self?.sessionWarning =
           "Sight could not save this session. Your previous snapshot was preserved."
@@ -334,7 +550,46 @@ final class BrowserController {
     }
   }
 
-  private static func sessionDirectory() -> URL {
+  private func saveLibrary() {
+    guard allowsLibraryWrites else { return }
+    let snapshot = library
+    let store = libraryStore
+    let previous = pendingLibraryWrite
+    pendingLibraryWrite = Task { [weak self] in
+      await previous?.value
+      do {
+        try await store.save(snapshot)
+        self?.libraryWarning = nil
+      } catch {
+        self?.libraryWarning = "Sight could not save changes to the browsing library."
+      }
+    }
+  }
+
+  private func updateVisitTitle(_ title: String?, url: URL) {
+    let previous = library
+    library.updateVisitTitle(title, for: url)
+    if library != previous { saveLibrary() }
+  }
+
+  private func writeSession(_ snapshot: BrowserSession) async throws {
+    if let saveOverride {
+      try await saveOverride(snapshot)
+    } else {
+      try await store.save(snapshot)
+    }
+  }
+
+  private static func defaultProfilePreferences(directory: URL) -> UserDefaults {
+    #if DEBUG
+      if ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] != nil {
+        return UserDefaults(suiteName: "Sight.Tests.\(directory.lastPathComponent)") ?? .standard
+      }
+    #endif
+    return .standard
+  }
+
+  private static func defaultSessionDirectory() -> URL {
     #if DEBUG
       if let path = ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] {
         return URL(fileURLWithPath: path, isDirectory: true)

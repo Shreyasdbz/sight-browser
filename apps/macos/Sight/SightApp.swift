@@ -43,6 +43,11 @@ private struct BrowserCommands: Commands {
       Button("New Tab", action: browser.openTab)
         .keyboardShortcut("t", modifiers: .command)
         .disabled(!browser.ready)
+      Button("New Private Tab", action: browser.openPrivateTab)
+        .keyboardShortcut("n", modifiers: [.command, .shift])
+        .disabled(!browser.ready)
+      Button("New Regular Tab", action: browser.openRegularTab)
+        .disabled(!browser.ready || !browser.isPrivateSelection)
     }
     CommandGroup(replacing: .saveItem) {
       Button("Close Tab", action: browser.closeSelected)
@@ -50,6 +55,20 @@ private struct BrowserCommands: Commands {
         .disabled(!browser.ready)
       Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
         .keyboardShortcut("w", modifiers: [.command, .shift])
+    }
+    CommandGroup(after: .textEditing) {
+      Button("Find in Page", action: browser.requestFind)
+        .keyboardShortcut("f", modifiers: .command)
+        .disabled(browser.selectedPage == nil)
+    }
+    CommandMenu("Library") {
+      Button("History") { browser.showLibrary(.history) }
+        .keyboardShortcut("y", modifiers: .command)
+      Button("Bookmarks") { browser.showLibrary(.bookmarks) }
+        .keyboardShortcut("b", modifiers: [.command, .shift])
+      Button("Add Bookmark", action: browser.bookmarkSelected)
+        .keyboardShortcut("d", modifiers: .command)
+        .disabled(browser.status.committedURL == nil || browser.isPrivateSelection)
     }
     CommandMenu("Browser") {
       Button("Focus Address", action: browser.focusAddress)
@@ -88,6 +107,15 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut("r", modifiers: .command)
       Button("Stop Loading", action: browser.stop)
         .keyboardShortcut(".", modifiers: .command)
+      Divider()
+      Button("Zoom In") { browser.zoom(by: 0.1) }
+        .keyboardShortcut("=", modifiers: .command)
+      Button("Zoom Out") { browser.zoom(by: -0.1) }
+        .keyboardShortcut("-", modifiers: .command)
+      Button("Actual Size", action: browser.resetZoom)
+        .keyboardShortcut("0", modifiers: .command)
+      Button("Revoke Camera and Microphone Access", action: browser.revokePagePermissions)
+        .disabled(browser.status.committedURL == nil)
     }
   }
 }

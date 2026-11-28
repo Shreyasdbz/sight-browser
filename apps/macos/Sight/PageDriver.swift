@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import AppKit
 import SightCore
 import WebKit
 
@@ -12,11 +13,12 @@ import WebKit
 final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   enum Change {
     case started
-    case committed(URL, String?)
+    case committed(URL, String?, restoring: Bool)
     case finished(URL, String?)
     case sameDocument(URL, String?)
     case titleChanged(URL, String?)
     case failed(String)
+    case loadEnded
     case terminated
   }
 
@@ -42,6 +44,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private struct Attempt {
     let navigation: WKNavigation?
     let target: Target?
+    let restoring: Bool
   }
 
   private enum Phase {
@@ -51,7 +54,12 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   let webView: WKWebView
+  let instanceID: UUID
   private let publish: (Change) -> Void
+  private let isSelected: () -> Bool
+  private let onDownload: (WKDownload, NSWindow?) -> Void
+  private var mediaConsentEpoch = 0
+  private var mediaConsentPending = false
   private(set) var committedURL: URL?
   private var phase = Phase.idle
   private var requested: Attempt?
@@ -65,9 +73,18 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     return false
   }
 
-  init(publish: @escaping (Change) -> Void) {
+  init(
+    dataStore: WKWebsiteDataStore, instanceID: UUID = UUID(),
+    isSelected: @escaping () -> Bool = { false },
+    onDownload: @escaping (WKDownload, NSWindow?) -> Void = { download, _ in download.cancel(nil) },
+    publish: @escaping (Change) -> Void
+  ) {
     self.publish = publish
+    self.instanceID = instanceID
+    self.isSelected = isSelected
+    self.onDownload = onDownload
     let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = dataStore
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     webView = WKWebView(frame: .zero, configuration: configuration)
     super.init()
@@ -81,23 +98,24 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
   }
 
-  func open(_ url: URL) {
+  func open(_ url: URL, restoring: Bool = false) {
     guard AddressIntent.allowsNavigation(to: url) else {
       publish(.failed("Only HTTP and HTTPS pages can be opened."))
       return
     }
-    load(URLRequest(url: url))
+    load(URLRequest(url: url), restoring: restoring)
   }
 
-  private func load(_ request: URLRequest) {
-    begin(webView.load(request), target: request.url.map(Target.address))
+  private func load(_ request: URLRequest, restoring: Bool = false) {
+    begin(webView.load(request), target: request.url.map(Target.address), restoring: restoring)
   }
 
   @discardableResult
-  private func begin(_ navigation: WKNavigation?, target: Target?) -> Bool {
+  private func begin(_ navigation: WKNavigation?, target: Target?, restoring: Bool = false) -> Bool
+  {
     guard let navigation else { return false }
     retryTarget = nil
-    requested = Attempt(navigation: navigation, target: target)
+    requested = Attempt(navigation: navigation, target: target, restoring: restoring)
     return true
   }
 
@@ -160,9 +178,17 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction
   ) async -> WKNavigationActionPolicy {
     guard let url = navigationAction.request.url else { return .cancel }
-    if AddressIntent.allowsNavigation(to: url) { return .allow }
+    let isWebAddress = AddressIntent.allowsNavigation(to: url)
+    let scheme = url.scheme?.lowercased()
+    if navigationAction.shouldPerformDownload {
+      guard isSelected(), navigationAction.sourceFrame.isMainFrame,
+        isWebAddress || scheme == "blob" || scheme == "data"
+      else { return .cancel }
+      return .download
+    }
+    if isWebAddress { return .allow }
     if navigationAction.targetFrame?.isMainFrame == false,
-      ["about", "blob", "data"].contains(url.scheme ?? "")
+      scheme == "about" || scheme == "blob" || scheme == "data"
     {
       return .allow
     }
@@ -170,6 +196,47 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       publish(.failed("Sight did not open a non-web address."))
     }
     return .cancel
+  }
+
+  func webView(
+    _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse
+  ) async -> WKNavigationResponsePolicy {
+    guard navigationResponse.isForMainFrame,
+      let response = navigationResponse.response as? HTTPURLResponse,
+      let url = response.url, AddressIntent.allowsNavigation(to: url)
+    else { return .allow }
+    let disposition = response.value(forHTTPHeaderField: "Content-Disposition")?
+      .split(separator: ";", maxSplits: 1).first?
+      .trimmingCharacters(in: .whitespaces).lowercased()
+    if disposition == "attachment" || !navigationResponse.canShowMIMEType {
+      guard isSelected() else { return .cancel }
+      return .download
+    }
+    return .allow
+  }
+
+  func webView(
+    _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
+  ) {
+    beginDownload(download)
+  }
+
+  func webView(
+    _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+  ) {
+    beginDownload(download)
+  }
+
+  private func beginDownload(_ download: WKDownload) {
+    guard isSelected() else {
+      download.cancel(nil)
+      return
+    }
+    phase = .idle
+    requested = nil
+    retryTarget = nil
+    publish(.loadEnded)
+    onDownload(download, webView.window)
   }
 
   func webView(
@@ -184,13 +251,69 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     return nil
   }
 
+  func webView(
+    _ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+    initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType
+  ) async -> WKPermissionDecision {
+    guard let origin = WebOrigin(scheme: origin.protocol, host: origin.host, port: origin.port),
+      let window = webView.window
+    else { return .deny }
+    let capability: String
+    switch type {
+    case .camera: capability = "camera"
+    case .microphone: capability = "microphone"
+    case .cameraAndMicrophone: capability = "camera and microphone"
+    @unknown default: return .deny
+    }
+    return await authorizeMedia(origin, mainFrame: frame.isMainFrame) {
+      let alert = NSAlert()
+      alert.messageText = "Allow access to your \(capability)?"
+      alert.informativeText = "\(origin.displayName) is requesting access for this page."
+      alert.addButton(withTitle: "Don't Allow")
+      alert.addButton(withTitle: "Allow").keyEquivalent = ""
+      return await withCheckedContinuation { reply in
+        alert.beginSheetModal(for: window) { response in
+          reply.resume(returning: response == .alertSecondButtonReturn)
+        }
+      }
+    }
+  }
+
+  /// Revalidates the active document after asynchronous consent.
+  func authorizeMedia(
+    _ origin: WebOrigin, mainFrame: Bool, consent: () async -> Bool
+  ) async -> WKPermissionDecision {
+    guard mainFrame, !mediaConsentPending, canAuthorizeMedia(origin) else { return .deny }
+    let epoch = mediaConsentEpoch
+    mediaConsentPending = true
+    defer { mediaConsentPending = false }
+    guard await consent(), epoch == mediaConsentEpoch, canAuthorizeMedia(origin)
+    else { return .deny }
+    return .grant
+  }
+
+  /// Stops current capture and clears WebKit's cached access without replacing the page.
+  func revokeMediaPermissions() {
+    mediaConsentEpoch += 1
+    webView.setCameraCaptureState(.none, completionHandler: nil)
+    webView.setMicrophoneCaptureState(.none, completionHandler: nil)
+  }
+
+  private func canAuthorizeMedia(_ origin: WebOrigin) -> Bool {
+    isSelected() && requested == nil && !isMainFrameProvisional && origin.canRequestMedia
+      && committedURL.flatMap(WebOrigin.init) == origin
+      && webView.url.flatMap(WebOrigin.init) == origin
+  }
+
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     if let stoppedNavigation, stoppedNavigation == navigation { return }
+    mediaConsentEpoch += 1
     let matched = requested.flatMap { $0.navigation == navigation ? $0 : nil }
     let target = matched?.target ?? webView.url.flatMap(addressTarget)
     requested = nil
     retryTarget = nil
-    phase = .provisional(Attempt(navigation: navigation, target: target))
+    phase = .provisional(
+      Attempt(navigation: navigation, target: target, restoring: matched?.restoring ?? false))
     publish(.started)
   }
 
@@ -200,7 +323,8 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     guard case .provisional(let attempt) = phase, attempt.navigation == navigation,
       case .address = attempt.target, let url = webView.url, let target = addressTarget(url)
     else { return }
-    phase = .provisional(Attempt(navigation: navigation, target: target))
+    phase = .provisional(
+      Attempt(navigation: navigation, target: target, restoring: attempt.restoring))
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -209,7 +333,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     else { return }
     phase = .committed(navigation)
     committedURL = url
-    publish(.committed(url, webView.title))
+    publish(.committed(url, webView.title, restoring: attempt.restoring))
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -229,16 +353,25 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       return
     }
     let attempt: Attempt
+    let endedActiveLoad: Bool
     if case .provisional(let active) = phase, active.navigation == navigation {
       attempt = active
       phase = .idle
+      endedActiveLoad = true
     } else if let requested, requested.navigation == navigation {
       attempt = requested
       self.requested = nil
+      endedActiveLoad = false
     } else {
       return
     }
-    if (error as NSError).code != NSURLErrorCancelled {
+    let failure = error as NSError
+    // WebKit can interrupt the provisional frame before handing off an attachment
+    // to WKDownload. The policy interruption does not indicate a failed page load.
+    let interruptedByPolicy = failure.domain == "WebKitErrorDomain" && failure.code == 102
+    if failure.code == NSURLErrorCancelled || interruptedByPolicy {
+      if endedActiveLoad { publish(.loadEnded) }
+    } else {
       retryTarget = retryDestination(for: error, attempt: attempt)
       publishFailure()
     }
@@ -253,6 +386,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    mediaConsentEpoch += 1
     committedURL = nil
     phase = .idle
     requested = nil
@@ -277,6 +411,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         let actual = (try? result.get()) as? String, URL(string: actual) == url
       else { return }
       if requested?.target?.url == url { requested = nil }
+      mediaConsentEpoch += 1
       committedURL = url
       retryTarget = nil
       publish(.sameDocument(url, webView.title))

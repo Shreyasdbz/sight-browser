@@ -108,6 +108,7 @@ private struct StoreFixture {
   session.update(
     closed, url: URL(string: "https://example.test/private-closed"), title: "Private title")
   session.close(closed)
+  #expect(!session.canReopen)
   let selected = session.open(
     url: URL(string: "https://example.test/private-open"), isPrivate: true)
   try await store.save(session)
