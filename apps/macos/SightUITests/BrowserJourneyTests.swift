@@ -8,6 +8,56 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testSplitRoutesTheFirstPageClickAndKeyboardNavigationToTheFocusedTab() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    visit(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+    app.typeKey("t", modifierFlags: .command)
+    visit(second, in: app)
+    assertTab("Second Fixture", at: 1, in: app)
+    app.buttons["tab-0"].rightClick()
+    app.menuItems["Split With Selected Tab"].click()
+    let divider = app.descendants(matching: .splitter)["split-divider"]
+    XCTAssertTrue(divider.waitForExistence(timeout: 5))
+    assertAddress(second, in: app)
+    let link = app.webViews.links["Second page"]
+    XCTAssertTrue(link.waitForExistence(timeout: 8))
+    link.click()
+    assertTab("Second Fixture", at: 0, in: app)
+    app.buttons["go-back"].click()
+    assertAddress(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+
+    app.buttons["tab-1"].click()
+    app.typeKey("l", modifierFlags: .command)
+    assertAddress(second, in: app)
+    app.typeKey(.escape, modifierFlags: [])
+    app.typeKey(.rightArrow, modifierFlags: [.control, .command])
+    assertAddress(first, in: app)
+    app.typeKey(.leftArrow, modifierFlags: [.control, .command])
+    assertAddress(second, in: app)
+    app.typeKey("f", modifierFlags: .command)
+    let find = app.textFields["find-in-page"]
+    find.typeText("Second fixture page")
+    find.typeKey(.return, modifierFlags: [])
+    let found = app.staticTexts["find-result"]
+    XCTAssertTrue(found.waitForExistence(timeout: 8))
+    XCTAssertTrue(found.label == "Match found" || found.value as? String == "Match found")
+    find.typeKey(.escape, modifierFlags: [])
+    app.menuBars.menuBarItems["Browser"].click()
+    app.menuItems["Separate Split Tabs"].click()
+    XCTAssertTrue(divider.waitForNonExistence(timeout: 5))
+    assertTab("First Fixture", at: 0, in: app)
+    assertTab("Second Fixture", at: 1, in: app)
+  }
+
   func testFloatingVideoReturnsToItsSourceAndClosesWithTheTab() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

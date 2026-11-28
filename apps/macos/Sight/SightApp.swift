@@ -91,6 +91,28 @@ private struct BrowserCommands: Commands {
     return .general
   }
 
+  @ViewBuilder private var splitCommands: some View {
+    if let split = browser.session.activeSplit {
+      Button("Focus Left Pane") { browser.focusSplitPaneFromMenu(split.left) }
+        .keyboardShortcut(.leftArrow, modifiers: [.command, .control])
+        .disabled(browserWindow != true)
+      Button("Focus Right Pane") { browser.focusSplitPaneFromMenu(split.right) }
+        .keyboardShortcut(.rightArrow, modifiers: [.command, .control])
+        .disabled(browserWindow != true)
+      Button("Separate Split Tabs", action: browser.separateSplit)
+        .disabled(browserWindow != true)
+    } else {
+      let candidates = browser.session.splitCandidates
+      Menu("Split Tab With") {
+        ForEach(candidates) { tab in
+          Button(tab.title ?? tab.url?.host ?? "New Tab") { browser.splitWithTab(tab.id) }
+        }
+      }
+      .disabled(browserWindow != true || !browser.ready || candidates.isEmpty)
+    }
+    Divider()
+  }
+
   var body: some Commands {
     CommandGroup(after: .appSettings) {
       Button("Make Sight the Default Browser…", action: requestDefaultBrowser)
@@ -159,6 +181,7 @@ private struct BrowserCommands: Commands {
         .disabled(browser.status.committedURL == nil || browser.isPrivateSelection || browser.savingBookmarkImport)
     }
     CommandMenu("Browser") {
+      splitCommands
       if browser.floatingVideoTabID != nil {
         Button("Return Video to Tab") { browser.endFloatingVideo(returnToSource: true) }
       } else {

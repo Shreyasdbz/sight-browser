@@ -171,3 +171,15 @@ The [Chromium trial](../research/chromium.md) records arm64 upstream-client resu
 The [install-time consent trial](../research/chromium.md#withholding-access-during-installation) uses same-key signed fixture versions, an install worker and independently visible page markers. Exercise install on already-open sites, fresh navigation, explicit grant, revocation, replacement and renderer recovery. Keep private and second-profile controls open alongside a granted regular page. Repeat on each proposed engine revision because upstream defaults and installer eligibility can change.
 
 The [Sight-owned CEF host matrix](../research/chromium.md#sight-owned-grant-enforcement) adds same-host HTTP and HTTPS controls, signed replacement under broad user settings, grant revocation, and a CEF-created private context. Its extension-disabled case checks page markers, extension page availability and the running worker. Native policy test results and production policy qualification are tracked separately in #52.
+
+## Side-by-side tabs
+
+The portable suite restores regular pairs in their original Space, with the divider position and focused tab intact. It checks that private tab IDs, a private URL marker and private split metadata are absent from the workspace export and both session snapshots. Malformed pairs with repeated, missing or cross-Space members are rejected. An older workspace with no pairs still writes the v2 format.
+
+On arm64 macOS, two live WebKit views kept their identities and separate histories while address, Back and Find followed the selected pane. Separating the pair kept both views. A tab chosen for memory release during review remained live when it became the second visible pane before confirmation. Cold restore realized only the active pair and left the spare tab and second Space dormant.
+
+With the right web input focused, the first implementation let Cmd+L take focus back to the right after the left rail tab was selected. On the corrected host build, selecting the left tab and pressing Cmd+L showed its address. Typing there left the right page’s input intact. Cmd+F matched the left page’s unique text, and Control+Cmd+Right returned focus to the right field. Selecting the left title via Cmd+K also restored its address. The divider exposed its value through Accessibility and physically moved through 50%, 55%, 60% and 55% as the increment and decrement actions ran.
+
+A separate test immediately reopened Cmd+K after activating a pane. SwiftUI could reuse the prior editor and leave the new palette’s keystrokes going to the web view. Giving each palette presentation its own view identity restored the native field editor on four consecutive runs.
+
+Selecting a split page in Cmd+K from an unrelated third tab exposed a second focus transition. Both pages of the pair were detached when the selection changed. The host now applies the focus request when the chosen web view mounts. The regression checks the actual AppKit first responder and checks that a newer Cmd+L request keeps focus in the address field.

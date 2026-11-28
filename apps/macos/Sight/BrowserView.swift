@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
-/// Native browser chrome and a single AppKit mount point for the selected page.
+/// Native browser chrome and live WebKit mounts for the visible tabs.
 struct BrowserView: View {
   @Bindable var browser: BrowserController
   @State private var showAddressOverlay = false
@@ -15,6 +15,7 @@ struct BrowserView: View {
   @State private var keyboardRail = false
   @FocusState private var railFocused: Bool
   @AccessibilityFocusState private var accessibleRailFocused: Bool
+  @State private var draggingSplitFraction: CGFloat?
   @State private var showWorkspace = false
   @FocusState private var addressFocused: Bool
   @State private var suggestingAddresses = false
@@ -101,6 +102,7 @@ struct BrowserView: View {
         CommandPaletteView(palette: palette) {
           browser.dismissPalette(restoringFocus: true)
         }
+        .id(ObjectIdentifier(palette))
       } else { addressOverlay }
     }
   }
@@ -276,29 +278,112 @@ struct BrowserView: View {
       if let warning = browser.sessionWarning {
         Text(warning).padding(6).accessibilityIdentifier("session-warning")
       }
-      if let error = browser.status.error {
-        Text(error).padding(6).accessibilityIdentifier("page-error")
-      }
       if let message = browser.floatingVideoMessage {
         Text(verbatim: message).padding(6).accessibilityIdentifier("floating-video-unavailable")
       }
       Divider()
-      if let source = browser.floatingVideoTabID, source == browser.session.selectedID {
+      if let split = browser.session.activeSplit {
+        splitContent(split)
+      } else {
+        pageContent(for: browser.session.selectedID)
+      }
+    }
+  }
+
+  private func splitContent(_ split: BrowserSplit) -> some View {
+    GeometryReader { geometry in
+      let available = max(1, geometry.size.width - SidebarWidth.handle)
+      let minimum = min(150, available / 2)
+      let lower = max(available * CGFloat(BrowserSplit.fractionRange.lowerBound), minimum)
+      let limits = lower...max(lower, available - lower)
+      let preferredLeft = min(max(available * CGFloat(split.fraction), lower), limits.upperBound)
+      let left = draggingSplitFraction.map { min(max(available * $0, lower), limits.upperBound) } ?? preferredLeft
+      HStack(spacing: 0) {
+        splitPane(split.left, isLeft: true)
+          .frame(width: left)
+        ResizeHandle(width: left, limits: limits, label: "Split divider", identifier: "split-divider",
+                     help: "Drag to resize the panes. Double-click for equal widths.",
+                     resetWidth: available / 2, step: available * 0.05, percentageOf: available) { proposed, commit in
+          let fitted = min(max(proposed, lower), limits.upperBound)
+          if commit {
+            if fitted != preferredLeft {
+              browser.resizeSplit(to: Double(fitted / available))
+            }
+            draggingSplitFraction = nil
+          } else {
+            draggingSplitFraction = fitted / available
+          }
+        }
+        .frame(width: SidebarWidth.handle)
+        splitPane(split.right, isLeft: false)
+          .frame(maxWidth: .infinity)
+      }
+    }
+    .onDisappear { draggingSplitFraction = nil }
+  }
+
+  private func splitPane(_ id: UUID, isLeft: Bool) -> some View {
+    let status = browser.status(for: id)
+    let origin = status.committedURL.flatMap(WebOrigin.init)?.displayName
+    let title = browser.session.tab(id)?.title ?? origin ?? "New Tab"
+    let selected = browser.session.selectedID == id
+    let label = isLeft ? "Focus Left Pane" : "Focus Right Pane"
+    return VStack(spacing: 0) {
+      Button {
+        browser.focusSplitPaneFromMenu(id)
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: selected ? "circle.inset.filled" : "circle")
+            .foregroundStyle(selected ? Color.accentColor : .secondary)
+          VStack(alignment: .leading, spacing: 1) {
+            Text(verbatim: title).font(.caption.weight(.medium)).lineLimit(1)
+            if let origin, origin != title {
+              Text(verbatim: origin).font(.caption2).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle)
+            }
+          }
+        }
+        .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .background(selected ? Color.accentColor.opacity(0.1) : Color.clear)
+      .help(label)
+      .accessibilityLabel(label)
+      .accessibilityValue([title, origin].compactMap { $0 }.joined(separator: ", "))
+      .accessibilityAddTraits(selected ? .isSelected : [])
+      .accessibilityIdentifier(isLeft ? "focus-left-pane" : "focus-right-pane")
+      Divider()
+      pageContent(for: id, activate: { browser.focusSplitPane(id) })
+    }
+    .clipped()
+  }
+
+  @ViewBuilder
+  private func pageContent(for id: UUID?, activate: (() -> Void)? = nil) -> some View {
+    let status = id.map { browser.status(for: $0) } ?? browser.status
+    VStack(spacing: 0) {
+      if let error = status.error {
+        Text(verbatim: error).padding(6).accessibilityIdentifier("page-error")
+      }
+      if let id, browser.floatingVideoTabID == id {
         ContentUnavailableView {
           Label("Video is floating", systemImage: "pip")
         } actions: {
           Button("Return Video to Tab") { browser.endFloatingVideo(returnToSource: true) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else if let page = browser.selectedPage {
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { activate?() })
+      } else if let id, let page = browser.page(for: id) {
         if page.reader.unavailable {
           Text("Reader is unavailable for this page.").font(.callout)
             .accessibilityIdentifier("reader-unavailable")
         }
-        PageHost(page: page.displayedView)
-          .id(browser.status.attachmentRevision)
+        PageHost(page: page.displayedView, activate: activate, onMount: browser.focusPaneWhenAttached)
+          .id(status.attachmentRevision)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else if browser.status.extensionPageUnavailable {
+      } else if status.extensionPageUnavailable {
         ContentUnavailableView(
           "Extension Page Unavailable", systemImage: "puzzlepiece.extension",
           description: Text(
@@ -306,14 +391,19 @@ struct BrowserView: View {
           )
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { activate?() }
       } else {
         ContentUnavailableView(
           browser.ready ? "New Tab" : "Opening Sight", systemImage: "globe",
           description: Text(browser.ready ? "Enter an address or search to begin." : "")
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { activate?() }
       }
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
   private var findBar: some View {
@@ -584,7 +674,7 @@ struct BrowserView: View {
     let index = space.tabs.firstIndex { $0.id == tab.id } ?? 0
     let selected = browser.session.selectedID == tab.id
     return Button {
-      browser.selectTab(tab.id)
+      browser.selectTab(tab.id, focusPane: true)
       if browser.selectedPage != nil { addressFocused = false }
     } label: {
       Label(title, systemImage: tab.isPrivate ? "eye.slash" : (tab.pin == nil ? "globe" : "pin"))
@@ -613,6 +703,9 @@ struct BrowserView: View {
 
   @ViewBuilder
   private func tabActions(_ tab: BrowserTab, in space: BrowserSpace) -> some View {
+    if browser.canSplit(with: tab.id) {
+      Button("Split With Selected Tab") { browser.splitWithTab(tab.id) }
+    }
     Button(tab.pin == nil ? "Pin Tab" : "Unpin Tab") { browser.togglePin(tab.id) }
       .disabled(tab.pin == nil && (tab.url == nil || tab.isPrivate))
     if tab.pin != nil {
@@ -1200,16 +1293,63 @@ private struct ExtensionActionButton: NSViewRepresentable {
 
 private struct PageHost: NSViewRepresentable {
   let page: WKWebView
+  let activate: (() -> Void)?
+  let onMount: (WKWebView) -> Void
 
-  func makeNSView(context: Context) -> NSView { NSView() }
+  func makeNSView(context: Context) -> Container { Container() }
 
-  func updateNSView(_ container: NSView, context: Context) {
+  func updateNSView(_ container: Container, context: Context) {
+    container.activate = activate
+    container.onMount = onMount
     guard page.superview !== container, page.window?.identifier?.rawValue != "floating-video" else { return }
     for sibling in container.subviews { sibling.removeFromSuperview() }
     page.removeFromSuperview()
     page.frame = container.bounds
     page.autoresizingMask = [.width, .height]
     container.addSubview(page)
+    if container.window != nil { onMount(page) }
+  }
+
+  final class Container: NSView {
+    var onMount: ((WKWebView) -> Void)?
+    var activate: (() -> Void)? { didSet { updateMonitor() } }
+    private var monitor: Any?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      updateMonitor()
+      if window != nil, let page = subviews.first as? WKWebView { onMount?(page) }
+    }
+
+    private func updateMonitor() {
+      guard activate != nil, window != nil else {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        return
+      }
+      guard monitor == nil else { return }
+      // Observe the original WebKit click before navigation or a permission callback
+      // can consult selection. Leave event delivery and first responder to AppKit.
+      monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) {
+        [weak self] event in
+        guard let self, let window, window === event.window, window.attachedSheet == nil else { return event }
+        if event.type == .keyDown {
+          guard event.keyCode == 48, event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+          else { return event }
+          let previous = window.firstResponder
+          DispatchQueue.main.async { [weak self, weak window, weak previous] in
+            guard let self, let window, self.window === window,
+              let responder = window.firstResponder as? NSView, responder !== previous,
+              responder.isDescendant(of: self) else { return }
+            self.activate?()
+          }
+        } else if let content = window.contentView, let parent = content.superview,
+          let hit = content.hitTest(parent.convert(event.locationInWindow, from: nil)), hit.isDescendant(of: self) {
+          activate?()
+        }
+        return event
+      }
+    }
   }
 }
 

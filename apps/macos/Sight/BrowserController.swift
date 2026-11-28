@@ -61,6 +61,7 @@ final class BrowserController {
   private var videoRequestValid = false
   private var videoPanel: FloatingVideoPanel?
   private weak var videoSourceWindow: NSWindow?
+  @ObservationIgnored private weak var pendingPaneFocus: WKWebView?
   // Only released regular tabs have a snapshot. Switching profiles discards it.
   private var releasedPages: [UUID: (state: Any, zoom: CGFloat, scroll: CGPoint?, url: URL)] = [:]
   private(set) var findRequest = 0
@@ -70,7 +71,9 @@ final class BrowserController {
   private(set) var focusRequest = 0
   private(set) var addressSubmission = 0
   var addressText = ""
-  var addressIsFocused = false
+  var addressIsFocused = false {
+    didSet { if addressIsFocused { pendingPaneFocus = nil } }
+  }
   private var allowsWrites = true
   private var allowsLibraryWrites = true
   private var pendingWrite: Task<Void, Never>?
@@ -112,6 +115,9 @@ final class BrowserController {
     profiles = [Profile(id: nil, name: "Default")] + saved.filter { $0.id != nil }
   }
 
+  func page(for id: UUID) -> PageDriver? { pages[id] }
+  func status(for id: UUID) -> PageState { pageState[id] ?? PageState() }
+
   var selectedPage: PageDriver? { session.selectedID.flatMap { pages[$0] } }
   var isPrivateSelection: Bool { session.selectedID.flatMap(session.tab)?.isPrivate == true }
   var status: PageState { session.selectedID.flatMap { pageState[$0] } ?? PageState() }
@@ -133,6 +139,7 @@ final class BrowserController {
   func togglePalette() {
     guard ready, libraryPanel == nil, diskCleanup == nil, memoryCleanup == nil else { return }
     if palette != nil { dismissPalette(restoringFocus: true); return }
+    pendingPaneFocus = nil
     palette = CommandPalette(browser: self)
     refreshPalette()
   }
@@ -333,11 +340,59 @@ final class BrowserController {
     if !isPrivate { save() }
   }
 
-  func selectTab(_ id: UUID) {
+  func selectTab(_ id: UUID, focusPane: Bool = false) {
     guard ready, let tab = session.tab(id) else { return }
     session.select(id)
     revealSelection()
+    if focusPane, session.activeSplit != nil { focusSelectedPaneContent() }
     if !tab.isPrivate { save() }
+  }
+
+  func canSplit(with id: UUID) -> Bool { ready && session.canPairSelected(with: id) }
+
+  func splitWithTab(_ id: UUID) {
+    guard ready, session.pairSelected(with: id), let partner = session.tab(id) else { return }
+    restoreVisibleTabIfNeeded(partner)
+    if !isPrivateSelection { save() }
+  }
+
+  func separateSplit() {
+    guard ready, session.separateSelectedSplit() else { return }
+    if !isPrivateSelection { save() }
+  }
+
+  func resizeSplit(to fraction: Double) {
+    guard ready, session.resizeSelectedSplit(to: fraction) else { return }
+    if !isPrivateSelection { save() }
+  }
+
+  func focusSplitPane(_ id: UUID) {
+    guard session.activeSplit?.contains(id) == true, session.selectedID != id else { return }
+    selectTab(id)
+  }
+
+  func focusSplitPaneFromMenu(_ id: UUID) {
+    guard session.activeSplit?.contains(id) == true else { return }
+    focusSplitPane(id)
+    focusSelectedPaneContent()
+  }
+
+  private func focusSelectedPaneContent() {
+    if floatingVideoTabID == session.selectedID || selectedPage == nil {
+      focusAddress()
+    } else if let view = selectedPage?.displayedView {
+      pendingPaneFocus = view
+      focusPaneWhenAttached(view)
+    }
+  }
+
+  /// A tab selected from outside its pair may be awaiting its SwiftUI mount.
+  func focusPaneWhenAttached(_ view: WKWebView) {
+    guard pendingPaneFocus === view, let window = view.window else { return }
+    pendingPaneFocus = nil
+    guard selectedPage?.displayedView === view, session.activeSplit != nil,
+      floatingVideoTabID != session.selectedID, palette == nil, window.attachedSheet == nil else { return }
+    window.makeFirstResponder(view)
   }
 
   func goHome() {
@@ -352,7 +407,11 @@ final class BrowserController {
     }
   }
 
-  func focusAddress() { dismissPalette(); focusRequest += 1 }
+  func focusAddress() {
+    pendingPaneFocus = nil
+    dismissPalette()
+    focusRequest += 1
+  }
 
   func closeSelected() {
     guard let id = session.selectedID else { return }
@@ -385,7 +444,7 @@ final class BrowserController {
   func stepSelection(_ delta: Int) {
     guard let index = selectedIndex else { return }
     let next = (index + delta + session.tabs.count) % session.tabs.count
-    selectTab(session.tabs[next].id)
+    selectTab(session.tabs[next].id, focusPane: true)
   }
 
   func moveSelected(towardStart: Bool) {
@@ -744,6 +803,7 @@ final class BrowserController {
   }
 
   func requestFind() {
+    pendingPaneFocus = nil
     dismissPalette()
     if selectedPage != nil { findRequest += 1 }
   }
@@ -786,6 +846,7 @@ final class BrowserController {
   }
 
   private func revealSelection(navigatingTo destination: URL? = nil) {
+    pendingPaneFocus = nil
     floatingVideoMessage = nil
     if let pending = preparingVideoIn, pending != session.selectedID { videoRequestValid = false }
     if let source = floatingVideoTabID, session.tab(source)?.isPrivate != isPrivateSelection {
@@ -802,7 +863,17 @@ final class BrowserController {
     addressText = (pageState[tab.id]?.committedURL ?? tab.url)?.absoluteString ?? ""
     if let destination {
       realize(tab.id).open(destination)
-    } else if pages[tab.id] == nil, let url = tab.url {
+    } else {
+      restoreVisibleTabIfNeeded(tab)
+    }
+    if let split = session.activeSplit,
+      let partner = session.tab(split.left == tab.id ? split.right : split.left) {
+      restoreVisibleTabIfNeeded(partner)
+    }
+  }
+
+  private func restoreVisibleTabIfNeeded(_ tab: BrowserTab) {
+    if pages[tab.id] == nil, let url = tab.url {
       openStoredPage(url, for: tab.id, restoring: true)
     }
   }
@@ -833,15 +904,16 @@ final class BrowserController {
   }
 
   func refreshExtensionPages() {
-    let selectedWasUnavailable =
-      status.extensionPageUnavailable
-      || selectedPage?.isUnavailableExtensionPage == true
+    let visibleIDs = session.activeSplit.map { [$0.left, $0.right] } ?? [session.selectedID].compactMap { $0 }
+    let visiblePageWasUnavailable = visibleIDs.contains {
+      pageState[$0]?.extensionPageUnavailable == true || pages[$0]?.isUnavailableExtensionPage == true
+    }
     for id in pages.keys.filter({ pages[$0]?.isUnavailableExtensionPage == true }) {
       pages[id] = nil
       pageState[id] = nil
     }
     pageState = pageState.filter { !$0.value.extensionPageUnavailable }
-    if ready, selectedWasUnavailable { revealSelection() }
+    if ready, visiblePageWasUnavailable { revealSelection() }
   }
 
   func discardUninstalledExtensionPages(host: String) {
@@ -1165,6 +1237,7 @@ extension BrowserController {
   private func releaseBlocker(for id: UUID, page: PageDriver) -> String? {
     if floatingVideoTabID == id || preparingVideoIn == id { return "Floating video" }
     if id == session.selectedID { return "Current tab" }
+    if session.activeSplit?.contains(id) == true { return "Visible in Split View" }
     if downloads.hasActiveDownload(for: id) { return "Download in progress" }
     if pageState[id]?.error != nil { return "Page needs attention" }
     return page.immediateReleaseBlocker

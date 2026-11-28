@@ -74,9 +74,15 @@ struct WorkspaceSplitView<Sidebar: View, Content: View>: View {
   }
 }
 
-private struct ResizeHandle: NSViewRepresentable {
+struct ResizeHandle: NSViewRepresentable {
   let width: CGFloat
   let limits: ClosedRange<CGFloat>
+  var label = "Sidebar width"
+  var identifier = "sidebar-width"
+  var help = "Drag to resize the sidebar. Double-click to reset."
+  var resetWidth = SidebarWidth.standard
+  var step: CGFloat = 16
+  var percentageOf: CGFloat?
   let resize: (CGFloat, Bool) -> Void
 
   func makeNSView(context: Context) -> Handle {
@@ -84,23 +90,29 @@ private struct ResizeHandle: NSViewRepresentable {
     view.setAccessibilityElement(true)
     view.setAccessibilityRole(.splitter)
     view.setAccessibilityOrientation(.vertical)
-    view.setAccessibilityLabel("Sidebar width")
-    view.setAccessibilityIdentifier("sidebar-width")
-    view.toolTip = "Drag to resize the sidebar. Double-click to reset."
+    view.setAccessibilityLabel(label)
+    view.setAccessibilityIdentifier(identifier)
+    view.toolTip = help
     return view
   }
 
   func updateNSView(_ view: Handle, context: Context) {
     view.width = width
     view.resize = resize
-    view.setAccessibilityValue(width)
-    view.setAccessibilityValueDescription("\(Int(width)) points")
-    view.setAccessibilityMinValue(limits.lowerBound)
-    view.setAccessibilityMaxValue(limits.upperBound)
+    view.step = step
+    view.resetWidth = resetWidth
+    let scale = percentageOf.map { 100 / max(1, $0) } ?? 1
+    view.setAccessibilityValue(width * scale)
+    let value = Int((width * scale).rounded())
+    view.setAccessibilityValueDescription(percentageOf == nil ? "\(value) points" : "Left pane \(value) percent")
+    view.setAccessibilityMinValue(limits.lowerBound * scale)
+    view.setAccessibilityMaxValue(limits.upperBound * scale)
   }
 
   final class Handle: NSView {
-    var width: CGFloat = SidebarWidth.standard
+    var width: CGFloat = 0
+    var step: CGFloat = 0
+    var resetWidth: CGFloat = 0
     var resize: ((CGFloat, Bool) -> Void)?
     private var dragStart: (x: CGFloat, width: CGFloat)?
 
@@ -134,7 +146,7 @@ private struct ResizeHandle: NSViewRepresentable {
       window?.makeFirstResponder(self)
       if event.clickCount == 2 {
         dragStart = nil
-        resize?(SidebarWidth.standard, true)
+        resize?(resetWidth, true)
       } else {
         dragStart = (event.locationInWindow.x, width)
       }
@@ -162,12 +174,12 @@ private struct ResizeHandle: NSViewRepresentable {
     }
 
     override func accessibilityPerformIncrement() -> Bool {
-      resize?(width + 16, true)
+      resize?(width + step, true)
       return true
     }
 
     override func accessibilityPerformDecrement() -> Bool {
-      resize?(width - 16, true)
+      resize?(width - step, true)
       return true
     }
   }
