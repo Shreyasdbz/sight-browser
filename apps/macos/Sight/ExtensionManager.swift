@@ -347,14 +347,14 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   ) -> (any WKWebExtensionWindow)? { running ? self : nil }
 
   func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
-    browser?.session.tabs.compactMap { tabs[$0.id] } ?? []
+    regularTabs.compactMap { tabs[$0.id] }
   }
 
   func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? { activeTab }
 
   func syncTabs() {
     guard running, let browser else { return }
-    let ids = Set(browser.session.tabs.filter { !$0.isPrivate }.map(\.id))
+    let ids = Set(regularTabs.map(\.id))
     for id in tabs.keys.filter({ !ids.contains($0) }) {
       if let tab = tabs.removeValue(forKey: id) {
         controller.didCloseTab(tab, windowIsClosing: false)
@@ -373,6 +373,10 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
       activeTab = selected
       if let selected { controller.didActivateTab(selected, previousActiveTab: previous) }
     }
+  }
+
+  private var regularTabs: [BrowserTab] {
+    browser?.session.spaces.flatMap(\.tabs).filter { !$0.isPrivate } ?? []
   }
 
   private func closePopup() {

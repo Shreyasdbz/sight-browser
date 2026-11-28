@@ -87,6 +87,15 @@ final class BrowserControllerTests: XCTestCase {
       manager.setSite(false, for: item.id, url: fixtureSite)
       XCTAssertFalse(context.hasAccess(to: fixtureSite))
 
+      let originalSpace = browser.session.selectedSpaceID
+      let originalTab = try XCTUnwrap(manager.activeTab(for: context))
+      browser.createSpace("Other Space")
+      browser.openRegularTab()
+      XCTAssertEqual(manager.tabs(for: context).count, 2)
+      XCTAssertTrue(manager.tabs(for: context).contains { $0 === originalTab })
+      browser.selectSpace(originalSpace)
+      XCTAssertTrue(manager.activeTab(for: context) === originalTab)
+
       await manager.setEnabled(false, for: item.id)
       XCTAssertTrue(manager.controller.extensionContexts.isEmpty)
       await manager.setEnabled(true, for: item.id)
