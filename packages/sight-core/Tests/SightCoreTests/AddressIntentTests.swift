@@ -17,7 +17,7 @@ func parsesWebAddressesAndLocalHosts(_ input: String, _ expected: String) {
 
 @Test(arguments: [
   "", "file:///etc/hosts", "https://user:pass@example.test/", "javascript:alert(1)",
-  "https://", "data:text/html,hello", "mailto:alice@example.test", "user@example.test",
+  "demo.example://open/file", "https://", "data:text/html,hello", "mailto:alice@example.test", "user@example.test",
 ])
 func refusesNonWebAndAmbiguousCredentialAddresses(_ input: String) {
   #expect(AddressIntent(text: input) == .blocked)

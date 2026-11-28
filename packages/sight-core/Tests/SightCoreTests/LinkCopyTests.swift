@@ -17,6 +17,8 @@ import Testing
   ("https://example.test/?gclid=x&x-goog-credential=a", nil),
   ("https://example.test/?fbclid=x&%73IG=z", nil),
   ("https://example.test/?utm_source=x&access_token=z", nil),
+  ("https://images.example.test/?utm_source=x&s=a37f9842012e78fa016aa4384215e23a", nil),
+  ("https://example.test/?utm_source=x;id=42", nil),
   ("https://example.test/#query?utm_source=x", nil),
   ("https://example.test/?ordinary=true", nil),
   ("file:///file?utm_source=x", nil),

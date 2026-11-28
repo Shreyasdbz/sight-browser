@@ -9,7 +9,7 @@ public enum LinkCopy {
   ]
   private static let authorizationFields: Set<String> = [
     "signature", "sig", "hmac", "token", "access_token", "oauth_signature", "key-pair-id",
-    "policy", "expires",
+    "policy", "expires", "s",
   ]
 
   /// Removes known campaign parameters while preserving other fields in their
@@ -21,8 +21,10 @@ public enum LinkCopy {
       let query = original[..<fragment].firstIndex(of: "?")
     else { return original }
 
-    let fields = original[original.index(after: query)..<fragment]
-      .split(separator: "&", omittingEmptySubsequences: false)
+    let rawQuery = original[original.index(after: query)..<fragment]
+    // Some servers accept semicolons as field separators.
+    guard !rawQuery.contains(";") else { return original }
+    let fields = rawQuery.split(separator: "&", omittingEmptySubsequences: false)
     var kept: [Substring] = []
     let scopedShareID = ["youtube.com", "youtu.be", "spotify.com"].contains {
       host == $0 || host.hasSuffix("." + $0)

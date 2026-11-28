@@ -404,11 +404,16 @@ final class BrowserController {
   }
 
   func pasteAndGo(from board: NSPasteboard) {
-    guard ready, let text = board.string(forType: .string) ?? board.string(forType: .URL),
-      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    else { return }
-    addressText = text
-    submitAddress()
+    guard ready else { return }
+    for type: NSPasteboard.PasteboardType in [.string, .URL] {
+      if let text = board.string(forType: type),
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      {
+        addressText = text
+        submitAddress()
+        return
+      }
+    }
   }
 
   var addressSuggestions: [BrowsingLibrary.Page] {

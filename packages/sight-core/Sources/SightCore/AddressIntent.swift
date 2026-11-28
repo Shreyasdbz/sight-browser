@@ -15,6 +15,8 @@ public enum AddressIntent: Equatable, Sendable {
       self = .blocked
     } else if let url = URL(string: input), Self.allowsNavigation(to: url) {
       self = .navigate(url)
+    } else if input.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*://"#, options: .regularExpression) != nil {
+      self = .blocked
     } else if !input.contains(where: \.isWhitespace),
       let candidate = URL(string: "https://" + input),
       let host = candidate.host?.lowercased(),
