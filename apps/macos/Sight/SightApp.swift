@@ -21,7 +21,7 @@ struct SightApp: App {
 
 @MainActor
 final class SightDelegate: NSObject, NSApplicationDelegate {
-  let browser = BrowserController()
+  let browser = BrowserController(enableExtensions: true)
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 

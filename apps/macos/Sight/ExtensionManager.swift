@@ -1,0 +1,469 @@
+// SPDX-License-Identifier: MPL-2.0
+import AppKit
+import Observation
+import SightCore
+import WebKit
+
+/// Owns one regular profile's WebKit contexts, install review, and persisted grants.
+@MainActor
+@Observable
+final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebExtensionWindow {
+  struct Item: Codable, Identifiable {
+    let id: String
+    let name: String
+    let version: String
+    let permissions: [String]
+    let requestedHosts: [String]
+    let developer: Bool
+    var enabled = true
+    var sites: Set<String> = []
+  }
+
+  struct Review {
+    let item: Item
+    let hosts: [String]
+    fileprivate let webExtension: WKWebExtension
+    fileprivate let directory: URL?
+  }
+
+  private enum Failure: Error {
+    case inactive, unsupportedManifest, siteUnavailable, noPopup
+  }
+
+  let controller: WKWebExtensionController
+  private let directory: URL
+  private let files = FileManager.default
+  private weak var browser: BrowserController?
+  private var contexts: [String: WKWebExtensionContext] = [:]
+  private var developerExtensions: [String: WKWebExtension] = [:]
+  private var tabs: [UUID: ExtensionTab] = [:]
+  private var activeTab: ExtensionTab?
+  private var running = true
+  private weak var popupAnchor: NSView?
+  private weak var popup: NSPopover?
+  private var popupRequest: (id: String, tab: UUID, time: Date)?
+  private(set) var items: [Item] = []
+  private(set) var review: Review?
+  private(set) var busy = false
+  private(set) var error: String?
+
+  init(directory: URL, profileID: UUID?, dataStore: WKWebsiteDataStore, browser: BrowserController)
+  {
+    self.directory = directory
+    self.browser = browser
+    let defaultID = UUID(uuid: (98, 184, 111, 224, 58, 12, 72, 11, 139, 1, 10, 38, 93, 80, 4, 2))
+    let configuration = WKWebExtensionController.Configuration(identifier: profileID ?? defaultID)
+    configuration.defaultWebsiteDataStore = dataStore
+    controller = WKWebExtensionController(configuration: configuration)
+    super.init()
+    controller.delegate = self
+  }
+
+  func restore() async {
+    guard files.fileExists(atPath: directory.path) else { return }
+    do {
+      for child in try files.contentsOfDirectory(
+        at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+      {
+        do {
+          let data = try Data(contentsOf: child.appendingPathComponent("install.json"))
+          let item = try JSONDecoder().decode(Item.self, from: data)
+          guard item.id == child.lastPathComponent, !item.developer,
+            let url = URL(string: "https://chromewebstore.google.com/detail/\(item.id)"),
+            ChromeWebStoreListing(url: url)?.id == item.id
+          else { throw Failure.unsupportedManifest }
+          items.append(item)
+          if item.enabled { try await loadInstalled(item) }
+        } catch {
+          self.error = "An installed extension could not be opened. Check its status in Extensions."
+        }
+      }
+      items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    } catch {
+      self.error = "Sight could not read this profile’s extensions."
+    }
+  }
+
+  func stop() {
+    running = false
+    discardReview()
+    closePopup()
+    for context in contexts.values { try? controller.unload(context) }
+    contexts.removeAll()
+  }
+
+  func prepareStoreInstall(_ text: String) async {
+    guard running, !busy, review == nil, browser?.isPrivateSelection == false else { return }
+    guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+      let listing = ChromeWebStoreListing(url: url)
+    else {
+      error = "Enter an HTTPS Chrome Web Store listing URL."
+      return
+    }
+    guard !items.contains(where: { $0.id == listing.id }) else {
+      error = "This extension is already installed in this profile."
+      return
+    }
+    busy = true
+    error = nil
+    defer { busy = false }
+    let staging = directory.appendingPathComponent(".stage-\(UUID().uuidString)", isDirectory: true)
+    do {
+      let package = try await ChromeStoreFetcher().fetch(listing)
+      try Task.checkCancellation()
+      guard running, browser?.isPrivateSelection == false else { throw Failure.inactive }
+      try files.createDirectory(
+        at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      let resources = staging.appendingPathComponent("Resources", isDirectory: true)
+      try await Task.detached(priority: .userInitiated) { try package.extract(to: resources) }.value
+      let candidate = try await inspect(resources, id: listing.id, staging: staging)
+      try Task.checkCancellation()
+      guard running, browser?.isPrivateSelection == false else { throw Failure.inactive }
+      review = candidate
+    } catch {
+      try? files.removeItem(at: staging)
+      if running { self.error = "Sight could not download, verify, or read this extension." }
+    }
+  }
+
+  #if DEBUG
+    func prepareDeveloperInstall() async {
+      guard running, !busy, review == nil, browser?.isPrivateSelection == false else { return }
+      let picker = NSOpenPanel()
+      picker.canChooseDirectories = true
+      picker.canChooseFiles = false
+      picker.prompt = "Review Unpacked Extension"
+      guard picker.runModal() == .OK, let folder = picker.url else { return }
+      await prepareDeveloperInstall(from: folder)
+    }
+
+    func prepareDeveloperInstall(from folder: URL) async {
+      guard running, !busy, review == nil, browser?.isPrivateSelection == false else { return }
+      busy = true
+      error = nil
+      defer { busy = false }
+      do {
+        let candidate = try await inspect(folder, id: UUID().uuidString, staging: nil)
+        try Task.checkCancellation()
+        guard running, browser?.isPrivateSelection == false else { return }
+        review = candidate
+      } catch {
+        self.error = "Sight could not read this unpacked Manifest V3 extension."
+      }
+    }
+  #endif
+
+  func discardReview() {
+    if let folder = review?.directory { try? files.removeItem(at: folder) }
+    review = nil
+  }
+
+  func approve() async {
+    guard running, !busy, browser?.isPrivateSelection == false, let candidate = review else {
+      return
+    }
+    busy = true
+    review = nil
+    error = nil
+    defer { busy = false }
+    let item = candidate.item
+    if let staging = candidate.directory {
+      let destination = installedFolder(item)
+      var moved = false
+      do {
+        try write(item, to: staging)
+        try files.moveItem(at: staging, to: destination)
+        moved = true
+        try await loadInstalled(item)
+        items.append(item)
+      } catch {
+        try? files.removeItem(at: moved ? destination : staging)
+        if running { self.error = "Sight could not activate this verified extension." }
+      }
+      return
+    }
+    do {
+      try load(item, using: candidate.webExtension)
+      developerExtensions[item.id] = candidate.webExtension
+      items.append(item)
+    } catch {
+      self.error = "Sight could not activate this unpacked extension."
+    }
+  }
+
+  func setEnabled(_ enabled: Bool, for id: String) async {
+    guard running, !busy, browser?.isPrivateSelection == false,
+      let index = items.firstIndex(where: { $0.id == id && $0.enabled != enabled })
+    else { return }
+    busy = true
+    error = nil
+    defer { busy = false }
+    var item = items[index]
+    item.enabled = enabled
+    do {
+      if enabled {
+        if item.developer {
+          guard let webExtension = developerExtensions[id] else {
+            throw Failure.unsupportedManifest
+          }
+          try load(item, using: webExtension)
+        } else {
+          try await loadInstalled(item)
+          do { try write(item, to: installedFolder(item)) } catch {
+            if let context = contexts.removeValue(forKey: id) { try? controller.unload(context) }
+            throw error
+          }
+        }
+      } else {
+        closePopup()
+        let context = contexts[id]
+        if let context { try controller.unload(context) }
+        do {
+          if !item.developer { try write(item, to: installedFolder(item)) }
+        } catch {
+          if let context { try? controller.load(context) }
+          throw error
+        }
+        contexts[id] = nil
+      }
+      items[index] = item
+    } catch {
+      if running { self.error = "Sight could not change this extension’s enabled state." }
+    }
+  }
+
+  func remove(_ id: String) async {
+    guard running, !busy, browser?.isPrivateSelection == false else { return }
+    await setEnabled(false, for: id)
+    guard running, browser?.isPrivateSelection == false,
+      let index = items.firstIndex(where: { $0.id == id && !$0.enabled })
+    else {
+      return
+    }
+    busy = true
+    error = nil
+    defer { busy = false }
+    do {
+      let item = items[index]
+      let webExtension: WKWebExtension?
+      if let developer = developerExtensions[id] {
+        webExtension = developer
+      } else {
+        webExtension = try? await readInstalled(item)
+      }
+      if let webExtension {
+        let context = WKWebExtensionContext(for: webExtension)
+        context.uniqueIdentifier = item.id
+        let types = WKWebExtensionController.allExtensionDataTypes
+        if let record = await controller.dataRecord(ofTypes: types, for: context) {
+          await controller.removeData(ofTypes: types, from: [record])
+        }
+      }
+      if !item.developer { try files.removeItem(at: installedFolder(item)) }
+      items.remove(at: index)
+      developerExtensions[id] = nil
+    } catch {
+      self.error = "Sight disabled the extension but could not remove its files."
+    }
+  }
+
+  func canAllow(_ id: String, on url: URL?) -> Bool {
+    guard let context = contexts[id], let url, addressKey(url) != nil else { return false }
+    return context.webExtension.requestedPermissionMatchPatterns.contains {
+      $0.matches(url, options: [])
+    }
+      || context.webExtension.optionalPermissionMatchPatterns.contains {
+        $0.matches(url, options: [])
+      } || context.grantedPermissions.keys.contains { $0.rawValue == "activeTab" }
+  }
+
+  func siteIsAllowed(_ item: Item, on url: URL?) -> Bool {
+    url.flatMap(addressKey).map(item.sites.contains) ?? false
+  }
+
+  func setSite(_ allowed: Bool, for id: String, url: URL?) {
+    guard running, !busy, browser?.isPrivateSelection == false,
+      let index = items.firstIndex(where: { $0.id == id }),
+      let url, let key = addressKey(url),
+      !allowed
+        || (browser?.status.isLoading == false
+          && browser?.status.committedURL.flatMap(addressKey) == key && canAllow(id, on: url))
+    else { return }
+    var item = items[index]
+    if allowed { item.sites.insert(key) } else { item.sites.remove(key) }
+    do {
+      guard let site = URL(string: key) else { throw Failure.siteUnavailable }
+      if !item.developer { try write(item, to: installedFolder(item)) }
+      contexts[id]?.setPermissionStatus(allowed ? .grantedExplicitly : .unknown, for: site)
+      items[index] = item
+      if !allowed { closePopup() }
+    } catch {
+      self.error = "Sight could not save this site permission."
+    }
+  }
+
+  func hasAction(_ id: String) -> Bool {
+    contexts[id]?.action(for: activeTab) != nil
+  }
+
+  func runAction(_ id: String, anchoredAt view: NSView) {
+    guard running, let tab = activeTab, let context = contexts[id],
+      browser?.isPrivateSelection == false
+    else { return }
+    closePopup()
+    popupAnchor = view
+    popupRequest = (id, tab.id, .now)
+    context.performAction(for: tab)
+  }
+
+  func webExtensionController(
+    _ controller: WKWebExtensionController, presentActionPopup action: WKWebExtension.Action,
+    for context: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void
+  ) {
+    guard running, let request = popupRequest, activeTab?.id == request.tab,
+      contexts[request.id] === context, Date().timeIntervalSince(request.time) < 5,
+      let anchor = popupAnchor, anchor.window != nil, let popover = action.popupPopover
+    else {
+      completionHandler(Failure.noPopup)
+      return
+    }
+    popupRequest = nil
+    popup = popover
+    popover.behavior = .transient
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    completionHandler(nil)
+  }
+
+  func webExtensionController(
+    _ controller: WKWebExtensionController, openWindowsFor context: WKWebExtensionContext
+  ) -> [any WKWebExtensionWindow] { running ? [self] : [] }
+
+  func webExtensionController(
+    _ controller: WKWebExtensionController, focusedWindowFor context: WKWebExtensionContext
+  ) -> (any WKWebExtensionWindow)? { running ? self : nil }
+
+  func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
+    browser?.session.tabs.compactMap { tabs[$0.id] } ?? []
+  }
+
+  func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? { activeTab }
+
+  func syncTabs() {
+    guard running, let browser else { return }
+    let ids = Set(browser.session.tabs.filter { !$0.isPrivate }.map(\.id))
+    for id in tabs.keys.filter({ !ids.contains($0) }) {
+      if let tab = tabs.removeValue(forKey: id) {
+        controller.didCloseTab(tab, windowIsClosing: false)
+      }
+    }
+    for id in ids where tabs[id] == nil {
+      let tab = ExtensionTab(id: id, browser: browser, window: self)
+      tabs[id] = tab
+      controller.didOpenTab(tab)
+    }
+    let selected = browser.session.selectedID.flatMap { tabs[$0] }
+    if activeTab !== selected {
+      closePopup()
+      if browser.isPrivateSelection { discardReview() }
+      let previous = activeTab
+      activeTab = selected
+      if let selected { controller.didActivateTab(selected, previousActiveTab: previous) }
+    }
+  }
+
+  private func closePopup() {
+    popup?.close()
+    popup = nil
+    popupRequest = nil
+    popupAnchor = nil
+  }
+
+  private func addressKey(_ url: URL) -> String? {
+    guard AddressIntent.allowsNavigation(to: url), let scheme = url.scheme, let host = url.host
+    else { return nil }
+    var components = URLComponents()
+    components.scheme = scheme.lowercased()
+    components.host = host.lowercased()
+    return components.string
+  }
+
+  private func inspect(_ resources: URL, id: String, staging: URL?) async throws -> Review {
+    let webExtension = try await WKWebExtension(resourceBaseURL: resources)
+    guard webExtension.manifestVersion == 3,
+      let name = webExtension.displayName, let version = webExtension.displayVersion
+    else { throw Failure.unsupportedManifest }
+    let permissions = webExtension.requestedPermissions.map(\.rawValue).sorted()
+    let hosts = requestedHosts(webExtension)
+    let item = Item(
+      id: id, name: name, version: version, permissions: permissions,
+      requestedHosts: hosts, developer: staging == nil)
+    return Review(item: item, hosts: hosts, webExtension: webExtension, directory: staging)
+  }
+
+  private func installedFolder(_ item: Item) -> URL {
+    directory.appendingPathComponent(item.id, isDirectory: true)
+  }
+
+  private func requestedHosts(_ webExtension: WKWebExtension) -> [String] {
+    webExtension.requestedPermissionMatchPatterns
+      .union(webExtension.optionalPermissionMatchPatterns).map(\.string).sorted()
+  }
+
+  private func write(_ item: Item, to folder: URL) throws {
+    try JSONEncoder().encode(item).write(
+      to: folder.appendingPathComponent("install.json"),
+      options: .atomic)
+  }
+
+  private func loadInstalled(_ item: Item) async throws {
+    try load(item, using: await readInstalled(item))
+  }
+
+  private func readInstalled(_ item: Item) async throws -> WKWebExtension {
+    let extensionFolder = installedFolder(item).appendingPathComponent(
+      "Resources", isDirectory: true)
+    return try await WKWebExtension(resourceBaseURL: extensionFolder)
+  }
+
+  private func load(_ item: Item, using webExtension: WKWebExtension) throws {
+    guard running, contexts[item.id] == nil, webExtension.manifestVersion == 3,
+      webExtension.displayVersion == item.version,
+      webExtension.requestedPermissions.map(\.rawValue).sorted() == item.permissions,
+      requestedHosts(webExtension) == item.requestedHosts
+    else { throw Failure.unsupportedManifest }
+    let context = WKWebExtensionContext(for: webExtension)
+    context.uniqueIdentifier = item.id
+    context.hasAccessToPrivateData = false
+    context.grantedPermissionMatchPatterns = [:]
+    context.grantedPermissions = Dictionary(
+      uniqueKeysWithValues:
+        item.permissions.map { (WKWebExtension.Permission(rawValue: $0), Date.distantFuture) })
+    for site in item.sites {
+      if let url = URL(string: site), addressKey(url) == site {
+        context.setPermissionStatus(.grantedExplicitly, for: url)
+      }
+    }
+    try controller.load(context)
+    contexts[item.id] = context
+  }
+}
+
+@MainActor
+private final class ExtensionTab: NSObject, WKWebExtensionTab {
+  let id: UUID
+  private weak var browser: BrowserController?
+  private weak var owner: ExtensionManager?
+
+  init(id: UUID, browser: BrowserController, window: ExtensionManager) {
+    self.id = id
+    self.browser = browser
+    owner = window
+  }
+
+  func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? { owner }
+  func webView(for context: WKWebExtensionContext) -> WKWebView? { browser?.extensionPage(id) }
+  func url(for context: WKWebExtensionContext) -> URL? { browser?.session.tab(id)?.url }
+  func title(for context: WKWebExtensionContext) -> String? { browser?.session.tab(id)?.title }
+  func isSelected(for context: WKWebExtensionContext) -> Bool { browser?.session.selectedID == id }
+  func shouldGrantPermissionsOnUserGesture(for context: WKWebExtensionContext) -> Bool { false }
+}

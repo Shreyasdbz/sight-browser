@@ -1,6 +1,6 @@
 # Feature 4 extension verification
 
-This branch prepares an offline Store listing identity boundary and a public WebKit fixture path. It does not download or install Store packages, expose an unpacked loader, or enable a WebExtension controller in the production app. The Store install and update path and all seven vendor workflows remain release gates under [ADR 0003](../adr/0003-extensions.md).
+Regular profiles use separate WebKit extension controllers and package storage. Open **Manage Extensions**, paste a Chrome Web Store listing URL, and choose **Fetch for Review**. This fetches a CRX3 from Google's public endpoint and verifies the package and requested ID before review. Approve the required capabilities to load it. Use **Allow Access to This Site** or the **Granted Sites** list to manage each extension's scheme-and-host grants; after revocation, reload to clear previously injected page changes. Private tabs have no WebExtension controller. **Load Unpacked Folder** is debug-only and does not restore an installation across profile switches or restarts. Background updates are deferred to [#34](https://github.com/Shreyasdbz/sight-browser/issues/34); see [ADR 0003](../adr/0003-extensions.md) for the Store decision and risks.
 
 ## First-party runtime fixture
 
@@ -16,6 +16,7 @@ In another terminal, run:
 xcodebuild -project apps/macos/Sight.xcodeproj -scheme Sight \
   -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
   -only-testing:SightTests/BrowserControllerTests/testExtensionFixtureGrantsAndRevokesAccessWithoutSharingWithPrivateOrNamedProfiles \
+  -only-testing:SightTests/BrowserControllerTests/testExtensionManagerRequiresReviewAndKeepsUnpackedInstallProfileLocal \
   CODE_SIGNING_ALLOWED=NO test
 ```
 
@@ -23,16 +24,16 @@ Run the fixture on macOS 15.4 and the current supported macOS, then run the rest
 
 ## Launch workflow matrix
 
-Do not fetch third-party packages until the [Store and publisher policy gate](../adr/0003-extensions.md#store-distribution-decision-pending) is resolved. Once approved, run with disposable accounts, fixture pages and no real vault or browsing data. Compare against Chrome using the same extension version and fixture.
+Use disposable accounts, fixture pages and no real vault or browsing data. On macOS 15.4 and current supported macOS, verify fetch, review cancellation and approval, toolbar and popup interaction, site grant and revoke, profile isolation after restart, and disable/re-enable/remove. Compare against Chrome using the same exact extension version and fixture; do not reuse an earlier result for a newer Store version.
 
-| Extension | Required native result | Status |
-| --- | --- | --- |
-| 1Password | Unlock a test vault, fill a fixture form and verify vendor-supported pairing where required. | Not run |
-| Bitwarden | Unlock and fill on a granted origin; deny after revocation. | Not run |
-| uBlock Origin Lite | Block known fixture requests; verify a site exemption. | Not run |
-| Dark Reader | Toggle fixture styling; verify persistence and isolation. | Not run |
-| Grammarly | Apply a suggestion in a non-sensitive editor; deny after revocation. | Not run |
-| React Developer Tools | Inspect a fixture component tree in a supported developer panel. | Not run |
-| Redux DevTools | Inspect fixture action and state changes. | Not run |
+| Extension | Required native result | Exact version tested | Status |
+| --- | --- | --- | --- |
+| 1Password | Unlock a test vault, fill a fixture form and verify vendor-supported pairing where required. | — | Not run |
+| Bitwarden | Unlock and fill on a granted origin; deny after revocation. | — | Not run |
+| uBlock Origin Lite | Block known fixture requests; verify a site exemption. | — | Not run |
+| Dark Reader | Toggle fixture styling; verify persistence and isolation. | — | Not run |
+| Grammarly | Apply a suggestion in a non-sensitive editor; deny after revocation. | — | Not run |
+| React Developer Tools | Inspect a fixture component tree in a supported developer panel. | — | Not run |
+| Redux DevTools | Inspect fixture action and state changes. | — | Not run |
 
-For each result, record app SHA, OS build, extension ID/version, verified source, relevant APIs, install/update/disable/revoke results, and the Chrome comparison. Classify blockers as policy, vendor, platform, or Sight integration. [#33](https://github.com/Shreyasdbz/sight-browser/issues/33) tracks native evidence and escalation.
+For each result, record app SHA, OS build, extension ID/version, verified source, relevant APIs, install/disable/remove/revoke results, and the Chrome comparison. Classify blockers as policy, vendor, platform, or Sight integration. [#33](https://github.com/Shreyasdbz/sight-browser/issues/33) tracks native evidence and escalation.

@@ -35,10 +35,12 @@ final class BrowserController {
   private var store: SessionStore
   private var libraryStore: BrowsingLibraryStore
   private let saveOverride: ((BrowserSession) async throws -> Void)?
+  private let enableExtensions: Bool
   private let extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)?
   private var regularDataStore: WKWebsiteDataStore = .default()
   private var regularExtensionController: WKWebExtensionController?
   let downloads: DownloadCenter
+  private(set) var extensions: ExtensionManager?
   private(set) var profiles: [Profile]
   private(set) var profile = Profile(id: nil, name: "Default")
   private(set) var library = BrowsingLibrary()
@@ -63,6 +65,7 @@ final class BrowserController {
     store: SessionStore? = nil, sessionDirectory: URL? = nil,
     profileDefaults: UserDefaults? = nil, downloads: DownloadCenter? = nil,
     extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)? = nil,
+    enableExtensions: Bool = false,
     saveSession: ((BrowserSession) async throws -> Void)? = nil
   ) {
     let directory = sessionDirectory ?? Self.defaultSessionDirectory()
@@ -76,6 +79,7 @@ final class BrowserController {
     libraryStore = BrowsingLibraryStore(directory: directory)
     saveOverride = saveSession
     self.extensionControllerForProfile = extensionControllerForProfile
+    self.enableExtensions = enableExtensions
     regularExtensionController = extensionControllerForProfile?(nil)
     let saved =
       defaults.data(forKey: "local-profiles").flatMap {
@@ -114,6 +118,8 @@ final class BrowserController {
     guard ready, profile.id != id, let target = profiles.first(where: { $0.id == id })
     else { return }
     ready = false
+    extensions?.stop()
+    extensions = nil
     await flush()
     pendingWrite = nil
     pendingLibraryWrite = nil
@@ -171,6 +177,18 @@ final class BrowserController {
       libraryWarning = "Sight could not read the browsing library. Its file will not be changed."
     }
     if session.spaces.count == 1, session.tabs.isEmpty { session.open() }
+    if enableExtensions {
+      let root =
+        profile.id.map {
+          sessionDirectory.appendingPathComponent("Profiles").appendingPathComponent($0.uuidString)
+        } ?? sessionDirectory
+      let manager = ExtensionManager(
+        directory: root.appendingPathComponent("Extensions", isDirectory: true),
+        profileID: profile.id, dataStore: regularDataStore, browser: self)
+      extensions = manager
+      manager.syncTabs()
+      await manager.restore()
+    }
     ready = true
     revealSelection()
   }
@@ -446,6 +464,7 @@ final class BrowserController {
   }
 
   private func revealSelection() {
+    extensions?.syncTabs()
     guard let tab = session.selectedID.flatMap(session.tab) else {
       addressText = ""
       return
@@ -470,7 +489,7 @@ final class BrowserController {
     let instance = UUID()
     let page = PageDriver(
       dataStore: dataStore, instanceID: instance,
-      extensionController: isPrivate ? nil : regularExtensionController,
+      extensionController: isPrivate ? nil : (extensions?.controller ?? regularExtensionController),
       isSelected: { [weak self] in
         self?.ready == true && self?.session.selectedID == id
           && self?.pages[id]?.instanceID == instance
@@ -490,7 +509,13 @@ final class BrowserController {
       }
     )
     pages[id] = page
+    extensions?.syncTabs()
     return page
+  }
+
+  func extensionPage(_ id: UUID) -> WKWebView? {
+    guard session.tab(id)?.isPrivate == false else { return nil }
+    return pages[id]?.webView
   }
 
   private func receive(_ change: PageDriver.Change, for id: UUID) {

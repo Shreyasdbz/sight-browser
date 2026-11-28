@@ -15,6 +15,8 @@
 		00000000000000000000001A /* SightCore in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000048; };
 		00000000000000000000001B /* SightCore in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000049; };
 		00000000000000000000001C /* DownloadCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000013; };
+		000000000000000000000061 /* ChromeStoreFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000063; };
+		000000000000000000000062 /* ExtensionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000064; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -34,6 +36,8 @@
 		000000000000000000000011 /* BrowserJourneyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserJourneyTests.swift; sourceTree = "<group>"; };
 		000000000000000000000012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		000000000000000000000013 /* DownloadCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadCenter.swift; sourceTree = "<group>"; };
+		000000000000000000000063 /* ChromeStoreFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromeStoreFetcher.swift; sourceTree = "<group>"; };
+		000000000000000000000064 /* ExtensionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionManager.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -45,7 +49,7 @@
 /* Begin PBXGroup section */
 		000000000000000000000005 = {isa = PBXGroup; children = (000000000000000000000028, 000000000000000000000029, 00000000000000000000002A, 000000000000000000000006); sourceTree = "<group>"; };
 		000000000000000000000006 = {isa = PBXGroup; children = (000000000000000000000008, 000000000000000000000009, 00000000000000000000000A); name = Products; sourceTree = "<group>"; };
-		000000000000000000000028 = {isa = PBXGroup; children = (00000000000000000000000C, 00000000000000000000000D, 00000000000000000000000E, 00000000000000000000000F, 000000000000000000000012, 000000000000000000000013); path = Sight; sourceTree = "<group>"; };
+		000000000000000000000028 = {isa = PBXGroup; children = (00000000000000000000000C, 00000000000000000000000D, 00000000000000000000000E, 00000000000000000000000F, 000000000000000000000012, 000000000000000000000013, 000000000000000000000063, 000000000000000000000064); path = Sight; sourceTree = "<group>"; };
 		000000000000000000000029 = {isa = PBXGroup; children = (000000000000000000000010); path = SightTests; sourceTree = "<group>"; };
 		00000000000000000000002A = {isa = PBXGroup; children = (000000000000000000000011); path = SightUITests; sourceTree = "<group>"; };
 /* End PBXGroup section */
@@ -122,7 +126,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		00000000000000000000001E = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000014, 000000000000000000000015, 000000000000000000000016, 000000000000000000000017, 00000000000000000000001C); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000001E = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000014, 000000000000000000000015, 000000000000000000000016, 000000000000000000000017, 00000000000000000000001C, 000000000000000000000061, 000000000000000000000062); runOnlyForDeploymentPostprocessing = 0; };
 		00000000000000000000001F = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000018); runOnlyForDeploymentPostprocessing = 0; };
 		000000000000000000000020 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000019); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */

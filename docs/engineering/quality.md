@@ -47,5 +47,6 @@ This policy applies as each feature lands. For each change test the nearest publ
 
 ## Feature 4 regression coverage
 
-- SightCore tests canonicalize the seven documented Store listing IDs and reject lookalike domains, credentials, nonstandard paths, and malformed IDs. These are offline identity tests, not package trust checks.
+- SightCore tests canonicalize the seven documented Store listing IDs and reject lookalike domains, credentials, nonstandard paths, and malformed IDs. Synthetic CRX3 fixtures exercise RSA and ECDSA verification, archive tampering, signer/ID mismatch, malformed envelopes, and rejection of unsafe archive paths and links.
 - A native XCTest uses a first-party MV3 fixture to check default denial, explicit site grants, revocation on fresh navigation, unload, and exclusion from unconfigured profiles and private tabs. Its native run and the vendor matrix are tracked in the [Feature 4 verification guide](feature-4-extensions.md).
+- A native XCTest for the production manager covers review cancellation and approval, default host denial, enable/disable/remove, and profile-local unpacked installs. The native tests and interactive management UI have not been verified on Linux.

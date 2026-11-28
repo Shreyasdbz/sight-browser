@@ -7,6 +7,73 @@ import XCTest
 @testable import Sight
 
 final class BrowserControllerTests: XCTestCase {
+  #if DEBUG
+    @MainActor
+    func testExtensionManagerRequiresReviewAndKeepsUnpackedInstallProfileLocal() async throws {
+      let directory = temporaryDirectory()
+      let suite = directory.lastPathComponent
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let fixture = directory.appendingPathComponent("Fixture", isDirectory: true)
+      try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
+      let manifest = """
+        {
+          "manifest_version": 3,
+          "name": "Sight review fixture",
+          "version": "1.0",
+          "permissions": ["storage"],
+          "host_permissions": ["https://example.com/*"],
+          "action": { "default_title": "Fixture" }
+        }
+        """
+      try Data(manifest.utf8).write(to: fixture.appendingPathComponent("manifest.json"))
+      let browser = BrowserController(
+        sessionDirectory: directory, profileDefaults: defaults, enableExtensions: true)
+      await browser.start()
+      let manager = try XCTUnwrap(browser.extensions)
+      let site = try XCTUnwrap(URL(string: "https://example.com/"))
+
+      await manager.prepareDeveloperInstall(from: fixture)
+      let review = try XCTUnwrap(manager.review)
+      XCTAssertEqual(review.item.permissions, ["storage"])
+      XCTAssertTrue(manager.controller.extensionContexts.isEmpty)
+      manager.discardReview()
+      await manager.approve()
+      XCTAssertTrue(manager.items.isEmpty)
+
+      await manager.prepareDeveloperInstall(from: fixture)
+      await manager.approve()
+      let item = try XCTUnwrap(manager.items.first)
+      let context = try XCTUnwrap(manager.controller.extensionContexts.first)
+      XCTAssertFalse(context.hasAccess(to: site))
+      XCTAssertTrue(manager.hasAction(item.id))
+
+      await manager.setEnabled(false, for: item.id)
+      XCTAssertTrue(manager.controller.extensionContexts.isEmpty)
+      await manager.setEnabled(true, for: item.id)
+      XCTAssertEqual(manager.controller.extensionContexts.count, 1)
+      await manager.remove(item.id)
+      XCTAssertTrue(manager.items.isEmpty)
+      XCTAssertTrue(manager.controller.extensionContexts.isEmpty)
+
+      await manager.prepareDeveloperInstall(from: fixture)
+      await manager.approve()
+      browser.openPrivateTab()
+      await manager.prepareDeveloperInstall(from: fixture)
+      XCTAssertNil(manager.review)
+      await browser.createProfile("Fixture")
+      let other = try XCTUnwrap(browser.extensions)
+      XCTAssertFalse(other.controller === manager.controller)
+      XCTAssertTrue(other.items.isEmpty)
+      XCTAssertTrue(manager.controller.extensionContexts.isEmpty)
+      await browser.selectProfile(nil)
+      XCTAssertTrue(browser.extensions?.items.isEmpty == true)
+    }
+  #endif
+
   @MainActor
   func testExtensionFixtureGrantsAndRevokesAccessWithoutSharingWithPrivateOrNamedProfiles()
     async throws

@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: MPL-2.0
+import Crypto
+import Foundation
+import Testing
+import ZIPFoundation
+import _CryptoExtras
+
+@testable import SightCore
+
+@Test(arguments: [false, true])
+func verifiedCRXInstallsOnlyUntamperedPackages(rsa: Bool) throws {
+  let base = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: base) }
+  let zip = try makeZIP(in: base, paths: ["manifest.json", "scripts/main.js", "empty/"])
+  let (data, listing) = try makeCRX(zip, rsa: rsa)
+  let verified = try VerifiedCRX(data: data, listing: listing)
+  let target = base.appendingPathComponent("staging")
+  try verified.extract(to: target)
+  #expect(try Data(contentsOf: target.appendingPathComponent("manifest.json")) == Data("{}".utf8))
+  #expect(FileManager.default.fileExists(atPath: target.appendingPathComponent("empty").path))
+  #expect(throws: VerifiedCRX.Rejection.unsafeArchive) { try verified.extract(to: target) }
+
+  var corrupt = data
+  corrupt[corrupt.count - 1] ^= 1
+  #expect(throws: VerifiedCRX.Rejection.invalidSignature) {
+    try VerifiedCRX(data: corrupt, listing: listing)
+  }
+  let other = try makeCRX(zip).1
+  #expect(throws: VerifiedCRX.Rejection.identityMismatch) {
+    try VerifiedCRX(data: data, listing: other)
+  }
+  let (wrongSigner, wrongSignerListing) = try makeCRX(zip, mismatch: true)
+  #expect(throws: VerifiedCRX.Rejection.identityMismatch) {
+    try VerifiedCRX(data: wrongSigner, listing: wrongSignerListing)
+  }
+}
+
+@Test(arguments: [
+  ["../escape", "manifest.json"], ["/root", "manifest.json"],
+  ["manifest.json", "MANIFEST.JSON"], ["manifest.json", "link"], ["not-a-manifest"],
+])
+func verifiedCRXRejectsUnsafeArchives(paths: [String]) throws {
+  let base = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: base) }
+  let zip = try makeZIP(in: base, paths: paths)
+  let (data, listing) = try makeCRX(zip)
+  let verified = try VerifiedCRX(data: data, listing: listing)
+  let target = base.appendingPathComponent("staging")
+  #expect(throws: VerifiedCRX.Rejection.unsafeArchive) { try verified.extract(to: target) }
+  #expect(!FileManager.default.fileExists(atPath: target.path))
+  #expect(!FileManager.default.fileExists(atPath: base.appendingPathComponent("escape").path))
+}
+
+@Test
+func verifiedCRXRejectsMalformedEnvelopes() throws {
+  let url = try #require(
+    URL(
+      string:
+        "https://chromewebstore.google.com/detail/abcdefghijklmnopabcdefghijklmnop"))
+  let listing = try #require(ChromeWebStoreListing(url: url))
+  let prefix = Data([67, 114, 50, 52, 3, 0, 0, 0])
+  for header in [
+    Data(), Data([0]), Data([13]), Data([14]), Data([9, 0]),
+    Data([8, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0]),
+    Data([10, 8, 0]), Data(repeating: 255, count: 10),
+    field(10_000, field(1, Data([1]))),
+  ] {
+    #expect(throws: VerifiedCRX.Rejection.self) {
+      try VerifiedCRX(data: prefix + le(header.count) + header + Data([0]), listing: listing)
+    }
+  }
+  #expect(throws: VerifiedCRX.Rejection.malformed) {
+    try VerifiedCRX(data: Data("Cr24".utf8), listing: listing)
+  }
+}
+
+private func makeDirectory() throws -> URL {
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+  return dir
+}
+
+private func makeZIP(in base: URL, paths: [String]) throws -> Data {
+  let url = base.appendingPathComponent("payload.zip")
+  do {
+    let archive = try Archive(url: url, accessMode: .create)
+    for path in paths {
+      let type: Entry.EntryType =
+        path.hasSuffix("/") ? .directory : path == "link" ? .symlink : .file
+      let bytes = Data((type == .file ? "{}" : type == .symlink ? "../escape" : "").utf8)
+      try archive.addEntry(
+        with: path, type: type, uncompressedSize: Int64(bytes.count),
+        compressionMethod: .deflate
+      ) { position, count in Data(bytes.dropFirst(Int(position)).prefix(count)) }
+    }
+  }
+  return try Data(contentsOf: url)
+}
+
+private func makeCRX(_ archive: Data, rsa: Bool = false, mismatch: Bool = false) throws
+  -> (Data, ChromeWebStoreListing)
+{
+  let key: Data
+  let sign: (Data) throws -> Data
+  if rsa {
+    let privateKey = try _RSA.Signing.PrivateKey(keySize: .bits2048)
+    key = privateKey.publicKey.derRepresentation
+    sign = { try privateKey.signature(for: $0, padding: .insecurePKCS1v1_5).rawRepresentation }
+  } else {
+    let privateKey = P256.Signing.PrivateKey()
+    key = privateKey.publicKey.derRepresentation
+    sign = { try privateKey.signature(for: $0).derRepresentation }
+  }
+  let id = mismatch ? Data(repeating: 1, count: 16) : Data(SHA256.hash(data: key).prefix(16))
+  let alphabet = Array("abcdefghijklmnop")
+  let idString = String(id.flatMap { [alphabet[Int($0 >> 4)], alphabet[Int($0 & 15)]] })
+  let url = try #require(URL(string: "https://chromewebstore.google.com/detail/\(idString)"))
+  let listing = try #require(ChromeWebStoreListing(url: url))
+  let signedHeader = field(1, id)
+  let message = Data("CRX3 SignedData\0".utf8) + le(signedHeader.count) + signedHeader + archive
+  let proof = field(1, key) + field(2, try sign(message))
+  let header = field(rsa ? 2 : 3, proof) + field(10_000, signedHeader)
+  return (Data([67, 114, 50, 52, 3, 0, 0, 0]) + le(header.count) + header + archive, listing)
+}
+
+private func le(_ value: Int) -> Data {
+  var word = UInt32(value).littleEndian
+  return withUnsafeBytes(of: &word) { Data($0) }
+}
+
+private func field(_ number: UInt64, _ bytes: Data) -> Data {
+  varint((number << 3) | 2) + varint(UInt64(bytes.count)) + bytes
+}
+
+private func varint(_ value: UInt64) -> Data {
+  var next = value
+  var bytes = Data()
+  while next >= 128 {
+    bytes.append(UInt8(next & 127) | 128)
+    next >>= 7
+  }
+  bytes.append(UInt8(next))
+  return bytes
+}

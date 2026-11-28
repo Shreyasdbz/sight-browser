@@ -1,14 +1,16 @@
 # 0003: Ship built-in Chrome extension installation for a supported subset
 
-**Status:** Accepted as a product requirement. Compatibility and the Store install path remain unverified.
+**Status:** Accepted. The project owner chose the public update endpoint for initial installs. Native Store interoperability and vendor workflows remain unverified.
 
 **Decision:** A first-party Chrome Web Store install flow on macOS is a release gate. Prefer locally verified CRX3 ingestion and public WKWebExtension APIs with no intermediary mirror. Disclose versioned compatibility; give users per-site grants and enforce permission re-approval on expansion. Store selection is opt-in; “out of the box” means no separate browser or loader, not preinstalled extensions.
 
-## Store distribution decision pending
+## Store distribution decision
 
-The [Chrome Web Store Developer Agreement](https://developer.chrome.com/docs/webstore/program-policies/terms) (§4.4.2) limits access outside Google's provided interface absent separate permission; its default publisher-to-user license (§5.2) refers to use in connection with Google Chrome and allows publisher-specific terms. These provisions are not approval for a third-party WebKit browser. [#30](https://github.com/Shreyasdbz/sight-browser/issues/30) must document an approved install and update interface and applicable publisher rights before Sight requests a Store package. A valid CRX3 signature authenticates a package under the selected trust policy; it does not authorize distribution or use.
+For [#30](https://github.com/Shreyasdbz/sight-browser/issues/30), the project owner chose Google's public update endpoint, `https://clients2.google.com/service/update2/crx`, without waiting for Google approval. Only an explicit fetch for a canonicalized Store listing makes a request. Sight verifies the CRX3 signature and rejects the package unless the signed ID and developer public-key hash match the requested ID. After bounded extraction, the user must approve the reviewed capabilities before loading; host access is separate and off by default. Debug builds also support **Load Unpacked Folder** for developer-owned fixtures, not as a Store fallback.
 
-Until that gate clears, Sight may normalize public listing URLs without fetching packages and exercise public WebKit APIs with first-party fixtures. Do not scrape, impersonate Chrome, mirror, repackage, or treat an unpacked loader as the Store install solution. If approval is unavailable, return to the product/engine decision with the affected workflows and alternatives rather than weakening this gate.
+**Risks:** The [Chrome Web Store Developer Agreement](https://developer.chrome.com/docs/webstore/program-policies/terms) (§4.4.2) limits access outside Google's provided interface absent separate permission; its default publisher-to-user license (§5.2) refers to use in connection with Google Chrome and allows publisher-specific terms. Terms remain ambiguous for this use, the public endpoint may change without notice, and Sight has no publisher relationship. A valid signature authenticates the package against its ID, not authorization or compatibility.
+
+**Mitigations:** Keep one fetcher module, no mirror or telemetry, and pin the exact tested extension version in the [native evidence matrix](../engineering/feature-4-extensions.md#launch-workflow-matrix). A user-initiated fetch necessarily sends the ID to Google; it does not send browser cookies, browsing history, or profile identity. Defer background updates, version-change validation, rollback and permission re-approval to [#34](https://github.com/Shreyasdbz/sight-browser/issues/34); there is no polling.
 
 ## Must-have launch extensions
 

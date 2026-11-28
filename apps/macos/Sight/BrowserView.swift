@@ -15,6 +15,7 @@ struct BrowserView: View {
   @State private var findFeedback: String?
   @State private var findTask: Task<Void, Never>?
   @State private var showDownloads = false
+  @State private var showExtensions = false
   @State private var naming: NameAction?
   @State private var name = ""
   @State private var showNamePrompt = false
@@ -74,6 +75,15 @@ struct BrowserView: View {
     .onChange(of: addressFocused) { browser.addressIsFocused = addressFocused }
     .sheet(item: $browser.libraryPanel) { panel in
       libraryView(panel)
+    }
+    .sheet(isPresented: $showExtensions) {
+      if let extensions = browser.extensions, !browser.isPrivateSelection {
+        ExtensionManagementView(browser: browser, extensions: extensions)
+      }
+    }
+    .onChange(of: browser.profile.id) { showExtensions = false }
+    .onChange(of: browser.isPrivateSelection) {
+      if browser.isPrivateSelection { showExtensions = false }
     }
     .alert(naming?.title ?? "Name", isPresented: $showNamePrompt) {
       TextField("Name", text: $name)
@@ -511,6 +521,16 @@ struct BrowserView: View {
           .disabled(!browser.ready)
         control("Downloads", image: "arrow.down.circle", id: "downloads") { showDownloads.toggle() }
           .popover(isPresented: $showDownloads) { downloadList }
+        if let extensions = browser.extensions, !browser.isPrivateSelection {
+          ForEach(extensions.items.filter { $0.enabled && extensions.hasAction($0.id) }.prefix(3)) {
+            item in
+            ExtensionActionButton(item: item, extensions: extensions, compact: true)
+              .frame(width: 27, height: 24)
+          }
+          control("Manage Extensions", image: "puzzlepiece.extension", id: "manage-extensions") {
+            showExtensions = true
+          }
+        }
       }
       Text(browser.origin)
         .font(.caption.monospaced())
@@ -559,6 +579,174 @@ struct BrowserView: View {
       .help(label)
       .accessibilityLabel(label)
       .accessibilityIdentifier(id)
+  }
+}
+
+private struct ExtensionManagementView: View {
+  let browser: BrowserController
+  let extensions: ExtensionManager
+  @Environment(\.dismiss) private var dismiss
+  @State private var listing = ""
+  @State private var task: Task<Void, Never>?
+  @State private var removing: ExtensionManager.Item?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text("Extensions — \(browser.profile.name)").font(.headline)
+        Spacer()
+        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+      }
+      if let error = extensions.error { Text(error).foregroundStyle(.red) }
+      if extensions.busy { ProgressView().controlSize(.small) }
+      if let review = extensions.review {
+        reviewView(review)
+      } else {
+        HStack {
+          TextField("Chrome Web Store listing URL", text: $listing)
+          Button("Fetch for Review") {
+            task = Task { await extensions.prepareStoreInstall(listing) }
+          }
+          .disabled(listing.isEmpty)
+        }
+        .disabled(extensions.busy)
+        Text(
+          "Fetching sends the extension ID to Google. The extension will not run until approved."
+        )
+        .foregroundStyle(.secondary)
+        #if DEBUG
+          Button("Load Unpacked Folder…") {
+            task = Task { await extensions.prepareDeveloperInstall() }
+          }
+          .disabled(extensions.busy)
+        #endif
+        List(extensions.items) { item in installed(item) }
+          .disabled(extensions.busy)
+      }
+    }
+    .padding()
+    .frame(width: 620, height: 480)
+    .onDisappear {
+      task?.cancel()
+      extensions.discardReview()
+    }
+    .alert(
+      "Remove Extension?",
+      isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+      presenting: removing
+    ) { item in
+      Button("Cancel", role: .cancel) {}
+      Button("Remove", role: .destructive) { Task { await extensions.remove(item.id) } }
+    } message: { item in
+      Text(verbatim: item.name)
+    }
+  }
+
+  private func reviewView(_ review: ExtensionManager.Review) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("Review Extension Permissions").font(.headline)
+      Text(verbatim: "\(review.item.name) — \(review.item.version)")
+      if review.item.developer {
+        Text("Unsigned, unpacked developer code. Load only code you control. Session only.")
+      } else {
+        Text(verbatim: "Verified ID: \(review.item.id)")
+      }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("Capabilities approved by installing").font(.subheadline.bold())
+          Text(
+            verbatim: review.item.permissions.isEmpty
+              ? "None" : review.item.permissions.joined(separator: ", "))
+          Text("Requested site access (not granted at install)").font(.subheadline.bold())
+          Text(verbatim: review.hosts.isEmpty ? "None" : review.hosts.joined(separator: "\n"))
+          Text(
+            "Extensions can contact their own services. Optional capability requests are denied.")
+          if review.item.permissions.contains("tabs") {
+            Text("Tabs permission can expose regular tab URLs and titles across sites.")
+          }
+          if review.item.permissions.contains("declarativeNetRequest") {
+            Text("Declarative rules can block requests beyond the sites you grant.")
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      HStack {
+        Button("Cancel Review", role: .cancel, action: extensions.discardReview)
+        Button(review.item.developer ? "Load Extension" : "Approve and Install") {
+          Task { await extensions.approve() }
+        }
+      }
+    }
+  }
+
+  private func installed(_ item: ExtensionManager.Item) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(verbatim: "\(item.name) — \(item.version)")
+      if item.developer { Text("Unpacked · session only").foregroundStyle(.secondary) }
+      HStack {
+        Button(item.enabled ? "Disable" : "Enable") {
+          Task { await extensions.setEnabled(!item.enabled, for: item.id) }
+        }
+        Button("Remove", role: .destructive) { removing = item }
+        if item.enabled && extensions.hasAction(item.id) {
+          ExtensionActionButton(item: item, extensions: extensions, compact: false)
+            .fixedSize()
+        }
+      }
+      let current = browser.status.committedURL
+      let allowed = extensions.siteIsAllowed(item, on: current)
+      if allowed || extensions.canAllow(item.id, on: current) {
+        Button(allowed ? "Revoke Access to This Site" : "Allow Access to This Site") {
+          extensions.setSite(!allowed, for: item.id, url: current)
+        }
+        .disabled(!allowed && browser.status.isLoading)
+        Text(
+          "Applies to this scheme and hostname on any port. Reload to clear existing page changes."
+        )
+        .font(.caption)
+      }
+      if !item.sites.isEmpty {
+        DisclosureGroup("Granted Sites") {
+          ForEach(item.sites.sorted(), id: \.self) { site in
+            HStack {
+              Text(verbatim: site)
+              Spacer()
+              Button("Revoke") { extensions.setSite(false, for: item.id, url: URL(string: site)) }
+                .accessibilityLabel("Revoke access to \(site)")
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+private struct ExtensionActionButton: NSViewRepresentable {
+  let item: ExtensionManager.Item
+  let extensions: ExtensionManager
+  let compact: Bool
+
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
+  func makeNSView(context: Context) -> NSButton {
+    NSButton(title: "", target: context.coordinator, action: #selector(Coordinator.press(_:)))
+  }
+
+  func updateNSView(_ button: NSButton, context: Context) {
+    context.coordinator.invoke = { extensions.runAction(item.id, anchoredAt: $0) }
+    button.title = compact ? "" : "Open Action"
+    button.image =
+      compact
+      ? NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: nil) : nil
+    button.toolTip = item.name
+    button.setAccessibilityLabel("Open \(item.name) extension action")
+  }
+
+  @MainActor
+  final class Coordinator: NSObject {
+    var invoke: ((NSButton) -> Void)?
+
+    @objc func press(_ button: NSButton) { invoke?(button) }
   }
 }
 
