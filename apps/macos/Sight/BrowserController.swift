@@ -50,6 +50,7 @@ final class BrowserController {
   var addressText = ""
   var addressIsFocused = false
   private var allowsWrites = true
+  private var allowsLibraryWrites = true
   private var pendingWrite: Task<Void, Never>?
   private var pendingLibraryWrite: Task<Void, Never>?
   private var pages: [UUID: PageDriver] = [:]
@@ -119,6 +120,7 @@ final class BrowserController {
     sessionWarning = nil
     library = BrowsingLibrary()
     libraryWarning = nil
+    allowsLibraryWrites = true
     libraryPanel = nil
     allowsWrites = true
     profile = target
@@ -159,6 +161,7 @@ final class BrowserController {
     do {
       library = try await libraryStore.load()
     } catch {
+      allowsLibraryWrites = false
       libraryWarning = "Sight could not read the browsing library. Its file will not be changed."
     }
     if session.spaces.count == 1, session.tabs.isEmpty { session.open() }
@@ -552,7 +555,7 @@ final class BrowserController {
   }
 
   private func saveLibrary() {
-    guard libraryWarning == nil else { return }
+    guard allowsLibraryWrites else { return }
     let snapshot = library
     let store = libraryStore
     let previous = pendingLibraryWrite
@@ -560,6 +563,7 @@ final class BrowserController {
       await previous?.value
       do {
         try await store.save(snapshot)
+        self?.libraryWarning = nil
       } catch {
         self?.libraryWarning = "Sight could not save changes to the browsing library."
       }

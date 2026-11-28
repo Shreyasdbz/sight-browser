@@ -8,6 +8,35 @@ import XCTest
 
 final class BrowserControllerTests: XCTestCase {
   @MainActor
+  func testLibrarySaveRetriesAfterTransientFailure() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    browser.addressText = "http://127.0.0.1:8765/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.library.history.first?.title == "First Fixture" }
+    XCTAssertTrue(loaded)
+    await browser.flush()
+
+    let file = directory.appendingPathComponent("library.json")
+    let parked = directory.appendingPathComponent("parked-library.json")
+    try FileManager.default.moveItem(at: file, to: parked)
+    try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+    browser.bookmarkSelected()
+    await browser.flush()
+    XCTAssertNotNil(browser.libraryWarning)
+
+    try FileManager.default.removeItem(at: file)
+    try FileManager.default.moveItem(at: parked, to: file)
+    browser.bookmarkSelected()
+    await browser.flush()
+    XCTAssertNil(browser.libraryWarning)
+    let restored = try await BrowsingLibraryStore(directory: directory).load()
+    XCTAssertEqual(restored.bookmarks.map { $0.url.path }, ["/index.html"])
+  }
+
+  @MainActor
   func testAuthenticatedDownloadUsesExplicitDestinationWithoutReplacingFiles() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
