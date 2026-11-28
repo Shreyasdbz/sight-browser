@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# Regenerate the static app icon used by Xcode 16 from Sight's Icon Composer document.
+set -eu
+
+resources=$(CDPATH='' cd -- "$(dirname -- "$0")/../apps/macos/Sight" && pwd)
+developer=$(xcode-select -p)
+composer="$developer/../Applications/Icon Composer.app/Contents/Executables/ictool"
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+iconset="$scratch/SightIcon.iconset"
+mkdir "$iconset"
+for size in 16 32 128 256 512; do
+  for scale in 1 2; do
+    stem="icon_${size}x${size}"
+    if [ "$scale" = 2 ]; then stem="${stem}@2x"; fi
+    "$composer" "$resources/SightIcon.icon" --export-image \
+      --output-file "$scratch/render.png" --platform macOS --rendition Default \
+      --width "$size" --height "$size" --scale "$scale"
+    # Keep the gamut while flattening Composer’s high-depth output for the static icon.
+    sips --matchTo '/System/Library/ColorSync/Profiles/Display P3.icc' \
+      "$scratch/render.png" --out "$iconset/$stem.png" >/dev/null
+  done
+done
+iconutil -c icns "$iconset" -o "$scratch/SightIcon.icns"
+cp "$scratch/SightIcon.icns" "$resources/SightIcon.icns"

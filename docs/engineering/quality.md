@@ -24,6 +24,10 @@ This policy applies as each feature lands. For each change test the nearest publ
 
 The macOS job checks that Xcode and SightCore pin the same packages before using the [native build wrapper](../../tools/xcodebuild-sight). On arm64 macOS 27.2.1 with Xcode 27.2, a fresh resolve with an empty package cache and `-disablePackageRepositoryCache` fetched ZIPFoundation 0.9.20, swift-asn1 1.7.5 and swift-crypto 3.15.1 at their committed revisions. A second resolve and an unsigned Debug build passed using the same checkouts with `GIT_ALLOW_PROTOCOL=file`. A synthetic credential request also verified that Git left a configured helper and askpass program unused. [Local build instructions](feature-1-session.md#macos)
 
+## macOS app icon
+
+The three Pixelmator layer exports recombined within one 8-bit channel level of the full 1024-pixel artwork at every pixel. Icon Composer rendered the default, dark and both tinted appearances. The default icon was also inspected at 32 points. On macOS 27.2.1 the built app returned the Sight artwork through NSWorkspace’s file-icon API. The compiled catalog contained Aqua, Dark Aqua and Tintable stacks, and a separate Release build exercising the legacy resource selection packaged the ten-size ICNS with the correct Info.plist key. Actual Xcode 16.4 and macOS 15.4 execution remain open. [Source and fallback regeneration](release.md#macos-app-icon).
+
 ## Feature 1 regression evidence
 
 - `BrowserControllerTests.testReloadDoesNotSubmitAnAddressDraftInAnEmptyTab` covers Reload with an unsubmitted address on a blank tab. The original behavior realized a WebKit view and sent the address. Native verification on macOS 26.6.2 (25G83) exercises Cmd-R and the Reload button with an unsubmitted draft.

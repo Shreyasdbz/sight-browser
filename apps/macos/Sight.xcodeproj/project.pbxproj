@@ -18,6 +18,8 @@
 		000000000000000000000061 /* ChromeStoreFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000063; };
 		000000000000000000000062 /* ExtensionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000064; };
 		000000000000000000000065 /* WorkspaceSplitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000066; };
+		000000000000000000000067 /* SightIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000069; };
+		000000000000000000000068 /* SightIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006A; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -40,6 +42,8 @@
 		000000000000000000000063 /* ChromeStoreFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromeStoreFetcher.swift; sourceTree = "<group>"; };
 		000000000000000000000064 /* ExtensionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionManager.swift; sourceTree = "<group>"; };
 		000000000000000000000066 /* WorkspaceSplitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSplitView.swift; sourceTree = "<group>"; };
+		000000000000000000000069 /* SightIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = SightIcon.icon; sourceTree = "<group>"; };
+		00000000000000000000006A /* SightIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = SightIcon.icns; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -51,7 +55,7 @@
 /* Begin PBXGroup section */
 		000000000000000000000005 = {isa = PBXGroup; children = (000000000000000000000028, 000000000000000000000029, 00000000000000000000002A, 000000000000000000000006); sourceTree = "<group>"; };
 		000000000000000000000006 = {isa = PBXGroup; children = (000000000000000000000008, 000000000000000000000009, 00000000000000000000000A); name = Products; sourceTree = "<group>"; };
-		000000000000000000000028 = {isa = PBXGroup; children = (00000000000000000000000C, 00000000000000000000000D, 00000000000000000000000E, 00000000000000000000000F, 000000000000000000000012, 000000000000000000000013, 000000000000000000000063, 000000000000000000000064, 000000000000000000000066); path = Sight; sourceTree = "<group>"; };
+		000000000000000000000028 = {isa = PBXGroup; children = (00000000000000000000000C, 00000000000000000000000D, 00000000000000000000000E, 00000000000000000000000F, 000000000000000000000012, 000000000000000000000013, 000000000000000000000063, 000000000000000000000064, 000000000000000000000066, 000000000000000000000069, 00000000000000000000006A); path = Sight; sourceTree = "<group>"; };
 		000000000000000000000029 = {isa = PBXGroup; children = (000000000000000000000010); path = SightTests; sourceTree = "<group>"; };
 		00000000000000000000002A = {isa = PBXGroup; children = (000000000000000000000011); path = SightUITests; sourceTree = "<group>"; };
 /* End PBXGroup section */
@@ -122,7 +126,7 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		000000000000000000000024 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000024 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000067, 000000000000000000000068); runOnlyForDeploymentPostprocessing = 0; };
 		000000000000000000000025 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		000000000000000000000026 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
@@ -170,6 +174,10 @@
 		000000000000000000000052 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = SightIcon;
+				EXCLUDED_SOURCE_FILE_NAMES = "$(inherited) $(SIGHT_UNUSED_APP_ICON)";
+				SIGHT_UNUSED_APP_ICON = SightIcon.icns;
+				"SIGHT_UNUSED_APP_ICON[sdk=macosx15.*]" = SightIcon.icon;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -184,6 +192,10 @@
 		000000000000000000000053 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = SightIcon;
+				EXCLUDED_SOURCE_FILE_NAMES = "$(inherited) $(SIGHT_UNUSED_APP_ICON)";
+				SIGHT_UNUSED_APP_ICON = SightIcon.icns;
+				"SIGHT_UNUSED_APP_ICON[sdk=macosx15.*]" = SightIcon.icon;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
