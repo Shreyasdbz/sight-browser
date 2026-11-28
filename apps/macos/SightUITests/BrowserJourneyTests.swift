@@ -8,6 +8,39 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testSidebarResizesWithPointerAndKeyboardAndRestores() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    let handle = app.descendants(matching: .splitter)["sidebar-width"]
+    XCTAssertTrue(handle.waitForExistence(timeout: 5))
+    XCTAssertEqual(handle.label, "Sidebar width")
+    func drag(_ offset: CGFloat) {
+      let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      start.click(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: offset, dy: 0)))
+    }
+    let initial = handle.frame.midX
+    drag(-65)
+    XCTAssertEqual(handle.frame.midX, initial - 32, accuracy: 1)
+    for id in ["new-space", "new-pinned-group", "new-tab"] {
+      XCTAssertTrue(app.buttons[id].isHittable)
+    }
+    handle.click()
+    app.typeKey(.rightArrow, modifierFlags: [])
+    XCTAssertEqual(handle.frame.midX, initial - 16, accuracy: 1)
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    app.launch()
+    XCTAssertTrue(handle.waitForExistence(timeout: 5))
+    XCTAssertEqual(handle.frame.midX, initial - 16, accuracy: 1)
+    handle.doubleClick()
+    XCTAssertEqual(handle.frame.midX, initial, accuracy: 1)
+  }
+
   func testPrivateTabIsLabeledAndDoesNotRestore() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

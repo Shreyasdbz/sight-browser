@@ -57,11 +57,12 @@ struct BrowserView: View {
   }
 
   var body: some View {
-    HStack(spacing: 0) {
+    WorkspaceSplitView {
       sidebar
-      Divider()
+    } content: {
       browserContent
     }
+    .defaultAppStorage(browser.profileDefaults)
     .disabled(!browser.ready)
     .onChange(of: browser.ready) {
       if browser.ready && browser.selectedPage == nil { addressFocused = true }
@@ -302,7 +303,7 @@ struct BrowserView: View {
       }
     }
     .padding(10)
-    .frame(width: 222)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(.regularMaterial)
     .disabled(!browser.ready)
     .onChange(

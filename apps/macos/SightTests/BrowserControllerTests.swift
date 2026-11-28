@@ -7,6 +7,16 @@ import XCTest
 @testable import Sight
 
 final class BrowserControllerTests: XCTestCase {
+  func testSidebarBoundsProtectPageWidthAndPreservePreferredWidth() {
+    let narrow = SidebarWidth.limits(in: 640)
+    let wide = SidebarWidth.limits(in: 1000)
+    XCTAssertEqual(SidebarWidth.fit(420, to: narrow), 231)
+    XCTAssertEqual(SidebarWidth.fit(420, to: wide), 420)
+    XCTAssertEqual(SidebarWidth.fit(-100, to: narrow), 190)
+    XCTAssertEqual(SidebarWidth.fit(1000, to: wide), 440)
+    XCTAssertEqual(SidebarWidth.fit(.nan, to: wide), 222)
+  }
+
   func testStoreFetcherDistinguishesNoPackageFromInvalidResponses() throws {
     let url = try XCTUnwrap(URL(string: "https://clients2.google.com/service/update2/crx"))
     for status in [200, 204, 503] {
