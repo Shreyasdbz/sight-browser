@@ -206,6 +206,11 @@ struct BrowserView: View {
 
   var body: some View {
     focusedWindow
+      .sheet(item: Binding(get: { browser.memoryCleanup }, set: { panel in
+        if panel == nil { browser.closeMemoryCleanup() }
+      })) { cleanup in
+        MemoryCleanupView(cleanup: cleanup, dismiss: browser.closeMemoryCleanup)
+      }
       .sheet(item: Binding(get: { browser.diskCleanup }, set: { panel in
         if panel == nil { browser.closeDiskCleanup() }
       })) { cleanup in

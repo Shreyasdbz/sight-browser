@@ -132,6 +132,20 @@ The portable fixtures check signed links, query byte preservation, site-specific
 
 Cmd+P opens the system print sheet for the current committed page. On arm64 macOS 27.2.1, a fixture with a CSS page break produced two PDF pages in both a regular and a private tab. PDFKit checked the selected document’s heading and text on both pages. The keyboard UI journey opened and cancelled the system sheet in each tab. A separate native Save as PDF run wrote a 20,321-byte, two-page document. PDFKit found the expected heading and body on each page. Cancelling a second save after entering a different filename left that destination absent. The private job uses a generic title and the private fixture stayed out of Sight history. Physical printer output and macOS 15.4 are outside this run.
 
+## Tab memory
+
+In a 640 × 420-point content area on arm64 macOS 27.2.1, the Browser menu opened an inventory of six synthetic tabs. Three could be released, two were protected and one was dormant. Tab and Space selected the three available tabs. Escape from review kept the selection. After one page acquired an unsaved edit during the next review, Cmd+Return released two tabs and kept the edited page with its text intact. The dormant fixture received zero requests. Selecting a released tab returned to its URL and Back reached the preceding page. Cmd+K also opened the tool. In private mode the inventory showed the single private tab, with no regular titles.
+
+During that release, the panel’s host-process sample went from 66,831,680 to 68,863,296 bytes. The chart’s accessibility representation exposes exact bytes and tab counts. Sight’s process footprint can rise while WebKit releases page memory.
+
+On an isolated arm64 macOS 26.6.2 guest, the inactive loopback page held a touched 96 MiB array and the foreground page was static. `launchctl procinfo` attributed both WebContent processes to Sight. Immediately before confirming release, `proc_pid_rusage` measured physical footprints of 126,404,864 bytes for the inactive renderer and 37,128,512 bytes for the foreground renderer. At approximately two and six seconds after release, the inactive process had exited and the foreground reading remained 37,128,512 bytes. Sight itself measured 95,750,848 bytes before release and 96,979,648 bytes at the first follow-up. This workload measures a single renderer exit. WebKit controls process sharing and reuse.
+
+Native controller tests verify the released view deallocates, the tab retains its ID, pin and group, and reopening restores Back history and a 640 CSS-pixel scroll position. A same-address reload between review and confirmation keeps its replacement document open. A real WebKit download awaiting its destination protects only the originating tab. The checked-in UI journey compiled. Its XCUITest runner required macOS UI Automation authorization before test execution, so the desktop check used native keyboard events and Accessibility.
+
+In the guest, VoiceOver read the release checkbox, review warning and 95,750,848-byte before measurement. Cmd+K reopened the released page in a new WebContent process. In the refreshed panel VoiceOver read the current 92,900,160-byte host sample and one of two tabs available.
+
+A separate desktop run restored a 2,436 CSS-pixel scroll position and then navigated Back. Review found a same-document race when a router returned to the original URL during restoration. The regression test has the router scroll to the top on Back and checks it stays there after the final scheduled restore.
+
 ## Optional engine qualification
 
 The [Chromium trial](../research/chromium.md) records arm64 upstream-client results and repeat commands. The loopback check covers link navigation, an explicit renderer failure and reload, and regular/private cookie and local storage isolation. It disposes two successive private contexts and verifies that each context and its targets disappear from Chromium’s live lists. Repeat the same checks against the native Sight host before offering engine switching.

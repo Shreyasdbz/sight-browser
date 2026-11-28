@@ -24,6 +24,7 @@ final class DownloadCenter: NSObject, WKDownloadDelegate {
 
   private struct Transfer {
     let download: WKDownload
+    let tabID: UUID?
     weak var window: NSWindow?
     var panel: NSSavePanel?
   }
@@ -36,15 +37,19 @@ final class DownloadCenter: NSObject, WKDownloadDelegate {
     self.selectDestination = selectDestination
   }
 
-  func accept(_ download: WKDownload, in window: NSWindow?, isPrivate: Bool) {
+  func accept(_ download: WKDownload, in window: NSWindow?, isPrivate: Bool, tabID: UUID? = nil) {
     guard identifier(of: download) == nil else { return }
     let id = UUID()
     items.insert(Item(id: id, isPrivate: isPrivate), at: 0)
-    active[id] = Transfer(download: download, window: window)
+    active[id] = Transfer(download: download, tabID: tabID, window: window)
     download.delegate = self
   }
 
   func progress(for id: UUID) -> Double { active[id]?.download.progress.fractionCompleted ?? 0 }
+
+  func hasActiveDownload(for id: UUID) -> Bool {
+    active.values.contains { $0.tabID == id }
+  }
 
   func cancel(_ id: UUID) {
     guard let transfer = active.removeValue(forKey: id) else { return }

@@ -83,6 +83,13 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   var isUnavailableExtensionPage: Bool { isExtensionPage && extensionContext?.isLoaded != true }
   // Invalidate pending document-scoped operations on navigation, termination or permission reset.
   private var documentGeneration = 0
+  var releaseGeneration: Int { documentGeneration }
+  private var pendingWakeURL: URL?
+  private(set) var releaseScrollPosition: CGPoint?
+  private var wakeScroll: (url: URL, point: CGPoint)?
+  private var pendingNonGet = false
+  private var nonGetDocument = false
+  private var routedDocument = false
   private var mediaConsentPending = false
   private(set) var paletteText: String?
   private var paletteGeneration = UUID()
@@ -118,6 +125,42 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       case .idle = phase, requested == nil, let committedURL, webView.url == committedURL
     else { return nil }
     return WebOrigin(committedURL)?.displayName
+  }
+
+  /// Synchronous checks are repeated immediately before dropping a view.
+  var immediateReleaseBlocker: String? {
+    if isSelected() { return "Selected tab" }
+    if !webView.configuration.websiteDataStore.isPersistent { return "Private tab" }
+    if isExtensionPage { return "Extension page" }
+    if reader.view != nil { return "Reader is open" }
+    if mediaConsentPending { return "Permission request in progress" }
+    if webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none {
+      return "Camera or microphone capture"
+    }
+    if webView.fullscreenState != .notInFullscreen { return "Fullscreen content" }
+    if nonGetDocument { return "Page was opened by a form submission" }
+    if routedDocument { return "Page may contain interactive work" }
+    if pendingWakeURL != nil || webView.isLoading || storageEstimateOrigin == nil {
+      return "Page is still loading or unavailable"
+    }
+    if retryTarget != nil { return "Navigation needs attention" }
+    return nil
+  }
+
+  func releaseBlocker() async -> String? {
+    releaseScrollPosition = nil
+    if let blocker = immediateReleaseBlocker { return blocker }
+    guard let url = committedURL else { return PageReleaseSafety.unavailable }
+    let generation = releaseGeneration
+    let activity = await PageReleaseSafety.inspect(webView, url: url)
+    guard !Task.isCancelled, generation == releaseGeneration, committedURL == url else {
+      return "Page changed during inspection"
+    }
+    if let blocker = immediateReleaseBlocker { return blocker }
+    switch activity {
+    case .clean(let point): releaseScrollPosition = point; return nil
+    case .blocked(let reason): return reason
+    }
   }
 
   /// Index bounded main-frame prose only. Skip editable, hidden and embedded subtrees.
@@ -199,6 +242,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       configuration.applicationNameForUserAgent = BrowserUserAgent.applicationName
       configuration.websiteDataStore = dataStore
       configuration.webExtensionController = extensionController
+      if dataStore.isPersistent { PageReleaseSafety.install(in: configuration) }
     }
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     webView = WKWebView(frame: .zero, configuration: configuration)
@@ -221,6 +265,21 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     load(URLRequest(url: url), restoring: restoring)
   }
 
+  /// Applies this tab’s in-memory WebKit history, or restores its saved web address.
+  func wake(state: Any, url: URL, scrollPosition: CGPoint? = nil) {
+    guard allowsPageURL(url), committedURL == nil, requested == nil else { return }
+    wakeScroll = scrollPosition.map { (url, $0) }
+    pendingWakeURL = url
+    webView.interactionState = state
+    // An unrecognized interaction state is ignored by WebKit and sends no navigation callbacks.
+    Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(750))
+      guard let self, pendingWakeURL == url, !webView.isLoading else { return }
+      pendingWakeURL = nil
+      open(url, restoring: true)
+    }
+  }
+
   private func load(_ request: URLRequest, restoring: Bool = false) {
     begin(webView.load(request), target: request.url.map(Target.address), restoring: restoring)
   }
@@ -229,6 +288,9 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private func begin(_ navigation: WKNavigation?, target: Target?, restoring: Bool = false) -> Bool
   {
     guard let navigation else { return false }
+    pendingWakeURL = nil
+    if !restoring { wakeScroll = nil }
+    documentGeneration += 1
     retryTarget = nil
     reader.dismiss()
     invalidatePaletteText()
@@ -297,6 +359,9 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     guard let url = navigationAction.request.url else { return .cancel }
     let isWebAddress = AddressIntent.allowsNavigation(to: url)
     let scheme = url.scheme?.lowercased()
+    if navigationAction.targetFrame?.isMainFrame == true {
+      pendingNonGet = navigationAction.request.httpMethod?.uppercased() != "GET"
+    }
     if navigationAction.shouldPerformDownload {
       guard isSelected(), navigationAction.sourceFrame.isMainFrame,
         isWebAddress || scheme == "blob" || scheme == "data"
@@ -444,8 +509,10 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     let target = matched?.target ?? webView.url.flatMap(addressTarget)
     requested = nil
     retryTarget = nil
-    phase = .provisional(
-      Attempt(navigation: navigation, target: target, restoring: matched?.restoring ?? false))
+    let restoring = matched?.restoring ?? (pendingWakeURL != nil)
+    if !restoring { wakeScroll = nil }
+    phase = .provisional(Attempt(navigation: navigation, target: target, restoring: restoring))
+    pendingWakeURL = nil
     publish(.started)
   }
 
@@ -464,6 +531,8 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       let url = webView.url, allowsPageURL(url)
     else { return }
     phase = .committed(navigation)
+    nonGetDocument = pendingNonGet
+    routedDocument = false
     paletteDocumentEligible = navigation != nil && navigation == paletteResponseNavigation
     paletteResponseNavigation = nil
     committedURL = url
@@ -474,6 +543,29 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     guard case .committed(let active) = phase, navigation == active, let url = committedURL
     else { return }
     phase = .idle
+    if let position = wakeScroll, position.url == url, webView.url == url {
+      let script = """
+        const lifetime = new AbortController();
+        const cancel = () => lifetime.abort();
+        for (const event of ['pagehide', 'popstate', 'hashchange'])
+          addEventListener(event, cancel, {capture: true, signal: lifetime.signal});
+        globalThis.navigation?.addEventListener('currententrychange', cancel, {signal: lifetime.signal});
+        const restore = () => {
+          if (lifetime.signal.aborted) return;
+          if (location.href !== expected || globalThis.sightCanRestoreScroll !== true) { cancel(); return; }
+          if ((scrollX === 0 || scrollX === x) && (scrollY === 0 || scrollY === y))
+            window.scrollTo({left: x, top: y, behavior: 'instant'});
+        };
+        restore();
+        // WebKit can apply its own history scroll position after didFinish, during the first layouts.
+        for (const delay of [75, 250]) setTimeout(restore, delay);
+        setTimeout(() => { restore(); cancel(); }, 600);
+        """
+      webView.callAsyncJavaScript(script, arguments: [
+        "expected": url.absoluteString, "x": position.point.x, "y": position.point.y,
+      ], in: nil, in: .defaultClient, completionHandler: nil)
+    }
+    wakeScroll = nil
     publish(.finished(url, webView.title))
     publishSameDocumentURL()
   }
@@ -549,6 +641,9 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       if requested?.target?.url == url { requested = nil }
       documentGeneration += 1
       reader.dismiss()
+      if previous.absoluteString.components(separatedBy: "#").first != url.absoluteString.components(separatedBy: "#").first {
+        routedDocument = true
+      }
       committedURL = url
       retryTarget = nil
       publish(.sameDocument(url, webView.title))

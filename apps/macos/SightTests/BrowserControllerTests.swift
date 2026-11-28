@@ -122,7 +122,11 @@ final class BrowserControllerTests: XCTestCase {
     let privatePalette = try XCTUnwrap(browser.palette)
     let indexed = await waitUntil { !privatePalette.searching }
     XCTAssertTrue(indexed)
-    XCTAssertFalse(privatePalette.rows.contains { if case .action = $0.id { return true }; return false })
+    let privateActions = privatePalette.rows.compactMap { row -> CommandPalette.Action? in
+      if case .action(let action) = row.id { return action }
+      return nil
+    }
+    XCTAssertEqual(privateActions, [.tabMemory])
     browser.focusAddress()
     XCTAssertNil(browser.palette)
     browser.closeSelected()
