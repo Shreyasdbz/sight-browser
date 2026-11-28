@@ -4,15 +4,20 @@ import SwiftUI
 /// A field editor consumes arrow keys before SwiftUI's onKeyPress. Intercept only
 /// suggestion commands while this field has matches, leaving IME input and chords alone.
 struct AddressSuggestionKeys: NSViewRepresentable {
-  enum Command { case next, previous, dismiss }
-  let perform: (Command) -> Void
+  enum Command {
+    case next
+    case previous
+    case dismiss
+    case accept
+  }
+  let perform: (Command) -> Bool
 
   func makeNSView(context: Context) -> Observer { Observer() }
 
   func updateNSView(_ view: Observer, context: Context) { view.perform = perform }
 
   final class Observer: NSView {
-    var perform: ((Command) -> Void)?
+    var perform: ((Command) -> Bool)?
     private var monitor: Any?
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -27,14 +32,18 @@ struct AddressSuggestionKeys: NSViewRepresentable {
           !editor.hasMarkedText(),
           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
         else { return event }
+        let command: Command
         switch event.specialKey {
-        case .downArrow: self.perform?(.next)
-        case .upArrow: self.perform?(.previous)
+        case .downArrow: command = .next
+        case .upArrow: command = .previous
         default:
-          guard event.charactersIgnoringModifiers == "\u{1b}" else { return event }
-          self.perform?(.dismiss)
+          switch event.charactersIgnoringModifiers {
+          case "\u{1b}": command = .dismiss
+          case "\r", "\u{3}": command = .accept
+          default: return event
+          }
         }
-        return nil
+        return self.perform?(command) == true ? nil : event
       }
     }
   }

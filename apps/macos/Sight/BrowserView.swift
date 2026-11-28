@@ -616,7 +616,11 @@ struct BrowserView: View {
                 case .next: stepAddressSuggestion(1)
                 case .previous: stepAddressSuggestion(-1)
                 case .dismiss: dismissAddressSuggestions()
+                case .accept:
+                  guard let highlightedAddress else { return false }
+                  commitAddress(highlightedAddress)
                 }
+                return true
               }
               .accessibilityHidden(true)
             }
