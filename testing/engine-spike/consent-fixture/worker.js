@@ -21,7 +21,7 @@ async function probe(tab, version) {
   let timer;
   const deadline = new Promise(resolve => { timer = setTimeout(() => resolve('pending'), 3000); });
   try {
-    return { host: url.hostname, granted, result: await Promise.race([injection, deadline]) };
+    return { host: url.hostname, scheme: url.protocol, granted, result: await Promise.race([injection, deadline]) };
   } finally {
     clearTimeout(timer);
   }
