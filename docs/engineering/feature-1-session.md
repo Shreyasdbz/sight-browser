@@ -11,11 +11,15 @@ swift format lint --strict --recursive packages/sight-core/Package.swift package
 swift test --package-path packages/sight-core --enable-code-coverage
 ```
 
-CI uses the official `swift:6.2.3-jammy` image. There are no external Swift package dependencies. Linux cannot compile or run the macOS app.
+CI uses the official `swift:6.2.3-jammy` image. SightCore’s `Package.resolved` pins its public dependencies. Linux cannot compile or run the macOS app.
 
 ## macOS
 
-Use an Apple silicon Mac and Xcode 16.4. For automated tests, start the loopback fixture server with a disposable **untrusted** test certificate; do not install it in your trust store. Run the test command from the repository root in another terminal.
+Use an Apple silicon Mac and Xcode 16.4 for the CI configuration. Run native builds, tests and archives through `tools/xcodebuild-sight`. The wrapper selects system Git, disables Git credential helpers and interactive prompts, and selects Xcode’s `netrc` package credential provider to avoid GitHub Keychain prompts. Sight’s public packages need no credentials. A fresh checkout fetches the committed revisions. Cached checkouts skip remote updates. Pass signing options to the wrapper as usual.
+
+When changing package requirements, update the Xcode project’s `Package.resolved` and the SightCore lockfile together. Their origin hashes belong to different roots. CI compares their package identities, locations and revisions.
+
+For automated tests, start the loopback fixture server with a disposable **untrusted** test certificate; do not install it in your trust store. Run the test command from the repository root in another terminal.
 
 ```sh
 fixture="$(mktemp -d)"
@@ -25,7 +29,7 @@ python3 tools/serve-browser-fixtures.py --tls-cert "$fixture/test.crt" --tls-key
 ```
 
 ```sh
-xcodebuild -project apps/macos/Sight.xcodeproj -scheme Sight \
+tools/xcodebuild-sight \
   -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
 ```
 

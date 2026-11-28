@@ -9,7 +9,7 @@ In an enabled Store extension's management row, **Check for Update** requests an
 On macOS 15.4 and current supported macOS, run the signed-fixture regression, then the full suite with the loopback server below:
 
 ```sh
-xcodebuild -project apps/macos/Sight.xcodeproj -scheme Sight \
+tools/xcodebuild-sight \
   -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
   -only-testing:SightTests/BrowserControllerTests/testVerifiedExtensionUpdateReviewRollbackAndInterruptedCheck \
   CODE_SIGNING_ALLOWED=NO test
@@ -47,7 +47,7 @@ python3 tools/serve-browser-fixtures.py
 In another terminal, run:
 
 ```sh
-xcodebuild -project apps/macos/Sight.xcodeproj -scheme Sight \
+tools/xcodebuild-sight \
   -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
  -only-testing:SightTests/BrowserControllerTests/testExtensionFixtureGrantsAndRevokesAccessWithoutSharingWithPrivateOrNamedProfiles \
  -only-testing:SightTests/BrowserControllerTests/testExtensionManagerRequiresReviewAndKeepsUnpackedInstallProfileLocal \

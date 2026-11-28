@@ -53,6 +53,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Check Xcode and SightCore package pins
+        run: |
+          jq -es '(.[0].pins | sort_by(.identity)) == (.[1].pins | sort_by(.identity))' \
+            packages/sight-core/Package.resolved \
+            apps/macos/Sight.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       - name: Build and test unsigned arm64 app
         shell: bash
         run: |
@@ -65,7 +70,7 @@ jobs:
             --tls-key "$RUNNER_TEMP/sight-fixture.key" > "$RUNNER_TEMP/sight-fixtures.log" 2>&1 &
           trap 'kill "$!" 2>/dev/null || true' EXIT
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8765/ > /dev/null
-          xcodebuild -project apps/macos/Sight.xcodeproj -scheme Sight \
+          tools/xcodebuild-sight \
             -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
             -derivedDataPath "$RUNNER_TEMP/SightBuild" CODE_SIGNING_ALLOWED=NO test || {
               status=$?
