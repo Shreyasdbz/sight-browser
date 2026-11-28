@@ -1235,6 +1235,27 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testDelayedDropRequiresTheCurrentProfileAndSpaceEvenWithMatchingRows() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SessionStore(directory: directory)
+    var workspace = BrowserSession()
+    let source = WorkspaceRow.tab(workspace.open())
+    let target = WorkspaceRow.tab(workspace.open())
+    try await store.save(workspace)
+    let browser = BrowserController(store: store, sessionDirectory: directory)
+    await browser.start()
+    let space = workspace.selectedSpaceID
+    XCTAssertFalse(browser.reorder(source, onto: target, profileID: UUID(), spaceID: space))
+    XCTAssertFalse(browser.reorder(source, onto: target, profileID: nil, spaceID: UUID()))
+    XCTAssertEqual(browser.session, workspace)
+    XCTAssertTrue(browser.reorder(source, onto: target, profileID: nil, spaceID: space))
+    await browser.flush()
+    let restored = try await store.load()
+    XCTAssertEqual(restored, .restored(browser.session))
+  }
+
+  @MainActor
   func testWorkspaceRestoreKeepsOtherSpacesDormantAndRetainsPinnedHomeAfterClose() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

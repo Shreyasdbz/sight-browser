@@ -44,6 +44,12 @@ public struct BrowserSpace: Equatable, Identifiable, Sendable {
   public internal(set) var selectedID: UUID?
 }
 
+/// A sidebar row identified independently of its displayed position.
+public enum WorkspaceRow: Codable, Equatable, Sendable {
+  case tab(UUID)
+  case group(UUID)
+}
+
 /// Ordered Spaces with independent tab selection and bounded close history.
 public struct BrowserSession: Equatable, Sendable {
   private struct ClosedTab: Equatable, Sendable {
@@ -156,6 +162,21 @@ public struct BrowserSession: Equatable, Sendable {
     guard let neighbor else { return false }
     spaces[location.space].tabs.swapAt(location.tab, neighbor)
     return true
+  }
+
+  /// Moves a row to a visible sibling’s position in the selected Space. Other
+  /// sections retain their slots. Invalid or identical rows leave the session unchanged.
+  @discardableResult
+  public mutating func reorder(_ source: WorkspaceRow, onto target: WorkspaceRow) -> Bool {
+    let index = active
+    switch (source, target) {
+    case (.tab(let from), .tab(let to)):
+      return spaces[index].tabs.moveSibling(from, onto: to, section: \.section)
+    case (.group(let from), .group(let to)):
+      return spaces[index].groups.moveSibling(from, onto: to, section: \.parentID)
+    default:
+      return false
+    }
   }
 
   /// Moves a tab to another Space without changing its identity or pin home.
@@ -554,5 +575,25 @@ extension BrowserSession {
     }
 
     private static var defaultID: UUID { BrowserSession.defaultSpace.id }
+  }
+}
+
+extension Array where Element: Identifiable {
+  fileprivate mutating func moveSibling<Section: Equatable>(
+    _ source: Element.ID, onto target: Element.ID, section: KeyPath<Element, Section>
+  ) -> Bool {
+    guard source != target, let from = firstIndex(where: { $0.id == source }),
+      let to = firstIndex(where: { $0.id == target }),
+      self[from][keyPath: section] == self[to][keyPath: section]
+    else { return false }
+    let membership = self[from][keyPath: section]
+    let step = from < to ? 1 : -1
+    var slot = from
+    for index in stride(from: from + step, through: to, by: step)
+    where self[index][keyPath: section] == membership {
+      swapAt(slot, index)
+      slot = index
+    }
+    return true
   }
 }

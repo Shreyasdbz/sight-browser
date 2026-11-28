@@ -7,6 +7,52 @@ import Testing
 private let home = URL(string: "https://example.test/home")!
 private let next = URL(string: "https://example.test/next")!
 
+@Test func dropsRotateOnlySiblingSlotsAndPersistTheResult() throws {
+  var session = BrowserSession()
+  let createdParent = session.createGroup("Parent")
+  let parent = try #require(createdParent)
+  let createdChild = session.createGroup("Child", parentID: parent)
+  let child = try #require(createdChild)
+  let createdRoot = session.createGroup("Other root")
+  let root = try #require(createdRoot)
+  let createdSibling = session.createGroup("Sibling", parentID: parent)
+  let sibling = try #require(createdSibling)
+  let a = session.open()
+  let pin = session.open(url: home)
+  session.pinTab(pin)
+  session.groupTab(pin, in: child)
+  let b = session.open()
+  let c = session.open()
+  let createdOtherspace = session.createSpace("Elsewhere")
+  let otherSpace = try #require(createdOtherspace)
+  session.selectSpace(otherSpace)
+  let elsewhere = session.open()
+  session.select(a)
+  let original = session
+
+  for (source, target) in [
+    (WorkspaceRow.tab(a), WorkspaceRow.tab(a)), (.tab(a), .tab(pin)), (.tab(a), .tab(elsewhere)),
+    (.tab(UUID()), .tab(b)), (.group(parent), .group(child)), (.group(child), .tab(pin)),
+    (.group(UUID()), .group(root)),
+  ] {
+    let accepted = session.reorder(source, onto: target)
+    #expect(!accepted)
+    #expect(session == original)
+  }
+  let movedDown = session.reorder(.tab(a), onto: .tab(c))
+  #expect(movedDown)
+  #expect(session.tabs.map(\.id) == [b, pin, c, a])
+  let movedUp = session.reorder(.tab(c), onto: .tab(b))
+  #expect(movedUp)
+  #expect(session.tabs.map(\.id) == [c, pin, b, a])
+  let movedChild = session.reorder(.group(sibling), onto: .group(child))
+  #expect(movedChild)
+  #expect(session.selectedSpace.groups.map(\.id) == [parent, sibling, root, child])
+  #expect(session.selectedID == a)
+  #expect(session.tab(pin)?.pin?.groupID == child)
+  #expect(try WorkspaceArchive.decode(WorkspaceArchive.encode(session)) == session)
+}
+
 @Test func reorderingSwapsOnlyNeighborsInTheSameSidebarSection() throws {
   var session = BrowserSession()
   let created = session.createGroup("Reference")
