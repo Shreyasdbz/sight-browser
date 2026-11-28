@@ -70,7 +70,9 @@ final class BrowserControllerTests: XCTestCase {
       XCTAssertTrue(loaded)
       XCTAssertEqual(browser.session.tabs.count, originalCount + 1)
       XCTAssertFalse(browser.isPrivateSelection)
-      XCTAssertNil(browser.session.selectedID.flatMap(browser.session.tab)?.url)
+      let optionsTab = try XCTUnwrap(manager.activeTab(for: context))
+      XCTAssertEqual(optionsTab.url?(for: context), optionsURL)
+      XCTAssertEqual(optionsTab.title?(for: context), "Fixture Options")
       let optionsID = try XCTUnwrap(browser.session.selectedID)
       let page = try XCTUnwrap(browser.selectedPage?.webView)
       let fixtureURL = "http://127.0.0.1:8765/index.html"
@@ -82,12 +84,106 @@ final class BrowserControllerTests: XCTestCase {
       XCTAssertEqual(browser.session.tabs.count, originalCount + 2)
       XCTAssertTrue(browser.session.tabs.allSatisfy { !$0.isPrivate })
 
+      browser.closeTab(optionsID)
+      browser.reopenTab()
+      let reopened = await waitUntil {
+        browser.status.committedURL == optionsURL && !browser.status.isLoading
+      }
+      XCTAssertTrue(reopened)
+      XCTAssertEqual(browser.session.selectedID, optionsID)
+      let workspace = try WorkspaceArchive.encode(browser.session)
+      let imported = try WorkspaceArchive.decode(workspace, allowExtensionPages: true)
+      let importedHere = await browser.importWorkspace(imported)
+      XCTAssertTrue(importedHere)
+      let importedOptionsLoaded = await waitUntil {
+        browser.status.committedURL == optionsURL && !browser.status.isLoading
+      }
+      XCTAssertTrue(importedOptionsLoaded)
+
       browser.openPrivateTab()
       let count = browser.session.tabs.count
       manager.webExtensionController(manager.controller, openOptionsPageFor: context) {
         XCTAssertNotNil($0)
       }
       XCTAssertEqual(browser.session.tabs.count, count)
+
+      await browser.selectProfile(nil)
+      let original = browser.session
+      let importedElsewhere = await browser.importWorkspace(imported)
+      XCTAssertFalse(importedElsewhere)
+      XCTAssertEqual(browser.session, original)
+    }
+
+    @MainActor
+    func testExtensionOptionsRestoreOnlyWhileInstalledAndEnabled() async throws {
+      let directory = temporaryDirectory()
+      let suite = directory.lastPathComponent
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let id = "abcdefghijklmnopabcdefghijklmnop"
+      let install = directory.appendingPathComponent("Extensions").appendingPathComponent(id)
+      let resources = install.appendingPathComponent("Resources")
+      try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+      let name = "Saved options fixture"
+      let manifest = """
+        {
+          "manifest_version": 3,
+          "name": "\(name)",
+          "version": "1.0",
+          "options_ui": { "page": "options.html", "open_in_tab": true }
+        }
+        """
+      try Data(manifest.utf8).write(to: resources.appendingPathComponent("manifest.json"))
+      try Data("<title>Saved Options</title>".utf8)
+        .write(to: resources.appendingPathComponent("options.html"))
+      let record = install.appendingPathComponent("install.json")
+      var item = ExtensionManager.Item(
+        id: id, name: name, version: "1.0", permissions: [], requestedHosts: [], developer: false)
+      try JSONEncoder().encode(item).write(to: record)
+
+      let store = SessionStore(directory: directory)
+      let browser = BrowserController(
+        store: store, sessionDirectory: directory, profileDefaults: defaults,
+        enableExtensions: true)
+      await browser.start()
+      let manager = try XCTUnwrap(browser.extensions)
+      let context = try XCTUnwrap(manager.controller.extensionContexts.first)
+      let url = try XCTUnwrap(context.optionsPageURL)
+      var saved = BrowserSession()
+      let closed = saved.open(url: url)
+      saved.close(closed)
+      let open = saved.open(url: url)
+      await browser.flush()
+      try await store.save(saved)
+      await browser.createProfile("Other profile")
+      await browser.selectProfile(nil)
+      let restored = await waitUntil {
+        browser.status.committedURL == url && !browser.status.isLoading
+      }
+      XCTAssertTrue(restored)
+      XCTAssertEqual(browser.session.selectedID, open)
+      XCTAssertTrue(browser.library.history.isEmpty)
+
+      let restoredManager = try XCTUnwrap(browser.extensions)
+      await restoredManager.setEnabled(false, for: id)
+      XCTAssertNil(browser.session.tab(open)?.url)
+      XCTAssertNil(browser.selectedPage)
+      browser.reopenTab()
+      XCTAssertEqual(browser.session.selectedID, closed)
+      XCTAssertNil(browser.session.tab(closed)?.url)
+
+      await browser.createProfile("Disabled restore")
+      item.enabled = false
+      try JSONEncoder().encode(item).write(to: record)
+      try await store.save(saved)
+      await browser.selectProfile(nil)
+      XCTAssertNil(browser.session.tab(open)?.url)
+      browser.reopenTab()
+      XCTAssertNil(browser.session.tab(closed)?.url)
+      XCTAssertNil(browser.selectedPage)
     }
 
     @MainActor

@@ -31,6 +31,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   }
 
   let controller: WKWebExtensionController
+  private let profileNamespace: UUID
   private let directory: URL
   private let files = FileManager.default
   private weak var browser: BrowserController?
@@ -52,7 +53,8 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     self.directory = directory
     self.browser = browser
     let defaultID = UUID(uuid: (98, 184, 111, 224, 58, 12, 72, 11, 139, 1, 10, 38, 93, 80, 4, 2))
-    let configuration = WKWebExtensionController.Configuration(identifier: profileID ?? defaultID)
+    profileNamespace = profileID ?? defaultID
+    let configuration = WKWebExtensionController.Configuration(identifier: profileNamespace)
     configuration.defaultWebsiteDataStore = dataStore
     controller = WKWebExtensionController(configuration: configuration)
     super.init()
@@ -196,7 +198,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   }
 
   func setEnabled(_ enabled: Bool, for id: String) async {
-    guard running, !busy, browser?.isPrivateSelection == false,
+    guard running, !busy, browser?.ready == true, browser?.isPrivateSelection == false,
       let index = items.firstIndex(where: { $0.id == id && $0.enabled != enabled })
     else { return }
     busy = true
@@ -231,6 +233,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
         contexts[id] = nil
       }
       items[index] = item
+      if !enabled { browser?.discardUnavailableExtensionPages() }
     } catch {
       if running { self.error = "Sight could not change this extension’s enabled state." }
     }
@@ -382,8 +385,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     }
     let pageContext: WKWebExtensionContext?
     if let url, !AddressIntent.allowsNavigation(to: url) {
-      guard url.user == nil, url.password == nil,
-        controller.extensionContext(for: url) === context
+      guard self.pageContext(for: url) === context
       else { return nil }
       pageContext = context
     } else {
@@ -393,6 +395,16 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
       return nil
     }
     return tabs[id]
+  }
+
+  func pageContext(for url: URL) -> WKWebExtensionContext? {
+    guard url.user == nil, url.password == nil,
+      let context = controller.extensionContext(for: url), context.isLoaded,
+      contexts.values.contains(where: { $0 === context })
+    else { return nil }
+    let base = context.baseURL
+    return url.scheme == base.scheme && url.host == base.host && url.port == base.port
+      ? context : nil
   }
 
   func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
@@ -503,6 +515,11 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     else { throw Failure.unsupportedManifest }
     let context = WKWebExtensionContext(for: webExtension)
     context.uniqueIdentifier = item.id
+    let host = "\(item.id.lowercased()).\(profileNamespace.uuidString.lowercased())"
+    guard let baseURL = URL(string: "webkit-extension://\(host)/") else {
+      throw Failure.unsupportedManifest
+    }
+    context.baseURL = baseURL
     context.hasAccessToPrivateData = false
     context.grantedPermissionMatchPatterns = siteGrants(item)
     context.grantedPermissions = Dictionary(

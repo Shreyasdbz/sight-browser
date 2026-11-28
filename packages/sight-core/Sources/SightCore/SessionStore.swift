@@ -39,18 +39,24 @@ public actor SessionStore {
 
   /// Loads the primary, falling back to the last valid snapshot only for a missing or corrupt file.
   /// Throws for unsupported schemas or I/O failures so callers do not replace the original.
-  public func load() throws -> SessionLoad {
+  /// Opt in to extension URLs only if the caller can check the profile's enabled extensions.
+  public func load(allowExtensionPages: Bool = false) throws -> SessionLoad {
+    func decode(_ data: Data) throws -> BrowserSession {
+      var session = try WorkspaceArchive.decode(data, allowExtensionPages: true)
+      if !allowExtensionPages { session.discardUnavailableExtensionPages { _ in false } }
+      return session
+    }
     let bytes = try read(primary)
     if let bytes {
       do {
-        return .restored(try WorkspaceArchive.decode(bytes))
+        return .restored(try decode(bytes))
       } catch SessionStoreError.corruptSnapshot {
         guard let previous = try read(backup) else { throw SessionStoreError.corruptSnapshot }
-        return .recovered(try WorkspaceArchive.decode(previous))
+        return .recovered(try decode(previous))
       }
     }
     guard let previous = try read(backup) else { return .empty }
-    return .recovered(try WorkspaceArchive.decode(previous))
+    return .recovered(try decode(previous))
   }
 
   /// Saves only non-private metadata and keeps the preceding primary as a recovery snapshot.
@@ -60,10 +66,10 @@ public actor SessionStore {
     let existing = try read(primary)
     if existing == bytes { return }
     if let existing {
-      _ = try WorkspaceArchive.decode(existing)
+      _ = try WorkspaceArchive.decode(existing, allowExtensionPages: true)
       try write(existing, backup)
     } else if let previous = try read(backup) {
-      _ = try WorkspaceArchive.decode(previous)
+      _ = try WorkspaceArchive.decode(previous, allowExtensionPages: true)
     }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try write(bytes, primary)
@@ -97,7 +103,11 @@ public enum WorkspaceArchive {
 
   /// Validates an archive, including tab URLs against the browser's navigation policy.
   /// Upgrades v1 into the default Space without mutating any files.
-  public static func decode(_ bytes: Data) throws -> BrowserSession {
+  /// With `allowExtensionPages`, v2 accepts structurally valid extension URLs. The caller
+  /// must check the profile's enabled extensions before using those URLs.
+  public static func decode(_ bytes: Data, allowExtensionPages: Bool = false) throws
+    -> BrowserSession
+  {
     let decoder = JSONDecoder()
     guard let header = try? decoder.decode(Header.self, from: bytes) else {
       throw SessionStoreError.corruptSnapshot
@@ -112,7 +122,7 @@ public enum WorkspaceArchive {
       guard let snapshot = try? decoder.decode(Envelope.self, from: bytes) else {
         throw SessionStoreError.corruptSnapshot
       }
-      return try snapshot.session.restore()
+      return try snapshot.session.restore(allowExtensionPages: allowExtensionPages)
     default:
       throw SessionStoreError.unsupportedVersion(header.version)
     }

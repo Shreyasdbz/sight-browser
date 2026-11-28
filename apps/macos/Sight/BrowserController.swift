@@ -156,7 +156,7 @@ final class BrowserController {
     let interval = Self.signposter.beginInterval("RestoreWindow")
     defer { Self.signposter.endInterval("RestoreWindow", interval) }
     do {
-      switch try await store.load() {
+      switch try await store.load(allowExtensionPages: true) {
       case .empty: break
       case .restored(let saved): session = saved
       case .recovered(let saved):
@@ -186,9 +186,9 @@ final class BrowserController {
         directory: root.appendingPathComponent("Extensions", isDirectory: true),
         profileID: profile.id, dataStore: regularDataStore, browser: self)
       extensions = manager
-      manager.syncTabs()
       await manager.restore()
     }
+    discardUnavailableExtensionPages()
     ready = true
     revealSelection()
   }
@@ -340,6 +340,10 @@ final class BrowserController {
   /// Replaces the live workspace only after the imported snapshot is saved.
   func importWorkspace(_ imported: BrowserSession) async -> Bool {
     guard ready, allowsWrites else { return false }
+    var candidate = imported
+    guard !candidate.discardUnavailableExtensionPages(isExtensionPageAvailable) else {
+      return false
+    }
     ready = false
     defer { ready = true }
     await flush()
@@ -387,7 +391,7 @@ final class BrowserController {
     guard let id = session.selectedID else { return }
     if selectedPage?.reload() == true { return }
     if let url = session.tabs.first(where: { $0.id == id })?.url {
-      realize(id).open(url)
+      openStoredPage(url, for: id, restoring: false)
     }
   }
 
@@ -476,8 +480,40 @@ final class BrowserController {
     if let destination {
       realize(tab.id).open(destination)
     } else if pages[tab.id] == nil, let url = tab.url {
-      realize(tab.id).open(url, restoring: true)
+      openStoredPage(url, for: tab.id, restoring: true)
     }
+  }
+
+  private func openStoredPage(_ url: URL, for id: UUID, restoring: Bool) {
+    if AddressIntent.allowsNavigation(to: url) {
+      realize(id).open(url, restoring: restoring)
+    } else if session.tab(id)?.isPrivate == false,
+      let context = extensions?.pageContext(for: url),
+      let configuration = context.webViewConfiguration
+    {
+      realize(id, extensionContext: context, extensionConfiguration: configuration)
+        .open(url, restoring: restoring)
+    }
+  }
+
+  private func isExtensionPageAvailable(_ url: URL) -> Bool {
+    extensions?.pageContext(for: url) != nil
+  }
+
+  func discardUnavailableExtensionPages() {
+    let unavailable = pages.keys.filter { id in
+      guard let url = session.tab(id)?.url, url.scheme?.lowercased() == "webkit-extension" else {
+        return false
+      }
+      return !isExtensionPageAvailable(url)
+    }
+    guard session.discardUnavailableExtensionPages(isExtensionPageAvailable) else { return }
+    for id in unavailable {
+      pages[id] = nil
+      pageState[id] = nil
+    }
+    if ready { revealSelection() }
+    save()
   }
 
   private func realize(
@@ -557,10 +593,12 @@ final class BrowserController {
       state.committedURL = url
       if case .finished = change { state.isLoading = false }
       if session.selectedID == id, !addressIsFocused { addressText = url.absoluteString }
-      guard AddressIntent.allowsNavigation(to: url) else { break }
+      let isWebPage = AddressIntent.allowsNavigation(to: url)
+      guard isWebPage || (!tab.isPrivate && isExtensionPageAvailable(url)) else { break }
       session.update(id, url: url, title: title)
       if !tab.isPrivate {
         save()
+        guard isWebPage else { break }
         switch change {
         case .committed(_, _, restoring: false), .sameDocument:
           library.visit(url, title: title, isPrivate: false)
@@ -571,13 +609,14 @@ final class BrowserController {
         }
       }
     case .titleChanged(let url, let title):
-      guard state.committedURL == url,
-        tab.title != title, AddressIntent.allowsNavigation(to: url)
+      let isWebPage = AddressIntent.allowsNavigation(to: url)
+      guard state.committedURL == url, tab.title != title,
+        isWebPage || (!tab.isPrivate && isExtensionPageAvailable(url))
       else { return }
       session.update(id, url: url, title: title)
       if !tab.isPrivate {
         save()
-        updateVisitTitle(title, url: url)
+        if isWebPage { updateVisitTitle(title, url: url) }
       }
       return
     case .failed(let message):

@@ -274,6 +274,39 @@ public struct BrowserSession: Equatable, Sendable {
     return item.tab.id
   }
 
+  /// Clears unavailable extension URLs and titles from open and recently closed tabs.
+  /// The caller checks availability against the current profile's enabled extensions.
+  @discardableResult
+  public mutating func discardUnavailableExtensionPages(_ isAvailable: (URL) -> Bool) -> Bool {
+    func cleared(_ tab: BrowserTab) -> BrowserTab? {
+      guard let url = tab.url, url.scheme?.lowercased() == "webkit-extension",
+        tab.isPrivate || !isAvailable(url)
+      else { return nil }
+      var tab = tab
+      tab.url = nil
+      tab.title = nil
+      return tab
+    }
+    var changed = false
+    for space in spaces.indices {
+      for index in spaces[space].tabs.indices {
+        if let tab = cleared(spaces[space].tabs[index]) {
+          spaces[space].tabs[index] = tab
+          changed = true
+        }
+      }
+    }
+    for index in closed.indices {
+      let entry = closed[index]
+      if let tab = cleared(entry.tab) {
+        closed[index] = ClosedTab(
+          tab: tab, originalIndex: entry.originalIndex, spaceID: entry.spaceID)
+        changed = true
+      }
+    }
+    return changed
+  }
+
   private typealias Location = (space: Int, tab: Int)
 
   private func locate(_ id: UUID) -> Location? {
@@ -320,8 +353,8 @@ extension BrowserSession {
         groupID = tab.pin?.groupID
       }
 
-      func restore(groupIDs: Set<UUID>) throws -> BrowserTab {
-        var tab = try metadata.restore()
+      func restore(groupIDs: Set<UUID>, allowExtensionPages: Bool) throws -> BrowserTab {
+        var tab = try metadata.restore(allowExtensionPages: allowExtensionPages)
         if let home {
           guard AddressIntent.allowsNavigation(to: home),
             groupID.map(groupIDs.contains) ?? true
@@ -357,7 +390,7 @@ extension BrowserSession {
           ?? tabs.first?.metadata.id
       }
 
-      func restore() throws -> BrowserSpace {
+      func restore(allowExtensionPages: Bool) throws -> BrowserSpace {
         let groupIDs = Set(groups.map(\.id))
         guard groupIDs.count == groups.count, BrowserSession.cleanName(name) == name,
           selectedID.map({ id in tabs.contains { $0.metadata.id == id } }) ?? tabs.isEmpty
@@ -383,7 +416,10 @@ extension BrowserSession {
           validated.formUnion(path)
         }
         return BrowserSpace(
-          id: id, name: name, tabs: try tabs.map { try $0.restore(groupIDs: groupIDs) },
+          id: id, name: name,
+          tabs: try tabs.map {
+            try $0.restore(groupIDs: groupIDs, allowExtensionPages: allowExtensionPages)
+          },
           groups: groups.map { PinnedGroup(id: $0.id, name: $0.name, parentID: $0.parentID) },
           selectedID: selectedID)
       }
@@ -408,7 +444,7 @@ extension BrowserSession {
       }
     }
 
-    func restore() throws -> BrowserSession {
+    func restore(allowExtensionPages: Bool) throws -> BrowserSession {
       let spaceIDs = Set(spaces.map(\.id))
       let tabIDs = spaces.flatMap { $0.tabs.map(\.metadata.id) } + closed.map(\.tab.id)
       let groupIDs = spaces.flatMap { $0.groups.map(\.id) }
@@ -418,10 +454,12 @@ extension BrowserSession {
         closed.allSatisfy({ spaceIDs.contains($0.spaceID) && $0.originalIndex >= 0 })
       else { throw SessionStoreError.corruptSnapshot }
       var session = BrowserSession()
-      session.spaces = try spaces.map { try $0.restore() }
+      session.spaces = try spaces.map { try $0.restore(allowExtensionPages: allowExtensionPages) }
       session.selectedSpaceID = selectedSpaceID
       session.closed = try closed.map {
-        ClosedTab(tab: try $0.tab.restore(), originalIndex: $0.originalIndex, spaceID: $0.spaceID)
+        ClosedTab(
+          tab: try $0.tab.restore(allowExtensionPages: allowExtensionPages),
+          originalIndex: $0.originalIndex, spaceID: $0.spaceID)
       }
       return session
     }
@@ -439,8 +477,12 @@ extension BrowserSession {
         title = tab.title
       }
 
-      func restore() throws -> BrowserTab {
-        if let url, !AddressIntent.allowsNavigation(to: url) {
+      func restore(allowExtensionPages: Bool = false) throws -> BrowserTab {
+        if let url, !AddressIntent.allowsNavigation(to: url),
+          !(allowExtensionPages && url.scheme?.lowercased() == "webkit-extension"
+            && url.host?.isEmpty == false && url.user == nil && url.password == nil
+            && url.port == nil)
+        {
           throw SessionStoreError.corruptSnapshot
         }
         return BrowserTab(id: id, url: url, title: title, isPrivate: false)

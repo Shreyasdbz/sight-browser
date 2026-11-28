@@ -281,3 +281,69 @@ func archiveRejectsUnopenableTabAddresses(_ version: Int, _ isClosed: Bool) thro
     #expect(throws: SessionStoreError.corruptSnapshot) { try WorkspaceArchive.decode(bytes) }
   }
 }
+
+@Test
+func extensionPageArchivesRequireProfileValidationAndExcludePrivateTabs() async throws {
+  let available = try #require(URL(string: "webkit-extension://current.profile/options.html"))
+  let unavailable = try #require(URL(string: "webkit-extension://other.profile/options.html"))
+  let privateURL = try #require(URL(string: "webkit-extension://private.profile/options.html"))
+  var session = BrowserSession()
+  let valid = session.open(url: available)
+  session.update(valid, url: available, title: "Kept")
+  let closed = session.open(url: unavailable)
+  session.update(closed, url: unavailable, title: "Discarded")
+  session.close(closed)
+  let created = session.createSpace("Other")
+  let other = try #require(created)
+  session.selectSpace(other)
+  let invalid = session.open(url: unavailable)
+  let privateTab = session.open(url: privateURL, isPrivate: true)
+  var checked = session
+  #expect(checked.discardUnavailableExtensionPages { $0 == available })
+  #expect(checked.tab(privateTab)?.url == nil)
+
+  let bytes = try WorkspaceArchive.encode(session)
+  #expect(throws: SessionStoreError.corruptSnapshot) { try WorkspaceArchive.decode(bytes) }
+  var restored = try WorkspaceArchive.decode(bytes, allowExtensionPages: true)
+  #expect(restored.tab(privateTab) == nil)
+  #expect(restored.tab(invalid)?.url == unavailable)
+  #expect(restored.discardUnavailableExtensionPages { $0 == available })
+  #expect(!restored.discardUnavailableExtensionPages { $0 == available })
+  #expect(restored.tab(valid)?.url == available)
+  #expect(restored.tab(valid)?.title == "Kept")
+  #expect(restored.tab(invalid)?.url == nil)
+  #expect(restored.reopenLast() == closed)
+  #expect(restored.tab(closed)?.url == nil)
+  #expect(restored.tab(closed)?.title == nil)
+
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = SessionStore(directory: directory)
+  try await store.save(session)
+  guard case .restored(let unchecked) = try await store.load(allowExtensionPages: true),
+    case .restored(let sanitized) = try await store.load()
+  else {
+    Issue.record("Expected the snapshot to load with or without extension pages")
+    return
+  }
+  #expect(unchecked.tab(valid)?.url == available)
+  #expect(sanitized.tab(valid)?.url == nil)
+  #expect(sanitized.tab(invalid)?.url == nil)
+  try await store.save(sanitized)
+}
+
+@Test(arguments: [
+  "webkit-extension:/options.html",
+  "webkit-extension://credentials@current.profile/options.html",
+  "webkit-extension://current.profile:443/options.html",
+  "file:///options.html",
+])
+func extensionArchiveOptInRejectsMalformedAddresses(_ address: String) throws {
+  var session = BrowserSession()
+  let url = try #require(URL(string: address))
+  session.open(url: url)
+  let bytes = try WorkspaceArchive.encode(session)
+  #expect(throws: SessionStoreError.corruptSnapshot) {
+    try WorkspaceArchive.decode(bytes, allowExtensionPages: true)
+  }
+}
