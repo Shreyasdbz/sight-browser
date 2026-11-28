@@ -527,8 +527,8 @@ struct BrowserView: View {
   }
 
   private var addressMatches: [BrowsingLibrary.Page] {
-    guard browser.ready, addressFocused, suggestingAddresses, !browser.isPrivateSelection else { return [] }
-    return browser.library.addressSuggestions(for: browser.addressText)
+    guard addressFocused, suggestingAddresses else { return [] }
+    return browser.addressSuggestions
   }
 
   private var addressMatchList: some View {
@@ -555,15 +555,20 @@ struct BrowserView: View {
     .padding(.horizontal, 6).padding(.bottom, 4)
   }
 
-  private func stepAddressSuggestion(_ direction: Int) -> KeyPress.Result {
+  private func stepAddressSuggestion(_ direction: Int) {
     let matches = addressMatches
-    guard !matches.isEmpty else { return .ignored }
+    guard !matches.isEmpty else { return }
     if let index = matches.firstIndex(where: { $0.url == highlightedAddress }) {
       highlightedAddress = matches[min(max(index + direction, 0), matches.count - 1)].url
     } else {
       highlightedAddress = direction > 0 ? matches.first?.url : matches.last?.url
     }
-    return .handled
+    if NSWorkspace.shared.isVoiceOverEnabled, let url = highlightedAddress, let window = NSApp.keyWindow {
+      NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+        .announcement: url.absoluteString,
+        .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+      ])
+    }
   }
 
   private func dismissAddressSuggestions() {
@@ -572,11 +577,9 @@ struct BrowserView: View {
   }
 
   private func commitAddress(_ destination: URL?) {
-    if let destination, addressMatches.contains(where: { $0.url == destination }) {
-      browser.addressText = destination.absoluteString
-    }
     dismissAddressSuggestions()
-    if browser.submitAddress() { addressFocused = false }
+    let submitted = destination.map(browser.submitAddressSuggestion) ?? browser.submitAddress()
+    if submitted { addressFocused = false }
   }
 
   private var navigationBar: some View {
@@ -606,12 +609,17 @@ struct BrowserView: View {
           .focused($addressFocused)
           .accessibilityIdentifier("address")
           .disabled(!browser.ready)
-          .onKeyPress(.downArrow) { stepAddressSuggestion(1) }
-          .onKeyPress(.upArrow) { stepAddressSuggestion(-1) }
-          .onKeyPress(.escape) {
-            guard !addressMatches.isEmpty else { return .ignored }
-            dismissAddressSuggestions()
-            return .handled
+          .background {
+            if !addressMatches.isEmpty {
+              AddressSuggestionKeys { key in
+                switch key {
+                case .next: stepAddressSuggestion(1)
+                case .previous: stepAddressSuggestion(-1)
+                case .dismiss: dismissAddressSuggestions()
+                }
+              }
+              .accessibilityHidden(true)
+            }
           }
           .onSubmit { commitAddress(highlightedAddress) }
         control("Close Tab", image: "xmark.square", id: "close-tab", action: browser.closeSelected)

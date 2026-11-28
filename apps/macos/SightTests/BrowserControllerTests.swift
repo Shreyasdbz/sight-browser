@@ -19,6 +19,26 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testRemovedSuggestionLeavesTheDraftUnsubmitted() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let libraryStore = BrowsingLibraryStore(directory: directory)
+    var library = BrowsingLibrary()
+    let url = try XCTUnwrap(URL(string: "https://example.test/draft"))
+    library.visit(url, title: "Draft reference", isPrivate: false)
+    try await libraryStore.save(library)
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    browser.addressText = "Draft"
+    let suggestion = try XCTUnwrap(browser.addressSuggestions.first)
+    browser.removeLibraryPage(suggestion, from: .history)
+    XCTAssertFalse(browser.submitAddressSuggestion(url))
+    XCTAssertEqual(browser.addressText, "Draft")
+    XCTAssertNil(browser.selectedPage)
+    await browser.flush()
+  }
+
+  @MainActor
   func testPrintUsesSelectedPageAndSavesPaginatedPDFInRegularAndPrivateTabs() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

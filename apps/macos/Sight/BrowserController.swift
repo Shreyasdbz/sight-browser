@@ -385,6 +385,17 @@ final class BrowserController {
     return true
   }
 
+  var addressSuggestions: [BrowsingLibrary.Page] {
+    guard ready, !isPrivateSelection else { return [] }
+    return library.addressSuggestions(for: addressText)
+  }
+
+  func submitAddressSuggestion(_ destination: URL) -> Bool {
+    guard addressSuggestions.contains(where: { $0.url == destination }) else { return false }
+    addressText = destination.absoluteString
+    return submitAddress()
+  }
+
   /// Only a committed field submission may start a search or navigation.
   @discardableResult
   func submitAddress() -> Bool {
