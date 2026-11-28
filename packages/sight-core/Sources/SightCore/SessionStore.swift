@@ -20,14 +20,6 @@ public enum SessionLoad: Equatable, Sendable {
 /// Serializes reads and atomic writes for one window directory within a process.
 /// Clients must use a single store per directory and must not edit its files concurrently.
 public actor SessionStore {
-  private struct Header: Decodable { let version: Int }
-
-  private struct Envelope: Codable {
-    let version: Int
-    let session: BrowserSession.Snapshot
-  }
-
-  private static let version = 1
   private let directory: URL
   private let primary: URL
   private let backup: URL
@@ -51,31 +43,27 @@ public actor SessionStore {
     let bytes = try read(primary)
     if let bytes {
       do {
-        return .restored(try decode(bytes))
+        return .restored(try WorkspaceArchive.decode(bytes))
       } catch SessionStoreError.corruptSnapshot {
         guard let previous = try read(backup) else { throw SessionStoreError.corruptSnapshot }
-        return .recovered(try decode(previous))
+        return .recovered(try WorkspaceArchive.decode(previous))
       }
     }
     guard let previous = try read(backup) else { return .empty }
-    return .recovered(try decode(previous))
+    return .recovered(try WorkspaceArchive.decode(previous))
   }
 
   /// Saves only non-private metadata and keeps the preceding primary as a recovery snapshot.
   /// If saving fails, the primary remains unchanged. A corrupt or unsupported primary is protected.
   public func save(_ session: BrowserSession) throws {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
-    let bytes = try encoder.encode(
-      Envelope(version: Self.version, session: BrowserSession.Snapshot(session))
-    )
+    let bytes = try WorkspaceArchive.encode(session)
     let existing = try read(primary)
     if existing == bytes { return }
     if let existing {
-      _ = try decode(existing)
+      _ = try WorkspaceArchive.decode(existing)
       try write(existing, backup)
     } else if let previous = try read(backup) {
-      _ = try decode(previous)
+      _ = try WorkspaceArchive.decode(previous)
     }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try write(bytes, primary)
@@ -89,17 +77,44 @@ public actor SessionStore {
     }
   }
 
-  private func decode(_ bytes: Data) throws -> BrowserSession {
+}
+
+/// The versioned, offline workspace format used for snapshots and explicit interchange.
+public enum WorkspaceArchive {
+  private struct Header: Decodable { let version: Int }
+  private struct LegacyEnvelope: Decodable { let session: BrowserSession.LegacySnapshot }
+  private struct Envelope: Codable {
+    let version: Int
+    let session: BrowserSession.Snapshot
+  }
+
+  /// Encodes public tab and workspace metadata. The result contains browsing data.
+  public static func encode(_ session: BrowserSession) throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    return try encoder.encode(Envelope(version: 2, session: BrowserSession.Snapshot(session)))
+  }
+
+  /// Validates an archive, including tab URLs against the browser's navigation policy.
+  /// Upgrades v1 into the default Space without mutating any files.
+  public static func decode(_ bytes: Data) throws -> BrowserSession {
     let decoder = JSONDecoder()
     guard let header = try? decoder.decode(Header.self, from: bytes) else {
       throw SessionStoreError.corruptSnapshot
     }
-    guard header.version == Self.version else {
+    switch header.version {
+    case 1:
+      guard let snapshot = try? decoder.decode(LegacyEnvelope.self, from: bytes) else {
+        throw SessionStoreError.corruptSnapshot
+      }
+      return try snapshot.session.restore()
+    case 2:
+      guard let snapshot = try? decoder.decode(Envelope.self, from: bytes) else {
+        throw SessionStoreError.corruptSnapshot
+      }
+      return try snapshot.session.restore()
+    default:
       throw SessionStoreError.unsupportedVersion(header.version)
     }
-    guard let snapshot = try? decoder.decode(Envelope.self, from: bytes) else {
-      throw SessionStoreError.corruptSnapshot
-    }
-    return try snapshot.session.restore()
   }
 }

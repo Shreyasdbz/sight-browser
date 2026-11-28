@@ -3,81 +3,429 @@ import Foundation
 
 /// The portable metadata for a tab; no renderer or site data is stored here.
 public struct BrowserTab: Equatable, Identifiable, Sendable {
+  /// Identifies the row list a tab belongs to within its Space.
+  public enum Section: Equatable, Sendable {
+    case unpinned
+    case pinned(groupID: UUID?)
+  }
+
   public let id: UUID
   public internal(set) var url: URL?
   public internal(set) var title: String?
   public let isPrivate: Bool
+  public internal(set) var pin: BrowserPin?
+
+  /// A folder's pins are ordered separately from root pins and unpinned tabs.
+  public var section: Section {
+    if let pin { return .pinned(groupID: pin.groupID) }
+    return .unpinned
+  }
 }
 
-/// Ordered tabs, one selection, and bounded in-memory close history for a window.
+/// A durable destination, independent of the tab's current page.
+public struct BrowserPin: Equatable, Sendable {
+  public internal(set) var home: URL
+  public internal(set) var groupID: UUID?
+}
+
+/// An ordered folder for pins and child folders in the same Space.
+public struct PinnedGroup: Equatable, Identifiable, Sendable {
+  public let id: UUID
+  public internal(set) var name: String
+  public internal(set) var parentID: UUID?
+}
+
+/// Local organization; Spaces do not isolate browsing data or site permissions.
+public struct BrowserSpace: Equatable, Identifiable, Sendable {
+  public let id: UUID
+  public internal(set) var name: String
+  public internal(set) var tabs: [BrowserTab] = []
+  public internal(set) var groups: [PinnedGroup] = []
+  public internal(set) var selectedID: UUID?
+}
+
+/// Ordered Spaces with independent tab selection and bounded close history.
 public struct BrowserSession: Equatable, Sendable {
   private struct ClosedTab: Equatable, Sendable {
     let tab: BrowserTab
     let originalIndex: Int
+    let spaceID: UUID
   }
 
   static let closeLimit = 20
-  public private(set) var tabs: [BrowserTab] = []
-  public private(set) var selectedID: UUID?
+  private static let defaultSpace = BrowserSpace(
+    id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)), name: "Personal")
+  public private(set) var spaces = [BrowserSession.defaultSpace]
+  public private(set) var selectedSpaceID = BrowserSession.defaultSpace.id
   private var closed: [ClosedTab] = []
 
-  /// Creates an empty session with no selected tab.
+  /// Creates an empty default Space with no selected tab.
   public init() {}
+
+  private var active: Int { spaces.firstIndex { $0.id == selectedSpaceID }! }
+
+  /// The Space visible in the window.
+  public var selectedSpace: BrowserSpace { spaces[active] }
+
+  /// Tabs in the selected Space, in their stored order.
+  public var tabs: [BrowserTab] { selectedSpace.tabs }
+
+  /// The selected tab in the selected Space, if any.
+  public var selectedID: UUID? { selectedSpace.selectedID }
 
   /// Whether a recently closed tab can be reopened.
   public var canReopen: Bool { !closed.isEmpty }
+
+  /// Returns a tab even when its Space is not currently selected.
+  public func tab(_ id: UUID) -> BrowserTab? {
+    guard let location = locate(id) else { return nil }
+    return spaces[location.space].tabs[location.tab]
+  }
+
+  /// Appends a named Space without selecting it; blank names are ignored.
+  @discardableResult
+  public mutating func createSpace(_ name: String) -> UUID? {
+    guard let name = Self.cleanName(name) else { return nil }
+    let space = BrowserSpace(id: UUID(), name: name)
+    spaces.append(space)
+    return space.id
+  }
+
+  /// Selects a Space without changing its selected tab.
+  public mutating func selectSpace(_ id: UUID) {
+    if spaces.contains(where: { $0.id == id }) { selectedSpaceID = id }
+  }
+
+  /// Renames an existing Space; blank names are ignored.
+  public mutating func renameSpace(_ id: UUID, to name: String) {
+    guard let name = Self.cleanName(name), let index = spaces.firstIndex(where: { $0.id == id })
+    else { return }
+    spaces[index].name = name
+  }
+
+  /// Moves a Space to its final zero-based position, clamped to the list.
+  public mutating func moveSpace(_ id: UUID, to index: Int) {
+    guard let source = spaces.firstIndex(where: { $0.id == id }) else { return }
+    let space = spaces.remove(at: source)
+    spaces.insert(space, at: Self.insertionIndex(index, count: spaces.count))
+  }
 
   /// Opens a tab after the current tabs and selects it.
   @discardableResult
   public mutating func open(url: URL? = nil, isPrivate: Bool = false) -> UUID {
     let tab = BrowserTab(id: UUID(), url: url, title: nil, isPrivate: isPrivate)
-    tabs.append(tab)
-    selectedID = tab.id
+    let index = active
+    spaces[index].tabs.append(tab)
+    spaces[index].selectedID = tab.id
     return tab.id
   }
 
   /// Selects an existing tab; unknown identities are ignored.
   public mutating func select(_ id: UUID) {
-    guard tabs.contains(where: { $0.id == id }) else { return }
-    selectedID = id
+    guard let location = locate(id) else { return }
+    selectedSpaceID = spaces[location.space].id
+    spaces[location.space].selectedID = id
   }
 
   /// Updates metadata after a committed navigation; unknown identities are ignored.
   public mutating func update(_ id: UUID, url: URL?, title: String?) {
-    guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
-    tabs[index].url = url
-    tabs[index].title = title
+    guard let location = locate(id) else { return }
+    spaces[location.space].tabs[location.tab].url = url
+    spaces[location.space].tabs[location.tab].title = title
   }
 
   /// Moves a tab to its final zero-based index, clamped to the available positions.
   public mutating func move(_ id: UUID, to index: Int) {
-    guard let source = tabs.firstIndex(where: { $0.id == id }) else { return }
-    let tab = tabs.remove(at: source)
-    tabs.insert(tab, at: min(max(index, 0), tabs.count))
+    guard let location = locate(id) else { return }
+    let tab = spaces[location.space].tabs.remove(at: location.tab)
+    let destination = Self.insertionIndex(index, count: spaces[location.space].tabs.count)
+    spaces[location.space].tabs.insert(tab, at: destination)
   }
 
-  /// Closes a tab and, if needed, selects its right neighbor or the preceding tab.
-  public mutating func close(_ id: UUID) {
-    guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
-    closed.append(ClosedTab(tab: tabs.remove(at: index), originalIndex: index))
-    if closed.count > Self.closeLimit { closed.removeFirst() }
-    if id == selectedID {
-      selectedID = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id
+  /// Swaps a tab with its previous or next row in the same section.
+  /// Returns false at the edge of the section or for an unknown tab.
+  @discardableResult
+  public mutating func moveWithinSection(_ id: UUID, towardStart: Bool) -> Bool {
+    guard let location = locate(id) else { return false }
+    let tabs = spaces[location.space].tabs
+    let section = tabs[location.tab].section
+    let neighbor =
+      towardStart
+      ? tabs[..<location.tab].lastIndex { $0.section == section }
+      : tabs[(location.tab + 1)...].firstIndex { $0.section == section }
+    guard let neighbor else { return false }
+    spaces[location.space].tabs.swapAt(location.tab, neighbor)
+    return true
+  }
+
+  /// Moves a tab to another Space without changing its identity or pin home.
+  /// A group link is cleared because groups belong to their original Space.
+  public mutating func moveTab(_ id: UUID, toSpace spaceID: UUID) {
+    guard let source = locate(id), let destination = spaces.firstIndex(where: { $0.id == spaceID }),
+      source.space != destination
+    else { return }
+    var tab = removeTab(from: source)
+    tab.pin?.groupID = nil
+    spaces[destination].tabs.append(tab)
+    if spaces[destination].selectedID == nil { spaces[destination].selectedID = id }
+  }
+
+  /// Pins a public tab at its current web URL without changing its identity.
+  /// Re-pinning an already pinned tab never rewrites its home.
+  public mutating func pinTab(_ id: UUID) {
+    guard let location = locate(id) else { return }
+    let tab = spaces[location.space].tabs[location.tab]
+    guard !tab.isPrivate, tab.pin == nil, let url = tab.url, AddressIntent.allowsNavigation(to: url)
+    else { return }
+    spaces[location.space].tabs[location.tab].pin = BrowserPin(home: url, groupID: nil)
+  }
+
+  /// Removes pin and group membership while retaining the tab and current page.
+  public mutating func unpinTab(_ id: UUID) {
+    guard let location = locate(id) else { return }
+    spaces[location.space].tabs[location.tab].pin = nil
+  }
+
+  /// Moves a pinned tab into a group in its Space, or to the pinned root.
+  public mutating func groupTab(_ id: UUID, in groupID: UUID?) {
+    guard let location = locate(id), hasGroup(groupID, in: location.space) else { return }
+    spaces[location.space].tabs[location.tab].pin?.groupID = groupID
+  }
+
+  /// Appends a named group to the selected Space under a valid parent or at its root.
+  @discardableResult
+  public mutating func createGroup(_ name: String, parentID: UUID? = nil) -> UUID? {
+    let space = active
+    guard let name = Self.cleanName(name), hasGroup(parentID, in: space) else { return nil }
+    let group = PinnedGroup(id: UUID(), name: name, parentID: parentID)
+    spaces[space].groups.append(group)
+    return group.id
+  }
+
+  /// Renames a group in the selected Space; blank names are ignored.
+  public mutating func renameGroup(_ id: UUID, to name: String) {
+    let space = active
+    guard let name = Self.cleanName(name),
+      let index = spaces[space].groups.firstIndex(where: { $0.id == id })
+    else { return }
+    spaces[space].groups[index].name = name
+  }
+
+  /// Moves a group to another parent in its Space. Cycles and unknown parents are ignored.
+  public mutating func reparentGroup(_ id: UUID, under parentID: UUID?) {
+    let space = active
+    let groups = spaces[space].groups
+    guard let index = groups.firstIndex(where: { $0.id == id }), hasGroup(parentID, in: space)
+    else { return }
+    var ancestor = parentID
+    while let current = ancestor {
+      guard current != id else { return }
+      ancestor = groups.first { $0.id == current }?.parentID
     }
+    spaces[space].groups[index].parentID = parentID
   }
 
-  /// Reopens the last closed tab at its former index (or the end) and selects it.
+  /// Moves a group by a relative number of positions among its siblings.
+  public mutating func moveGroup(_ id: UUID, by offset: Int) {
+    let space = active
+    guard let source = spaces[space].groups.firstIndex(where: { $0.id == id }) else { return }
+    let parent = spaces[space].groups[source].parentID
+    let siblings = spaces[space].groups.indices.filter {
+      spaces[space].groups[$0].parentID == parent
+    }
+    guard let position = siblings.firstIndex(of: source) else { return }
+    let (desired, overflow) = position.addingReportingOverflow(offset)
+    let destination = siblings[
+      overflow ? siblings.count - 1 : Self.insertionIndex(desired, count: siblings.count - 1)]
+    let group = spaces[space].groups.remove(at: source)
+    spaces[space].groups.insert(group, at: destination)
+  }
+
+  /// Closes an ordinary tab, or resets a pinned tab to its home without removing it.
+  /// The selection moves to the closest remaining tab if one exists.
+  public mutating func close(_ id: UUID) {
+    guard let location = locate(id) else { return }
+    if let home = spaces[location.space].tabs[location.tab].pin?.home {
+      spaces[location.space].tabs[location.tab].url = home
+      spaces[location.space].tabs[location.tab].title = nil
+      if spaces[location.space].selectedID == id, spaces[location.space].tabs.count > 1 {
+        let next =
+          location.tab + 1 < spaces[location.space].tabs.count ? location.tab + 1 : location.tab - 1
+        spaces[location.space].selectedID = spaces[location.space].tabs[next].id
+      }
+      return
+    }
+    let tab = removeTab(from: location)
+    closed.append(
+      ClosedTab(tab: tab, originalIndex: location.tab, spaceID: spaces[location.space].id))
+    if closed.count > Self.closeLimit { closed.removeFirst() }
+  }
+
+  /// Reopens the last closed tab in its original Space and selects it.
   @discardableResult
   public mutating func reopenLast() -> UUID? {
     guard let item = closed.popLast() else { return nil }
-    tabs.insert(item.tab, at: min(item.originalIndex, tabs.count))
-    selectedID = item.tab.id
+    selectSpace(item.spaceID)
+    let space = active
+    spaces[space].tabs.insert(item.tab, at: min(item.originalIndex, spaces[space].tabs.count))
+    spaces[space].selectedID = item.tab.id
     return item.tab.id
+  }
+
+  private typealias Location = (space: Int, tab: Int)
+
+  private func locate(_ id: UUID) -> Location? {
+    for (space, entry) in spaces.enumerated() {
+      if let tab = entry.tabs.firstIndex(where: { $0.id == id }) { return (space, tab) }
+    }
+    return nil
+  }
+
+  private mutating func removeTab(from location: Location) -> BrowserTab {
+    let removed = spaces[location.space].tabs.remove(at: location.tab)
+    if spaces[location.space].selectedID == removed.id {
+      let remaining = spaces[location.space].tabs
+      spaces[location.space].selectedID =
+        remaining.isEmpty ? nil : remaining[min(location.tab, remaining.count - 1)].id
+    }
+    return removed
+  }
+
+  private func hasGroup(_ id: UUID?, in space: Int) -> Bool {
+    id.map { id in spaces[space].groups.contains { $0.id == id } } ?? true
+  }
+
+  private static func cleanName(_ name: String) -> String? {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
+  }
+
+  private static func insertionIndex(_ index: Int, count: Int) -> Int {
+    min(max(index, 0), count)
   }
 }
 
 extension BrowserSession {
   struct Snapshot: Codable {
+    struct Tab: Codable {
+      let metadata: LegacySnapshot.Tab
+      let home: URL?
+      let groupID: UUID?
+
+      init(_ tab: BrowserTab) {
+        metadata = LegacySnapshot.Tab(tab)
+        home = tab.pin?.home
+        groupID = tab.pin?.groupID
+      }
+
+      func restore(groupIDs: Set<UUID>) throws -> BrowserTab {
+        var tab = try metadata.restore()
+        if let home {
+          guard AddressIntent.allowsNavigation(to: home),
+            groupID.map(groupIDs.contains) ?? true
+          else { throw SessionStoreError.corruptSnapshot }
+          tab.pin = BrowserPin(home: home, groupID: groupID)
+        } else if groupID != nil {
+          throw SessionStoreError.corruptSnapshot
+        }
+        return tab
+      }
+    }
+
+    struct Group: Codable {
+      let id: UUID
+      let name: String
+      let parentID: UUID?
+    }
+
+    struct Space: Codable {
+      let id: UUID
+      let name: String
+      let tabs: [Tab]
+      let groups: [Group]
+      let selectedID: UUID?
+
+      init(_ space: BrowserSpace) {
+        id = space.id
+        name = space.name
+        tabs = space.tabs.filter { !$0.isPrivate }.map(Tab.init)
+        groups = space.groups.map { Group(id: $0.id, name: $0.name, parentID: $0.parentID) }
+        selectedID =
+          tabs.first { $0.metadata.id == space.selectedID }?.metadata.id
+          ?? tabs.first?.metadata.id
+      }
+
+      func restore() throws -> BrowserSpace {
+        let groupIDs = Set(groups.map(\.id))
+        guard groupIDs.count == groups.count, BrowserSession.cleanName(name) == name,
+          selectedID.map({ id in tabs.contains { $0.metadata.id == id } }) ?? tabs.isEmpty
+        else { throw SessionStoreError.corruptSnapshot }
+        var parents: [UUID: UUID] = [:]
+        for group in groups {
+          guard BrowserSession.cleanName(group.name) == group.name else {
+            throw SessionStoreError.corruptSnapshot
+          }
+          if let parent = group.parentID {
+            guard groupIDs.contains(parent) else { throw SessionStoreError.corruptSnapshot }
+            parents[group.id] = parent
+          }
+        }
+        var validated: Set<UUID> = []
+        for group in groups {
+          var path: Set<UUID> = []
+          var cursor: UUID? = group.id
+          while let id = cursor, !validated.contains(id) {
+            guard path.insert(id).inserted else { throw SessionStoreError.corruptSnapshot }
+            cursor = parents[id]
+          }
+          validated.formUnion(path)
+        }
+        return BrowserSpace(
+          id: id, name: name, tabs: try tabs.map { try $0.restore(groupIDs: groupIDs) },
+          groups: groups.map { PinnedGroup(id: $0.id, name: $0.name, parentID: $0.parentID) },
+          selectedID: selectedID)
+      }
+    }
+
+    struct RecentlyClosed: Codable {
+      let tab: LegacySnapshot.Tab
+      let originalIndex: Int
+      let spaceID: UUID
+    }
+
+    let spaces: [Space]
+    let selectedSpaceID: UUID
+    let closed: [RecentlyClosed]
+
+    init(_ session: BrowserSession) {
+      spaces = session.spaces.map(Space.init)
+      selectedSpaceID = session.selectedSpaceID
+      closed = session.closed.filter { !$0.tab.isPrivate }.map {
+        RecentlyClosed(
+          tab: LegacySnapshot.Tab($0.tab), originalIndex: $0.originalIndex, spaceID: $0.spaceID)
+      }
+    }
+
+    func restore() throws -> BrowserSession {
+      let spaceIDs = Set(spaces.map(\.id))
+      let tabIDs = spaces.flatMap { $0.tabs.map(\.metadata.id) } + closed.map(\.tab.id)
+      let groupIDs = spaces.flatMap { $0.groups.map(\.id) }
+      guard spaceIDs.count == spaces.count, spaceIDs.contains(selectedSpaceID),
+        Set(tabIDs).count == tabIDs.count, Set(groupIDs).count == groupIDs.count,
+        closed.count <= BrowserSession.closeLimit,
+        closed.allSatisfy({ spaceIDs.contains($0.spaceID) && $0.originalIndex >= 0 })
+      else { throw SessionStoreError.corruptSnapshot }
+      var session = BrowserSession()
+      session.spaces = try spaces.map { try $0.restore() }
+      session.selectedSpaceID = selectedSpaceID
+      session.closed = try closed.map {
+        ClosedTab(tab: try $0.tab.restore(), originalIndex: $0.originalIndex, spaceID: $0.spaceID)
+      }
+      return session
+    }
+  }
+
+  struct LegacySnapshot: Codable {
     struct Tab: Codable {
       let id: UUID
       let url: URL?
@@ -89,7 +437,12 @@ extension BrowserSession {
         title = tab.title
       }
 
-      var browserTab: BrowserTab { BrowserTab(id: id, url: url, title: title, isPrivate: false) }
+      func restore() throws -> BrowserTab {
+        if let url, !AddressIntent.allowsNavigation(to: url) {
+          throw SessionStoreError.corruptSnapshot
+        }
+        return BrowserTab(id: id, url: url, title: title, isPrivate: false)
+      }
     }
 
     struct RecentlyClosed: Codable {
@@ -101,14 +454,6 @@ extension BrowserSession {
     let selectedID: UUID?
     let closed: [RecentlyClosed]
 
-    init(_ session: BrowserSession) {
-      tabs = session.tabs.filter { !$0.isPrivate }.map(Tab.init)
-      selectedID = tabs.first { $0.id == session.selectedID }?.id ?? tabs.first?.id
-      closed = session.closed.filter { !$0.tab.isPrivate }.map {
-        RecentlyClosed(tab: Tab($0.tab), originalIndex: $0.originalIndex)
-      }
-    }
-
     func restore() throws -> BrowserSession {
       let ids = tabs.map(\.id) + closed.map(\.tab.id)
       let selectionIsValid = selectedID.map { id in tabs.contains { $0.id == id } } ?? tabs.isEmpty
@@ -119,12 +464,15 @@ extension BrowserSession {
         throw SessionStoreError.corruptSnapshot
       }
       var session = BrowserSession()
-      session.tabs = tabs.map(\.browserTab)
-      session.selectedID = selectedID
-      session.closed = closed.map {
-        ClosedTab(tab: $0.tab.browserTab, originalIndex: $0.originalIndex)
+      session.spaces[0].tabs = try tabs.map { try $0.restore() }
+      session.spaces[0].selectedID = selectedID
+      session.closed = try closed.map {
+        ClosedTab(
+          tab: try $0.tab.restore(), originalIndex: $0.originalIndex, spaceID: Self.defaultID)
       }
       return session
     }
+
+    private static var defaultID: UUID { BrowserSession.defaultSpace.id }
   }
 }

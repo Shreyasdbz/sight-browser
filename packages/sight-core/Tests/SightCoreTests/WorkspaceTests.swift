@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: MPL-2.0
+import Foundation
+import Testing
+
+@testable import SightCore
+
+private let home = URL(string: "https://example.test/home")!
+private let next = URL(string: "https://example.test/next")!
+
+@Test func reorderingSwapsOnlyNeighborsInTheSameSidebarSection() throws {
+  var session = BrowserSession()
+  let created = session.createGroup("Reference")
+  let group = try #require(created)
+  let a = session.open()
+  let root = session.open(url: home)
+  session.pinTab(root)
+  let b = session.open()
+  let first = session.open(url: home)
+  session.pinTab(first)
+  session.groupTab(first, in: group)
+  let otherRoot = session.open(url: home)
+  session.pinTab(otherRoot)
+  let second = session.open(url: home)
+  session.pinTab(second)
+  session.groupTab(second, in: group)
+
+  let movedUnpinned = session.moveWithinSection(b, towardStart: true)
+  #expect(movedUnpinned)
+  #expect(session.tabs.map(\.id) == [b, root, a, first, otherRoot, second])
+  let movedPastStart = session.moveWithinSection(b, towardStart: true)
+  #expect(!movedPastStart)
+  let movedRootPin = session.moveWithinSection(root, towardStart: false)
+  #expect(movedRootPin)
+  #expect(session.tabs.map(\.id) == [b, otherRoot, a, first, root, second])
+  let movedGroupedPin = session.moveWithinSection(second, towardStart: true)
+  #expect(movedGroupedPin)
+  let movedPastEnd = session.moveWithinSection(first, towardStart: false)
+  #expect(!movedPastEnd)
+  let movedUnknownTab = session.moveWithinSection(UUID(), towardStart: false)
+  #expect(!movedUnknownTab)
+  #expect(session.tabs.map(\.id) == [b, otherRoot, a, second, root, first])
+  #expect(session.selectedID == second)
+}
+
+@Test func spacesKeepIndependentSelectionAndUndoReturnsToItsSource() throws {
+  var session = BrowserSession()
+  let personal = session.selectedSpaceID
+  let first = session.open()
+  let second = session.open()
+  #expect(session.createSpace(" \n ") == nil)
+  let created = session.createSpace(" Work ")
+  let work = try #require(created)
+  session.selectSpace(work)
+  #expect(session.selectedID == nil)
+  let third = session.open()
+  session.moveSpace(work, to: -1)
+  session.renameSpace(work, to: " Projects ")
+  session.renameSpace(work, to: "")
+  session.renameSpace(UUID(), to: "Unknown")
+  session.moveSpace(UUID(), to: 0)
+  session.selectSpace(UUID())
+  #expect(session.spaces.map(\.name) == ["Projects", "Personal"])
+  #expect(session.selectedID == third)
+  session.moveTab(second, toSpace: work)
+  session.moveTab(second, toSpace: work)
+  session.moveTab(first, toSpace: UUID())
+  session.moveTab(UUID(), toSpace: work)
+  #expect(session.tabs.map(\.id) == [third, second])
+  #expect(session.selectedID == third)
+  session.update(first, url: home, title: "Background")
+  session.selectSpace(personal)
+  #expect(session.selectedID == first)
+  #expect(session.tab(first)?.title == "Background")
+  #expect(session.tab(UUID()) == nil)
+  session.close(second)
+  #expect(session.selectedSpaceID == personal)
+  #expect(session.reopenLast() == second)
+  #expect(session.selectedSpaceID == work)
+  #expect(session.selectedID == second)
+}
+
+@Test func pinHomeAndGroupHierarchySurviveNavigationAndClose() throws {
+  var session = BrowserSession()
+  let tab = session.open(url: home)
+  let blank = session.open()
+  let secret = session.open(url: home, isPrivate: true)
+  session.pinTab(UUID())
+  session.pinTab(blank)
+  session.pinTab(secret)
+  #expect(session.tab(blank)?.pin == nil)
+  #expect(session.tab(secret)?.pin == nil)
+  session.pinTab(tab)
+  session.update(tab, url: next, title: "Other page")
+  session.pinTab(tab)
+  let createdRoot = session.createGroup("Root")
+  let createdSibling = session.createGroup("Sibling")
+  let root = try #require(createdRoot)
+  let sibling = try #require(createdSibling)
+  let createdChild = session.createGroup("Child", parentID: root)
+  let child = try #require(createdChild)
+  #expect(session.createGroup("", parentID: root) == nil)
+  #expect(session.createGroup("Orphan", parentID: UUID()) == nil)
+  session.reparentGroup(root, under: child)
+  session.reparentGroup(UUID(), under: root)
+  session.reparentGroup(root, under: UUID())
+  session.renameGroup(child, to: " Renamed ")
+  session.renameGroup(child, to: "")
+  session.moveGroup(sibling, by: -1)
+  session.moveGroup(sibling, by: Int.max)
+  session.moveGroup(root, by: Int.max)
+  session.moveGroup(UUID(), by: 1)
+  #expect(session.selectedSpace.groups.first { $0.id == root }?.parentID == nil)
+  #expect(session.selectedSpace.groups.first { $0.id == child }?.name == "Renamed")
+  session.reparentGroup(child, under: sibling)
+  #expect(session.selectedSpace.groups.first { $0.id == child }?.parentID == sibling)
+  session.groupTab(tab, in: child)
+  session.groupTab(tab, in: UUID())
+  #expect(session.tab(tab)?.pin == BrowserPin(home: home, groupID: child))
+  session.select(tab)
+  session.close(tab)
+  #expect(session.tab(tab)?.url == home)
+  #expect(session.tab(tab)?.title == nil)
+  #expect(session.selectedID == blank)
+  #expect(!session.canReopen)
+  let createdWork = session.createSpace("Work")
+  let work = try #require(createdWork)
+  session.moveTab(tab, toSpace: work)
+  #expect(session.tab(tab)?.pin == BrowserPin(home: home, groupID: nil))
+  session.selectSpace(work)
+  session.close(tab)
+  #expect(session.selectedID == tab)
+  session.unpinTab(UUID())
+  session.unpinTab(tab)
+  session.close(tab)
+  #expect(session.tabs.isEmpty)
+  #expect(session.reopenLast() == tab)
+  #expect(session.tab(tab)?.pin == nil)
+}
+
+@Test func archiveRoundTripsSpacesAndExcludesPrivateMetadata() throws {
+  var session = BrowserSession()
+  let tab = session.open(url: home)
+  session.pinTab(tab)
+  let createdGroup = session.createGroup("Parent")
+  let group = try #require(createdGroup)
+  let createdChild = session.createGroup("Child", parentID: group)
+  let child = try #require(createdChild)
+  session.groupTab(tab, in: child)
+  session.update(tab, url: next, title: "Navigated")
+  let createdWork = session.createSpace("Work")
+  let work = try #require(createdWork)
+  session.selectSpace(work)
+  let closed = session.open(url: home)
+  session.close(closed)
+  let bytes = try WorkspaceArchive.encode(session)
+  #expect(try WorkspaceArchive.decode(bytes) == session)
+  let privateTab = session.open(url: URL(string: "https://example.test/private"), isPrivate: true)
+  let privateClosed = session.open(url: next, isPrivate: true)
+  session.close(privateClosed)
+  #expect(try WorkspaceArchive.encode(session) == bytes)
+  let exported = try WorkspaceArchive.decode(bytes)
+  #expect(exported.tab(privateTab) == nil)
+  #expect(exported.selectedSpaceID == work)
+  var reopened = exported
+  #expect(reopened.reopenLast() == closed)
+}
+
+@Test func legacySnapshotMigratesInPlaceOnNextSaveAndKeepsRecoveryBytes() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let file = directory.appendingPathComponent("session.json")
+  let backup = directory.appendingPathComponent("session.previous.json")
+  let legacy = Data(
+    """
+    {"version":1,"session":{
+      "tabs":[{"id":"10000000-0000-0000-0000-000000000000","url":"https://example.test/home","title":"Home"},
+              {"id":"20000000-0000-0000-0000-000000000000"}],
+      "selectedID":"20000000-0000-0000-0000-000000000000",
+      "closed":[{"tab":{"id":"30000000-0000-0000-0000-000000000000"},"originalIndex":1}]
+    }}
+    """.utf8)
+  try legacy.write(to: file)
+  let store = SessionStore(directory: directory)
+  guard case .restored(let migrated) = try await store.load() else {
+    Issue.record("Expected a migrated session")
+    return
+  }
+  #expect(migrated.spaces.map(\.name) == ["Personal"])
+  #expect(migrated.tabs.map { $0.id.uuidString.first } == ["1", "2"])
+  #expect(migrated.tabs.first?.url == home)
+  #expect(migrated.selectedID?.uuidString.first == "2")
+  #expect(try Data(contentsOf: file) == legacy)
+  var working = migrated
+  #expect(working.reopenLast()?.uuidString.first == "3")
+  #expect(working.tabs.map { $0.id.uuidString.first } == ["1", "3", "2"])
+  try await store.save(working)
+  #expect(try Data(contentsOf: backup) == legacy)
+  #expect(try await store.load() == .restored(working))
+  try Data("corrupt".utf8).write(to: file)
+  #expect(try await store.load() == .recovered(migrated))
+}
+
+@Test(arguments: [
+  "cycle", "orphan", "duplicate-group", "missing-space", "missing-selection", "blank-space",
+  "blank-group", "foreign-pin", "unsafe-home", "group-without-home", "duplicate-tab",
+  "duplicate-space", "foreign-closed",
+])
+func workspaceRejectsInvalidOrganization(_ defect: String) throws {
+  let space = UUID().uuidString
+  let group = UUID().uuidString
+  let child = UUID().uuidString
+  let tab = UUID().uuidString
+  let unknown = UUID().uuidString
+  var groups: [[String: Any]] = [
+    ["id": group, "name": "Parent"], ["id": child, "name": "Child", "parentID": group],
+  ]
+  var pin: [String: Any] = [
+    "metadata": ["id": tab], "home": home.absoluteString, "groupID": child,
+  ]
+  var spaces: [[String: Any]] = []
+  var entry: [String: Any] = ["id": space, "name": "Personal", "selectedID": tab]
+  var closeSpace = space
+  switch defect {
+  case "cycle": groups[0]["parentID"] = child
+  case "orphan": groups[1]["parentID"] = unknown
+  case "duplicate-group": groups[1]["id"] = group
+  case "missing-selection": entry["selectedID"] = unknown
+  case "blank-space": entry["name"] = " "
+  case "blank-group": groups[0]["name"] = ""
+  case "foreign-pin": pin["groupID"] = unknown
+  case "unsafe-home": pin["home"] = "file:///etc/hosts"
+  case "group-without-home": pin["home"] = nil
+  case "duplicate-tab":
+    spaces.append([
+      "id": unknown, "name": "Work", "tabs": [["metadata": ["id": tab]]], "groups": [],
+      "selectedID": tab,
+    ])
+  case "foreign-closed": closeSpace = unknown
+  default: break
+  }
+  entry["tabs"] = [pin]
+  entry["groups"] = groups
+  spaces.append(entry)
+  if defect == "duplicate-space" { spaces.append(entry) }
+  let bytes = try JSONSerialization.data(withJSONObject: [
+    "version": 2,
+    "session": [
+      "spaces": spaces, "selectedSpaceID": defect == "missing-space" ? unknown : space,
+      "closed": [["tab": ["id": UUID().uuidString], "originalIndex": 0, "spaceID": closeSpace]],
+    ],
+  ])
+  #expect(throws: SessionStoreError.corruptSnapshot) { try WorkspaceArchive.decode(bytes) }
+}
+
+@Test(arguments: [1, 2], [false, true])
+func archiveRejectsUnopenableTabAddresses(_ version: Int, _ isClosed: Bool) throws {
+  let space = UUID().uuidString
+  let tab = UUID().uuidString
+  for address in ["file:///workspace-example.txt", "https://example:placeholder@example.test"] {
+    let metadata = ["id": tab, "url": address]
+    var entry: [String: Any] = [
+      "id": space, "name": "Personal", "groups": [],
+      "tabs": isClosed ? [] : [["metadata": metadata]],
+    ]
+    var legacy: [String: Any] = [
+      "tabs": isClosed ? [] : [metadata],
+      "closed": isClosed ? [["tab": metadata, "originalIndex": 0]] : [],
+    ]
+    if !isClosed {
+      entry["selectedID"] = tab
+      legacy["selectedID"] = tab
+    }
+    let workspace: [String: Any] = [
+      "spaces": [entry], "selectedSpaceID": space,
+      "closed": isClosed ? [["tab": metadata, "originalIndex": 0, "spaceID": space]] : [],
+    ]
+    let bytes = try JSONSerialization.data(withJSONObject: [
+      "version": version, "session": version == 1 ? legacy : workspace,
+    ])
+    #expect(throws: SessionStoreError.corruptSnapshot) { try WorkspaceArchive.decode(bytes) }
+  }
+}

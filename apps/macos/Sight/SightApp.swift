@@ -62,10 +62,23 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
       Button("Previous Tab") { browser.stepSelection(-1) }
         .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
-      Button("Move Tab Right") { browser.moveSelected(1) }
+      Button("Move Tab Down") { browser.moveSelected(towardStart: false) }
         .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
-      Button("Move Tab Left") { browser.moveSelected(-1) }
+      Button("Move Tab Up") { browser.moveSelected(towardStart: true) }
         .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
+      Button("Next Space") { browser.stepSpace(1) }
+        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+        .disabled(!browser.ready || browser.session.spaces.count < 2)
+      Button("Previous Space") { browser.stepSpace(-1) }
+        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+        .disabled(!browser.ready || browser.session.spaces.count < 2)
+      Button("Pin or Unpin Tab", action: browser.toggleSelectedPin)
+        .keyboardShortcut("p", modifiers: [.command, .shift])
+        .disabled(!browser.ready || browser.session.selectedID == nil)
+      Button("Go to Pin Home", action: browser.goToSelectedPinHome)
+        .keyboardShortcut("h", modifiers: [.command, .shift])
+        .disabled(
+          !browser.ready || browser.session.selectedID.flatMap(browser.session.tab)?.pin == nil)
       Divider()
       Button("Go Back", action: browser.goBack)
         .keyboardShortcut("[", modifiers: .command)

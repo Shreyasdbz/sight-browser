@@ -37,6 +37,64 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testWorkspaceRestoreKeepsOtherSpacesDormantAndRetainsPinnedHomeAfterClose() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SessionStore(directory: directory)
+    let home = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    let other = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/second.html"))
+    var saved = BrowserSession()
+    let personal = saved.selectedSpaceID
+    let pinned = saved.open(url: home)
+    saved.pinTab(pinned)
+    saved.update(pinned, url: other, title: "Second Fixture")
+    let work = try XCTUnwrap(saved.createSpace("Work"))
+    saved.selectSpace(work)
+    let workTab = saved.open(url: home)
+    try await store.save(saved)
+
+    let browser = BrowserController(store: store)
+    await browser.start()
+    XCTAssertEqual(browser.session.selectedID, workTab)
+    XCTAssertEqual(browser.realizedPageCount, 1)
+    browser.selectSpace(personal)
+    XCTAssertEqual(browser.session.selectedID, pinned)
+    XCTAssertEqual(browser.realizedPageCount, 2)
+    browser.closeSelected()
+    XCTAssertEqual(browser.session.tab(pinned)?.pin?.home, home)
+    XCTAssertEqual(browser.session.tab(pinned)?.url, home)
+    XCTAssertNotEqual(browser.session.selectedID, pinned)
+    XCTAssertEqual(browser.realizedPageCount, 1)
+    await browser.flush()
+    let restored = try await store.load()
+    XCTAssertEqual(restored, .restored(browser.session))
+  }
+
+  @MainActor
+  func testWorkspaceImportPersistsBeforeReplacingCurrentSession() async throws {
+    enum ExpectedFailure: Error { case save }
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SessionStore(directory: directory)
+    var imported = BrowserSession()
+    imported.createSpace("Imported Space")
+    let failing = BrowserController(store: store) { _ in throw ExpectedFailure.save }
+    await failing.start()
+    let prior = failing.session
+    let failed = await failing.importWorkspace(imported)
+    XCTAssertFalse(failed)
+    XCTAssertEqual(failing.session, prior)
+
+    let browser = BrowserController(store: store)
+    await browser.start()
+    let replaced = await browser.importWorkspace(imported)
+    XCTAssertTrue(replaced)
+    XCTAssertEqual(browser.session, imported)
+    let restored = try await store.load()
+    XCTAssertEqual(restored, .restored(imported))
+  }
+
+  @MainActor
   func testUncommittedAddressDoesNotStartWebKit() async {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

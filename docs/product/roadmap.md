@@ -26,3 +26,16 @@ Epic: [**Navigate and recover a local desktop session (#3)**](https://github.com
 | [Feature 1 exit verification (#8)](https://github.com/Shreyasdbz/sight-browser/issues/8) | macOS UI fixture workflows plus heavy-tab and keyboard personas; no flaky critical path or open data-loss defect. Manual VoiceOver and clean state restore report on minimum and current supported systems. |
 
 On the [GitHub Project](https://github.com/users/Shreyasdbz/projects/9), use the repository Milestone to identify the roadmap feature. Priority reflects sequencing: P0 for the current feature, P1 for the next core epics, and P2 for later epics; all are still release gates where specified above. Keep one issue per independently verifiable outcome: parent epic, owner, dependency, one paragraph of scope, checklist of acceptance evidence, and link here. Move from Todo to In Progress when work starts and to Done only when the gate is met; record blockers or review links in the issue. Split later epics into tasks only once the prior gate is close.
+
+## GitHub Project: Feature 2
+
+Epic: [**Spaces, pins and pinned groups (#9)**](https://github.com/Shreyasdbz/sight-browser/issues/9). Organize work locally without accounts. A Space is not a privacy boundary. Switching Spaces keeps each Space’s own selection and does not discard any metadata.
+
+| Sub-issue | Acceptance evidence |
+| --- | --- |
+| [Portable workspace model (#17)](https://github.com/Shreyasdbz/sight-browser/issues/17) | Ordered named Spaces and nested pinned groups; stable tab identities; independent selections; pin home stays fixed across navigation; safe moves, close, and undo. |
+| [Migration and workspace interchange (#18)](https://github.com/Shreyasdbz/sight-browser/issues/18) | Convert v1 into a single default Space without losing tab IDs, order, selection, or close history. Atomic snapshots and export/import share the validated v2 format and exclude private tabs. |
+| [Native sidebar (#19)](https://github.com/Shreyasdbz/sight-browser/issues/19) | Switch Spaces, manage pins and folders, and move items with labeled native controls and keyboard commands. Explicit Go to Pin Home and Unpin actions; closing a pin leaves its home in the sidebar. |
+| [Feature 2 exit verification (#20)](https://github.com/Shreyasdbz/sight-browser/issues/20) | Clean-profile keyboard and VoiceOver journeys, visually reviewed sidebar, post-quit/forced-exit restore, and export/import round trip. |
+
+Imports are explicit replacements after confirmation, not a merge. A workspace file contains browsing metadata and must be treated as sensitive. No sync, profile isolation, mobile UI, or new page privileges are included. Feature 1’s remaining release measurements and exact-OS checks are tracked in [#16](https://github.com/Shreyasdbz/sight-browser/issues/16).
