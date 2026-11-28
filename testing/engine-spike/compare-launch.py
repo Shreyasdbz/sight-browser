@@ -43,6 +43,14 @@ def resident_sample(engine, pid, before):
 
 
 class Fixture(BaseHTTPRequestHandler):
+    def handle(self):
+        # The benchmark stops the isolated app after its beacon. An outstanding
+        # favicon or other incidental request can disconnect during that shutdown.
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_GET(self):
         if self.path.startswith("/ready/"):
             self.server.beacons.put((self.path, time.monotonic()))
