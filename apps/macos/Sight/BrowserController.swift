@@ -59,6 +59,8 @@ final class BrowserController {
   private var allowsLibraryWrites = true
   private var pendingWrite: Task<Void, Never>?
   private var pendingLibraryWrite: Task<Void, Never>?
+  private(set) var savingBookmarkImport = false
+  private var deferredLibrarySave = false
   private var pages: [UUID: PageDriver] = [:]
   private var pageState: [UUID: PageState] = [:]
   private var privateDataStore: WKWebsiteDataStore?
@@ -505,8 +507,62 @@ final class BrowserController {
     libraryPanel = panel
   }
 
+  var canImportBookmarks: Bool {
+    ready && !isPrivateSelection && allowsLibraryWrites && !savingBookmarkImport
+  }
+
+  @discardableResult
+  func importBookmarks(_ preview: BookmarkImport.Preview, into destination: Profile) async -> Bool {
+    guard canImportBookmarks, profile.id == destination.id else { return false }
+    return await saveBookmarkChange { $0.importBookmarks(preview) > 0 }
+  }
+
+  @discardableResult
+  func undoBookmarkImport() async -> Bool {
+    guard canImportBookmarks, library.canUndoBookmarkImport else { return false }
+    return await saveBookmarkChange {
+      $0.undoBookmarkImport()
+      return true
+    }
+  }
+
+  private func saveBookmarkChange(
+    _ change: @escaping @Sendable (inout BrowsingLibrary) -> Bool
+  ) async -> Bool {
+    savingBookmarkImport = true
+    let previous = pendingLibraryWrite
+    let original = library
+    let store = libraryStore
+    let write = Task {
+      await previous?.value
+      defer {
+        savingBookmarkImport = false
+        if deferredLibrarySave {
+          deferredLibrarySave = false
+          saveLibrary()
+        }
+      }
+      let updated = await Task.detached(priority: .userInitiated) {
+        var candidate = original
+        return change(&candidate) ? candidate : nil
+      }.value
+      guard let updated else { return true }
+      do {
+        try await store.save(updated)
+        library.useSavedBookmarks(from: updated)
+        libraryWarning = nil
+        return true
+      } catch {
+        libraryWarning = "Could not save the bookmark change. You can try again."
+        return false
+      }
+    }
+    pendingLibraryWrite = Task { _ = await write.value }
+    return await write.value
+  }
+
   func bookmarkSelected() {
-    guard ready, let tab = session.selectedID.flatMap(session.tab), !tab.isPrivate,
+    guard ready, !savingBookmarkImport, let tab = session.selectedID.flatMap(session.tab), !tab.isPrivate,
       let url = status.committedURL
     else { return }
     library.bookmark(url, title: tab.title, isPrivate: false)
@@ -526,7 +582,9 @@ final class BrowserController {
     guard ready, !isPrivateSelection else { return }
     switch panel {
     case .history: library.removeVisit(entry.url)
-    case .bookmarks: library.removeBookmark(entry.url)
+    case .bookmarks:
+      guard !savingBookmarkImport else { return }
+      library.removeBookmark(entry.url)
     }
     saveLibrary()
   }
@@ -757,6 +815,10 @@ final class BrowserController {
 
   private func saveLibrary() {
     guard allowsLibraryWrites else { return }
+    if savingBookmarkImport {
+      deferredLibrarySave = true
+      return
+    }
     let snapshot = library
     let store = libraryStore
     let previous = pendingLibraryWrite

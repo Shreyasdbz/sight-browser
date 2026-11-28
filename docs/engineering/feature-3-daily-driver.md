@@ -9,6 +9,12 @@ Use an unsigned Apple silicon debug build and a fresh app state or disposable ma
 | Downloads | Authenticated loopback attachment, duplicate destination rejection, cancelled picker, write failure and private list teardown. | Use the actual destination sheet, cancel a slow transfer, test quarantine/metadata on the saved file and check that no file auto-opens. Transfers are session-only and cancel on profile switch. Private downloads explicitly saved to disk remain after private mode ends. |
 | Local library and utilities | History and bookmark separation, regular-only persistence, private guards, removal, WebKit text search, and zoom/reset. | Check Find focus and next/previous matching, bookmark add/open/remove, history deletion, and menu and sheet accessibility. Zoom is per realized page, not a stored site setting. |
 
+## Importing bookmarks
+
+In a regular profile, open **Library → Bookmarks** (Cmd+Shift+B) and choose **Import Bookmark HTML…** (Cmd+Shift+I). The preview shows the destination profile, new addresses and their folder paths, duplicate count, and entries skipped because they lack an eligible web address. Import adds the reviewed entries in file order. Existing bookmarks keep their titles and places. Equal folder names under different parents retain their paths. The library displays folders as breadcrumbs on bookmarks. Empty folders have no entry in the library.
+
+**Undo Last Import** (Cmd+Z with the bookmarks list focused) in the same profile removes the latest imported batch, including after quitting and reopening Sight. Saving a bookmark again keeps it when the batch is undone. A failed disk write leaves the previous bookmarks and undo action available for retry. The importer accepts local bookmark HTML up to 32 MiB, parses it offline, and limits the expanded title, URL and folder data to the same size.
+
 ## Clipboard commands
 
 Use **Copy Address** (Cmd+Shift+C) to copy the selected tab’s last committed web address while editing a draft. **Browser → Copy Clean Link** removes known campaign fields and keeps the remaining query fields and fragment in their original encoding. Links with recognized signature or authorization fields are copied in full. Both commands put text and a URL on the clipboard. A private tab requests a device-local clipboard.

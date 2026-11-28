@@ -98,7 +98,10 @@ struct BrowserView: View {
       dismissAddressSuggestions()
     }
     .onChange(of: browser.isPrivateSelection) {
-      if browser.isPrivateSelection { showExtensions = false }
+      if browser.isPrivateSelection {
+        showExtensions = false
+        browser.libraryPanel = nil
+      }
     }
     .alert(naming?.title ?? "Name", isPresented: $showNamePrompt) {
       TextField("Name", text: $name)
@@ -204,6 +207,7 @@ struct BrowserView: View {
     let entries = panel == .history ? browser.library.history : browser.library.bookmarks
     return VStack(alignment: .leading) {
       Text(panel.rawValue).font(.headline)
+      if panel == .bookmarks { BookmarkImportControls(browser: browser).id(browser.profile.id) }
       if let warning = browser.libraryWarning { Text(warning) }
       if entries.isEmpty { Text("No \(panel.rawValue.lowercased()) entries.") }
       List(entries) { page in
@@ -213,6 +217,7 @@ struct BrowserView: View {
           } label: {
             VStack(alignment: .leading) {
               Text(page.title ?? page.url.host ?? "Page")
+              if let path = page.folderPath { Text(verbatim: path.joined(separator: " › ")).font(.caption) }
               Text(page.url.absoluteString).font(.caption).foregroundStyle(.secondary)
             }
           }
@@ -220,6 +225,7 @@ struct BrowserView: View {
           Spacer()
           Button("Remove") { browser.removeLibraryPage(page, from: panel) }
             .accessibilityLabel("Remove \(page.title ?? page.url.absoluteString)")
+            .disabled(panel == .bookmarks && browser.savingBookmarkImport)
         }
       }
       Button("Done") { browser.libraryPanel = nil }

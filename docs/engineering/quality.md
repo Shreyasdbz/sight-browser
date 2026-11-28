@@ -82,6 +82,12 @@ Typing in the address field queries at most 1,000 committed history entries from
 
 The portable regression covers ranking, case folding, scheme and www prefixes, result limits and deletion. The native journey seeds a synthetic history file and checks the fixture’s request counter before and after Return. It also exercises pointer activation, Escape, private tabs and a second profile. A separate native run on arm64 macOS 27.2.1 highlighted the second of two results with zero fixture requests, then observed exactly one request for that result after Return. Keypad Enter selected the first result in another run. With no highlight, Return loaded the typed address. The tab-switch chord continued to work while matches were open. Spoken VoiceOver output and IME behavior were outside the native run.
 
+## Bookmark HTML import
+
+Portable fixtures cover duplicate URLs, Unicode, repeated folder names across branches, an address saved while the preview is open, manual re-saving, and undo after archive decoding. Native parser fixtures cover Safari’s top-level entries, Chrome-style nested lists, incomplete HTML, glossary rejection and exclusion of description links. A native disk failure on import and on undo preserves the last committed state. Retrying each operation succeeds.
+
+On arm64 macOS 27.2.1 the native file picker opened a synthetic export with two new bookmarks, two duplicates and two skipped entries. Cancelling preserved the single existing bookmark. Confirming retained its title and folder and added both Unicode entries. After relaunch, undo removed exactly those two additions and cleared the persisted receipt. A separate keyboard run opened Bookmarks with Cmd+Shift+B and the file picker with Cmd+Shift+I. Return confirmed the preview. With the bookmarks list focused, Cmd+Z undid the import both immediately and after a fresh launch.
+
 ## Address clipboard
 
 On arm64 macOS 27.2.1, the native keyboard and Browser menu checks used a disposable session, a named pasteboard and loopback pages. Copy Address wrote the selected page to both text and URL representations and left an unsubmitted draft in place. Copy Clean Link removed the campaign tag and preserved the encoded field and fragment. A file URL produced a visible error with zero new requests. Pasting a URL alongside whitespace text followed a redirect, released address-field focus and copied the final URL. Copying and cleaning a private page selected its own address. Closing it restored the regular page as the copy source.
