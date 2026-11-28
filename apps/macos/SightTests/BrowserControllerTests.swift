@@ -1334,6 +1334,31 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testClipboardCommandsLeaveBlankTabsAndUnusableClipboardAlone() async {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    let board = NSPasteboard(name: .init("SightTests-" + UUID().uuidString))
+    defer { board.releaseGlobally() }
+    board.clearContents()
+    board.setString("untouched", forType: .string)
+    browser.addressText = "my draft"
+    browser.copyAddress(clean: false, to: board)
+    XCTAssertEqual(board.string(forType: .string), "untouched")
+    for payload in ["   ", ""] {
+      board.clearContents()
+      board.setString(payload, forType: .string)
+      browser.pasteAndGo(from: board)
+      XCTAssertEqual(browser.addressText, "my draft")
+    }
+    board.clearContents()
+    board.setData(Data([0, 1, 2]), forType: .init("com.example.sight-test"))
+    browser.pasteAndGo(from: board)
+    XCTAssertEqual(browser.addressText, "my draft")
+    XCTAssertEqual(browser.realizedPageCount, 0)
+  }
+
   func testUncommittedAddressDoesNotStartWebKit() async {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

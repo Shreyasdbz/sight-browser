@@ -52,6 +52,7 @@ final class BrowserController {
   private(set) var ready = false
   private(set) var sessionWarning: String?
   private(set) var focusRequest = 0
+  private(set) var addressSubmission = 0
   var addressText = ""
   var addressIsFocused = false
   private var allowsWrites = true
@@ -385,6 +386,31 @@ final class BrowserController {
     return true
   }
 
+  var addressForCopy: URL? {
+    guard ready, let url = status.committedURL, AddressIntent.allowsNavigation(to: url) else {
+      return nil
+    }
+    return url
+  }
+
+  func copyAddress(clean: Bool, to board: NSPasteboard) {
+    guard let url = addressForCopy else { return }
+    let address = clean ? LinkCopy.clean(url) : url.absoluteString
+    let item = NSPasteboardItem()
+    item.setString(address, forType: .string)
+    item.setString(address, forType: .URL)
+    board.prepareForNewContents(with: isPrivateSelection ? .currentHostOnly : [])
+    board.writeObjects([item])
+  }
+
+  func pasteAndGo(from board: NSPasteboard) {
+    guard ready, let text = board.string(forType: .string) ?? board.string(forType: .URL),
+      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return }
+    addressText = text
+    submitAddress()
+  }
+
   var addressSuggestions: [BrowsingLibrary.Page] {
     guard ready, !isPrivateSelection else { return [] }
     return library.addressSuggestions(for: addressText)
@@ -407,6 +433,7 @@ final class BrowserController {
         pages[id] = nil
         pageState[id] = nil
       }
+      addressSubmission += 1
       realize(id).open(url)
       return true
     case .blocked:
