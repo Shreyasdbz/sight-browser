@@ -35,7 +35,7 @@ The comparison fixture at `http://127.0.0.1:8776/` used a synthetic sign-in form
 
 Sight's Store request used `prodversion=159.0.8154.34` for package selection and `Sight` as its user agent. Google's endpoint returned HTTP 204 for 1Password and Bitwarden under the original `131.0.0.0` selection. Both installed after the selection update. Grammarly's 1024-bit developer key initially failed verification. It installed once Sight verified both its matching developer proof and the pinned Store publisher proof. The first Xcode build also needed a linkage fix to use CryptoKit for SHA-256 and ECDSA on macOS.
 
-All seven matching versions came from the live Chrome Web Store. The workflow comparisons used Sight at `aecece2ea7b6efc0d010c98ccd07cf2ac5250424` and Chrome. Sight reused the disposable profile across native builds. The Store IDs link to the verified source. Ratings describe each core workflow. The password-manager checks used a disposable sign-in page and signed-out extension UI.
+All seven matching versions came from the live Chrome Web Store. The initial workflow comparisons used Sight at `aecece2ea7b6efc0d010c98ccd07cf2ac5250424` and Chrome. Sight reused the disposable profile across the initial native builds. The Store IDs link to the verified source. Ratings describe each core workflow. The password-manager checks used a disposable sign-in page and signed-out extension UI.
 
 The compatibility follow-up used the same macOS 26.6.2 VM with Safari 26.6.2 and WebKit framework `21624.5.1.11.3`. The uBlock Network retest used Chrome `158.0.8127.38` with the version below. Other Chrome results carry forward from the initial `154.0.8037.93` comparison.
 
@@ -57,7 +57,7 @@ Bitwarden's device detection looks for ` Safari/` in `navigator.userAgent`. Sigh
 
 The same build loaded Wikipedia and returned results for **WebKit browser engine**. On GitHub it loaded `octocat/Hello-World` and opened the README, which rendered **Hello World!**.
 
-For 1Password, a first-party MV3 extension declaring `notifications` confirmed `permissions.contains({permissions: ["notifications"]})` returned `true` while `chrome.notifications` and `browser.notifications` were `undefined` in the worker. The extension page also lacked `browser.notifications.onClicked`. The worker exposed the standard Web `Notification` constructor. The public macOS 27 SDK headers provide no `WKWebExtensionControllerDelegate` hook to implement the extension API or dispatch its events. Classify the missing extension API as a WebKit platform gap.
+For 1Password, a first-party MV3 extension declaring `notifications` confirmed `permissions.contains({permissions: ["notifications"]})` returned `true` while `chrome.notifications` and `browser.notifications` were `undefined` in the worker. The extension page also lacked `browser.notifications.onClicked`. The worker exposed the standard Web `Notification` constructor. The public macOS 27 SDK headers provide no `WKWebExtensionControllerDelegate` hook to implement the extension API or dispatch its events. The missing extension API is a platform gap in the tested WebKit build; other versions were not checked.
 
 #### Apple Feedback draft
 
@@ -67,7 +67,7 @@ For 1Password, a first-party MV3 extension declaring `notifications` confirmed `
 
 **Steps** — Load a first-party MV3 extension with `notifications` and `storage` permissions and a service worker in a `WKWebExtensionController`. Grant its requested permissions with `WKWebExtensionContext`; load the background content and read `browser.permissions.contains({permissions: ["notifications"]})`, `typeof chrome.notifications`, `typeof browser.notifications`, and `typeof chrome.notifications?.onClicked` in the worker.
 
-**Actual** — The permission check returns `true` and all three extension API checks return `undefined`. For example, the Store package 1Password 8.12.46.29 throws when registering `chrome.notifications.onClicked`, fails to load its background content, and stalls at signed-out popup load.
+**Actual** — The permission check returns `true` and all three `typeof` checks return `"undefined"`. The Store package 1Password 8.12.46.29 throws when registering `chrome.notifications.onClicked`; its background content fails to load and its signed-out popup stalls.
 
 **Expected** — A granted permission exposes the extension notifications API and routes notification click events to its worker. If notification delivery requires host participation, please provide a documented public hook. If the API is unsupported, please report that through extension permission discovery or document the limitation.
 
