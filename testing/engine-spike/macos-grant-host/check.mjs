@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { constants } from 'node:fs';
-import { access, mkdir, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -111,6 +111,11 @@ async function run() {
     await cdp.send('Page.navigate', { url: 'chrome://extensions/' }, management);
 
     async function checkMarkers(version, allowPrivate = false) {
+      if (mode !== 'off') {
+        const report = await makeTab('chrome-extension://' + id + '/report.html');
+        await waitFor(() => evaluate(report, 'Boolean(globalThis.chrome?.runtime?.id)'), 'active extension options');
+        assert.deepEqual(await evaluate(report, '[chrome.runtime.id, chrome.runtime.getManifest().version]'), [id, version]);
+      }
       for (const [index, session] of [...pages, privateTab].entries()) {
         const url = urls[index] ?? urls[1];
         await evaluate(session, 'window.sightPreviousDocument = true');
@@ -140,8 +145,23 @@ async function run() {
       }
       await checkMarkers(version);
     }
+    async function checkCrash() {
+      assert.equal(mode, 'deny', 'Use the installed profile with its HTTP grant revoked');
+      const session = pages[1];
+      await cdp.send('Inspector.enable', {}, session);
+      void cdp.send('Page.crash', {}, session).catch(() => {});
+      await waitFor(() => cdp.crashed(session), 'actual renderer crash');
+      await cdp.send('Page.reload', {}, session);
+      await ready(session, urls[1]);
+      await checkMarkers('2');
+    }
     async function checkDisabled() {
       assert.equal(mode, 'off');
+      const packages = join(root, 'Default', 'Extensions', id);
+      const versions = await Promise.all((await readdir(packages, { withFileTypes: true }))
+        .filter(entry => entry.isDirectory())
+        .map(async entry => JSON.parse(await readFile(join(packages, entry.name, 'manifest.json'), 'utf8')).version));
+      assert(versions.includes('2'), 'Enroll and exercise the signed v2 before testing disabled startup');
       const report = await makeTab('chrome-extension://' + id + '/report.html');
       await waitFor(() => evaluate(report, "document.readyState === 'complete' && document.documentURI.startsWith('chrome-error:')"),
         'unavailable extension page');
@@ -153,9 +173,13 @@ async function run() {
       await evaluate(pages[1], "localStorage.setItem('probe','regular'); document.cookie='study=regular; path=/'");
       await evaluate(privateTab, "localStorage.setItem('probe','private'); document.cookie='study=private; path=/'");
       assert.deepEqual(await evaluate(privateTab, read), ['private', 'study=private']);
-      await cdp.send('Target.closeTarget', { targetId: ephemeral.targetId });
+      const old = ephemeral;
+      await cdp.send('Target.closeTarget', { targetId: old.targetId });
+      await waitFor(async () => !(await targets()).some(t => t.targetId === old.targetId), 'previous private page to close');
       browser.stdin.write('new-private\n');
       ephemeral = await findPage('about:blank#sight-private');
+      assert.notEqual(ephemeral.browserContextId, old.browserContextId);
+      assert.notEqual(ephemeral.browserContextId, regular.browserContextId);
       privateTab = await attach(ephemeral.targetId);
       await cdp.send('Page.navigate', { url: urls[1] }, privateTab);
       await ready(privateTab, urls[1]);
@@ -163,7 +187,7 @@ async function run() {
       assert.deepEqual(await evaluate(pages[1], read), ['regular', 'study=regular']);
     }
     await cdp.send('Target.activateTarget', { targetId: regular.targetId });
-    console.log('Ready. Commands: prepare-install, install, update, pages-v1, pages-v2, settings, private-setting-v2, private-reset, disabled, quit.');
+    console.log('Ready. Commands: prepare-install, install, update, pages-v1, pages-v2, settings, private-setting-v2, private-reset, crash, disabled, quit.');
     input = createInterface({ input: process.stdin });
     for await (const command of input) {
       switch (command) {
@@ -183,12 +207,16 @@ async function run() {
           await cdp.send('Target.activateTarget', { targetId });
           break;
         }
+        case 'crash': await checkCrash(); break;
         case 'disabled': await checkDisabled(); break;
         case 'install': await checkWorker('1'); break;
         case 'update': await checkWorker('2'); break;
         case 'pages-v1': await checkMarkers('1'); break;
         case 'pages-v2': await checkMarkers('2'); break;
-        case 'private-setting-v2': await checkMarkers('2', true); break;
+        case 'private-setting-v2':
+          assert.equal(mode, 'allow-http');
+          await checkMarkers('2', true);
+          break;
         case 'private-reset': await resetPrivate(); break;
         default: throw Error('Unknown study command');
       }

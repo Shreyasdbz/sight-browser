@@ -76,9 +76,12 @@ int main(int argc, char** argv) { @autoreleasepool {
   char canonical[PATH_MAX];
   if (!env[@"SIGHT_STUDY_ROOT"] || !realpath([env[@"SIGHT_STUDY_ROOT"] fileSystemRepresentation], canonical)) return 2;
   NSString* root = @(canonical);
-  if (!root.isAbsolutePath) return 2;
   NSString* frameworks = NSBundle.mainBundle.privateFrameworksPath;
-  cef_api_hash(CEF_API_VERSION, 0);
+  const char* apiHash = cef_api_hash(CEF_API_VERSION, 0);
+  if (!apiHash || strcmp(apiHash, CEF_API_HASH_PLATFORM) != 0) {
+    fputs("CEF framework and SDK API hashes differ.\n", stderr);
+    return 2;
+  }
   cef_main_args_t args = {argc, argv};
   cef_settings_t settings = {};
   settings.size = sizeof(settings);
