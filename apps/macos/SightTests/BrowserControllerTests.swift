@@ -39,6 +39,55 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testLayoutPreferencesSurviveRestartAndPreserveWorkspaceState() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let suite = "Sight.LayoutTest." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await browser.start()
+    XCTAssertEqual(browser.appearance.layout, .mixed)
+    XCTAssertTrue(browser.appearance.showsBookmarks)
+    XCTAssertFalse(browser.appearance.autoHidesRail)
+    browser.addressText = "http://127.0.0.1:8765/article.html"
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.canToggleReader }
+    XCTAssertTrue(loaded)
+    browser.toggleSelectedPin()
+    let selected = try XCTUnwrap(browser.session.selectedID)
+    let space = browser.session.selectedSpace.id
+    let original = try XCTUnwrap(browser.selectedPage)
+    for layout in BrowserLayout.allCases {
+      browser.appearance.layout = layout
+      XCTAssertEqual(browser.session.selectedID, selected)
+      XCTAssertEqual(browser.session.selectedSpace.id, space)
+      XCTAssertNotNil(browser.session.tab(selected)?.pin)
+      XCTAssertTrue(browser.selectedPage === original)
+    }
+    browser.appearance.showsBookmarks = false
+    browser.appearance.autoHidesRail = true
+    browser.appearance.expandsBookmarks = false
+    await browser.flush()
+    let reopened = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await reopened.start()
+    XCTAssertEqual(reopened.appearance.layout, .vertical)
+    XCTAssertFalse(reopened.appearance.showsBookmarks)
+    XCTAssertFalse(reopened.appearance.expandsBookmarks)
+    XCTAssertTrue(reopened.appearance.autoHidesRail)
+    XCTAssertEqual(reopened.session.selectedID, selected)
+    XCTAssertEqual(reopened.session.selectedSpace.id, space)
+    reopened.openPrivateTab()
+    let blank = reopened.session.selectedID
+    reopened.goHome()
+    XCTAssertTrue(reopened.isPrivateSelection)
+    XCTAssertEqual(reopened.session.selectedID, blank)
+    defaults.set("unknown-layout", forKey: "browser-layout")
+    XCTAssertEqual(BrowserAppearance(defaults: defaults).layout, .mixed)
+    await reopened.flush()
+  }
+
+  @MainActor
   func testReaderKeepsOriginalPageAndNavigationInRegularAndPrivateTabs() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -516,7 +565,7 @@ final class BrowserControllerTests: XCTestCase {
         });
         """
       for (name, contents) in [
-        "manifest.json": manifest, "popup.html": "<title>User Agent Fixture</title>",
+        "manifest.json": manifest, "popup.html": "<title>User Agent Fixture</title><body style='width:180px;height:90px'>Fixture action</body>",
         "worker.js": worker,
       ] {
         try Data(contents.utf8).write(to: fixture.appendingPathComponent(name))
@@ -549,6 +598,27 @@ final class BrowserControllerTests: XCTestCase {
       await manager.approve()
       let context = try XCTUnwrap(manager.controller.extensionContexts.first)
       let tab = try XCTUnwrap(manager.activeTab(for: context))
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 160),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let button = NSButton(title: "Open action", target: nil, action: nil)
+      let stack = NSStackView(views: [button, page])
+      stack.orientation = .vertical
+      window.contentView = stack
+      window.makeKeyAndOrderFront(nil)
+      let action = try XCTUnwrap(context.action(for: tab))
+      XCTAssertTrue(action.presentsPopup)
+      let shown = expectation(forNotification: NSPopover.didShowNotification, object: nil)
+      let item = try XCTUnwrap(manager.items.first)
+      manager.runAction(item.id, anchoredAt: button)
+      XCTAssertTrue(manager.needsPopupAnchor)
+      await fulfillment(of: [shown], timeout: 8)
+      XCTAssertTrue(manager.needsPopupAnchor)
+      action.popupPopover?.close()
+      let released = await waitUntil { !manager.needsPopupAnchor }
+      XCTAssertTrue(released)
+
       let popup = try XCTUnwrap(context.action(for: tab)?.popupWebView)
       XCTAssertEqual(page.configuration.websiteDataStore.identifier, profileID)
       XCTAssertEqual(popup.configuration.websiteDataStore.identifier, profileID)
@@ -622,7 +692,9 @@ final class BrowserControllerTests: XCTestCase {
       XCTAssertFalse(browser.isPrivateSelection)
       let optionsTab = try XCTUnwrap(manager.activeTab(for: context))
       XCTAssertEqual(optionsTab.url?(for: context), optionsURL)
-      XCTAssertEqual(optionsTab.title?(for: context), "Fixture Options")
+      // WebKit can deliver the document title after the main-frame finish.
+      let publishedTitle = await waitUntil { optionsTab.title?(for: context) == "Fixture Options" }
+      XCTAssertTrue(publishedTitle)
       let optionsID = try XCTUnwrap(browser.session.selectedID)
       let page = try XCTUnwrap(browser.selectedPage?.webView)
       let fixtureURL = "http://127.0.0.1:8765/index.html"
