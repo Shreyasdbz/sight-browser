@@ -74,7 +74,7 @@ The three Pixelmator layer exports recombined within one 8-bit channel level of 
 
 Typing in the address field queries at most 1,000 committed history entries from the active regular profile and shows up to five results. A URL or host prefix takes precedence over a title prefix. Recency orders ties. Press the arrow keys to choose a result, Return to navigate or Escape to dismiss. Typing alone never calls the navigation handler. Private tabs and profiles with no matching history show no suggestions.
 
-The portable regression covers ranking, case folding, scheme and www prefixes, result limits and deletion. The native journey seeds a synthetic history file and checks the fixture’s request counter before and after Return. It also exercises pointer activation, Escape, private tabs and a second profile.
+The portable regression covers ranking, case folding, scheme and www prefixes, result limits and deletion. The native journey seeds a synthetic history file and checks the fixture’s request counter before and after Return. It also exercises pointer activation, Escape, private tabs and a second profile. A separate native run on arm64 macOS 27.2.1 highlighted the second of two results with zero fixture requests, then observed exactly one request for that result after Return. Keypad Enter selected the first result in another run. With no highlight, Return loaded the typed address. The tab-switch chord continued to work while matches were open. Spoken VoiceOver output and IME behavior were outside the native run.
 
 ## Page printing
 
