@@ -1389,11 +1389,28 @@ final class BrowserControllerTests: XCTestCase {
   @MainActor
   func testExternalLinksUseSelectedProfileAndPrivateStore() async throws {
     let directory = temporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let browser = BrowserController(sessionDirectory: directory)
+    let suite = "Sight.Tests." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer {
+      defaults.removePersistentDomain(forName: suite)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
     await browser.start()
     await browser.createProfile("Research")
     let profile = try XCTUnwrap(browser.profile.id)
+    addTeardownBlock {
+      // WebKit can retain the network process briefly after the last view closes.
+      for attempt in 0...20 {
+        do {
+          try await WKWebsiteDataStore.remove(forIdentifier: profile)
+          return
+        } catch {
+          if attempt == 20 { throw error }
+          try await Task.sleep(for: .milliseconds(200))
+        }
+      }
+    }
     let blank = browser.session.selectedID
     let regularURL = URL(string: "http://127.0.0.1:8765/index.html")!
     let privateURL = URL(string: "http://127.0.0.1:8765/second.html")!
@@ -1415,7 +1432,7 @@ final class BrowserControllerTests: XCTestCase {
     await browser.selectProfile(profile)
     XCTAssertEqual(browser.session.tabs.compactMap(\.url), [regularURL])
     XCTAssertEqual(browser.library.history.map(\.url), [regularURL])
-    await browser.flush()
+    await browser.selectProfile(nil)
   }
 
   @MainActor

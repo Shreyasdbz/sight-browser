@@ -2,6 +2,12 @@
 
 Sight targets macOS 15.4+ on Apple silicon and restores one local window. Session files contain the last committed public tab URLs, titles, order, selection and recent closes; they never contain private tabs. A force-quit restores the last completed atomic write, not an in-flight navigation. A corrupt original is preserved; if a previous snapshot can be recovered, the app clearly labels the session read-only. The app does not resume form data or network connections.
 
+## Links from other Mac apps
+
+Sight accepts HTTP and HTTPS links from macOS. Use **Sight → Make Sight the Default Browser…** to ask the system to send web links to this copy of Sight. The command checks both scheme handlers after the request. A first launch otherwise uses the usual startup workspace. A running window opens links in its selected Space and profile. Selecting a private tab also makes incoming links private.
+
+An incoming link reuses a pristine blank tab or opens a new tab. A link received during restore waits for the workspace. The previously selected page can stay dormant. Only a web URL can enter through the system handler. File URLs, credentials in the URL and other schemes are rejected.
+
 ## Linux
 
 ```sh
