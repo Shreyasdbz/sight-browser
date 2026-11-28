@@ -8,6 +8,12 @@ import WebKit
 /// Native browser chrome and a single AppKit mount point for the selected page.
 struct BrowserView: View {
   @Bindable var browser: BrowserController
+  @State private var showAddressOverlay = false
+  @State private var railRevealed = false
+  @State private var keyboardRail = false
+  @FocusState private var railFocused: Bool
+  @AccessibilityFocusState private var accessibleRailFocused: Bool
+  @State private var showWorkspace = false
   @FocusState private var addressFocused: Bool
   @State private var suggestingAddresses = false
   @State private var highlightedAddress: URL?
@@ -60,25 +66,88 @@ struct BrowserView: View {
     }
   }
 
-  var body: some View {
-    WorkspaceSplitView {
+  private var layoutContent: some View {
+    WorkspaceSplitView(
+      hasRail: browser.appearance.layout != .horizontal,
+      autoHide: browser.appearance.autoHidesRail, revealed: $railRevealed,
+      keepsKeyboardFocus: keyboardRail || showDownloads || showExtensions,
+      revealWithKeyboard: revealRail
+    ) {
       sidebar
     } content: {
       browserContent
     }
+    .accessibilityHidden(showAddressOverlay)
+    .disabled(showAddressOverlay)
+    .navigationTitle(browser.isPrivateSelection ? "Sight — Private" : "Sight")
+    .navigationSubtitle(
+      browser.appearance.layout == .vertical && browser.appearance.autoHidesRail
+        ? browser.origin : ""
+    )
+    .overlay(alignment: .top) { addressOverlay }
+  }
+
+  @ViewBuilder private var addressOverlay: some View {
+    if showAddressOverlay && browser.appearance.layout == .vertical {
+      ZStack(alignment: .top) {
+        Color.black.opacity(0.12).onTapGesture { closeAddressOverlay() }.accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 6) {
+          HStack {
+            addressField
+            control(
+              "Close Address", image: "xmark", id: "close-address-overlay",
+              action: closeAddressOverlay)
+          }
+          if !addressMatches.isEmpty { addressMatchList }
+          HStack {
+            privateBadge
+            originLabel
+          }
+        }
+        .onExitCommand { closeAddressOverlay() }
+        .padding(12).frame(maxWidth: 540)
+        .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        .shadow(radius: 8).padding()
+        .onAppear { addressFocused = true }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("address-overlay")
+      }
+    }
+  }
+
+  private var focusedWindow: some View {
+    layoutContent
     .defaultAppStorage(browser.profileDefaults)
     .disabled(!browser.ready)
     .onChange(of: browser.ready) {
-      if browser.ready && browser.selectedPage == nil { addressFocused = true }
+        if browser.ready && browser.selectedPage == nil { focusAddress() }
+      }
+      .onChange(of: browser.focusRequest) { focusAddress() }
+      .onChange(of: browser.appearance.layout) {
+        railRevealed = false
+        showWorkspace = false
+        let wasEditing = showAddressOverlay || addressFocused
+        showAddressOverlay = wasEditing && browser.appearance.layout == .vertical
+        if wasEditing { Task { @MainActor in addressFocused = true } }
+        dismissAddressSuggestions()
+      }
+      .onChange(of: browser.appearance.autoHidesRail) { railRevealed = false }
+      .onChange(of: railRevealed) { if !railRevealed { keyboardRail = false } }
+      .onChange(of: browser.addressSubmission) {
+        showAddressOverlay = false
+        addressFocused = false
+        railRevealed = false
     }
-    .onChange(of: browser.focusRequest) { addressFocused = true }
-    .onChange(of: browser.addressSubmission) { addressFocused = false }
     .onChange(of: browser.findRequest) {
+        if showAddressOverlay { closeAddressOverlay() }
       showFind = true
       findFocused = true
     }
     .onChange(of: browser.selectedPage?.reader.view) { closeFind() }
     .onChange(of: browser.session.selectedID) {
+        showWorkspace = false
+        railRevealed = false
+        if browser.selectedPage != nil && showAddressOverlay { closeAddressOverlay() }
       closeFind()
       dismissAddressSuggestions()
     }
@@ -86,6 +155,10 @@ struct BrowserView: View {
       browser.addressIsFocused = addressFocused
       if !addressFocused { dismissAddressSuggestions() }
     }
+  }
+
+  var body: some View {
+    focusedWindow
     .sheet(item: $browser.libraryPanel) { panel in
       libraryView(panel)
     }
@@ -96,6 +169,8 @@ struct BrowserView: View {
     }
     .onChange(of: browser.profile.id) {
       showExtensions = false
+        showAddressOverlay = false
+        railRevealed = false
       dismissAddressSuggestions()
     }
     .onChange(of: browser.isPrivateSelection) {
@@ -132,8 +207,14 @@ struct BrowserView: View {
 
   private var browserContent: some View {
     VStack(spacing: 0) {
-      navigationBar
-      if !addressMatches.isEmpty { addressMatchList }
+      if browser.appearance.layout == .horizontal { horizontalTabs }
+      if browser.appearance.layout != .vertical {
+        navigationBar
+        if !addressMatches.isEmpty { addressMatchList }
+        if browser.appearance.showsBookmarks && !browser.isPrivateSelection {
+          WorkspaceBookmarks(browser: browser, inRail: false)
+        }
+      }
       if showFind { findBar }
       if let warning = browser.sessionWarning {
         Text(warning).padding(6).accessibilityIdentifier("session-warning")
@@ -243,6 +324,19 @@ struct BrowserView: View {
   private var sidebar: some View {
     let space = browser.session.selectedSpace
     return VStack(alignment: .leading, spacing: 10) {
+      if browser.appearance.autoHidesRail && railRevealed {
+        Button("Hide Tab Rail", systemImage: "sidebar.leading", action: dismissRail)
+          .accessibilityIdentifier("hide-rail")
+          .focused($railFocused)
+          .accessibilityFocused($accessibleRailFocused)
+          .onAppear {
+            if keyboardRail {
+              railFocused = true
+              accessibleRailFocused = true
+            }
+          }
+      }
+      if browser.appearance.layout == .vertical { railNavigation }
       Menu {
         ForEach(browser.profiles) { profile in
           Button {
@@ -288,6 +382,12 @@ struct BrowserView: View {
       }
       ScrollView {
         VStack(alignment: .leading, spacing: 6) {
+          if browser.appearance.layout == .vertical && browser.appearance.showsBookmarks
+            && !browser.isPrivateSelection
+          {
+            WorkspaceBookmarks(browser: browser, inRail: true)
+            Divider()
+          }
           HStack {
             Text("Pinned").font(.caption).foregroundStyle(.secondary)
               .accessibilityAddTraits(.isHeader)
@@ -331,6 +431,7 @@ struct BrowserView: View {
     .padding(10)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(.regularMaterial)
+    .onExitCommand { if railRevealed { dismissRail() } }
     .disabled(!browser.ready)
     .onChange(
       of: SidebarSelection(tabID: space.selectedID, groupPath: selectedGroupPath(in: space)),
@@ -593,76 +694,184 @@ struct BrowserView: View {
     _ = destination.map(browser.submitAddressSuggestion) ?? browser.submitAddress()
   }
 
+  private func revealRail() {
+    keyboardRail = true
+    railRevealed = true
+    railFocused = true
+    accessibleRailFocused = true
+  }
+
+  private func dismissRail() {
+    railRevealed = false
+    keyboardRail = false
+    if let page = browser.selectedPage?.displayedView {
+      page.window?.makeFirstResponder(page)
+    }
+  }
+
+  private func focusAddress() {
+    if browser.appearance.layout == .vertical { showAddressOverlay = true }
+    addressFocused = true
+  }
+
+  private func closeAddressOverlay() {
+    showAddressOverlay = false
+    addressFocused = false
+    dismissAddressSuggestions()
+    browser.addressText = browser.status.committedURL?.absoluteString ?? ""
+    if let page = browser.selectedPage?.displayedView {
+      page.window?.makeFirstResponder(page)
+    }
+  }
+
+  private var horizontalTabs: some View {
+    let space = browser.session.selectedSpace
+    return HStack(spacing: 4) {
+      control("Workspace", image: "sidebar.left", id: "open-workspace") { showWorkspace.toggle() }
+        .popover(isPresented: $showWorkspace) { sidebar.frame(width: 250, height: 440) }
+      ScrollViewReader { proxy in
+        ScrollView(.horizontal) {
+          HStack(spacing: 2) {
+            ForEach(space.tabs) { tab in
+              tabButton(tab, in: space).frame(maxWidth: 180).id(tab.id)
+            }
+          }
+        }
+        .scrollIndicators(.hidden)
+        .onChange(of: space.selectedID, initial: true) { _, id in
+          if let id { proxy.scrollTo(id) }
+        }
+      }
+      control("New Tab", image: "plus", id: "new-tab", action: browser.openTab)
+    }
+    .padding(.horizontal, 6).padding(.vertical, 4)
+    .accessibilityElement(children: .contain).accessibilityIdentifier("horizontal-tabs")
+  }
+
+  private var railNavigation: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 4) {
+        navigationButtons
+        control("Home", image: "house", id: "go-home", action: browser.goHome)
+        Spacer(minLength: 0)
+        privateBadge
+      }
+      Button(action: focusAddress) {
+        HStack {
+          Image(systemName: "magnifyingglass")
+          Text(browser.status.committedURL?.host ?? "Address or search").lineLimit(1)
+          Spacer(minLength: 0)
+        }
+      }
+      .accessibilityIdentifier("compact-address")
+      originLabel
+      ScrollView(.horizontal) {
+        HStack(spacing: 4) { pageTools }
+      }.scrollIndicators(.hidden)
+      Divider()
+    }
+  }
+
+  @ViewBuilder private var privateBadge: some View {
+    if browser.isPrivateSelection {
+      Label("Private", systemImage: "eye.slash")
+        .font(.caption)
+        .accessibilityIdentifier("private-browsing")
+    }
+  }
+
+  @ViewBuilder private var navigationButtons: some View {
+    control("Back", image: "chevron.left", id: "go-back", action: browser.goBack)
+      .disabled(browser.selectedPage?.webView.canGoBack != true)
+    control("Forward", image: "chevron.right", id: "go-forward", action: browser.goForward)
+      .disabled(browser.selectedPage?.webView.canGoForward != true)
+    if browser.status.isLoading {
+      control("Stop Loading", image: "xmark", id: "stop-loading", action: browser.stop)
+    } else {
+      control("Reload", image: "arrow.clockwise", id: "reload", action: browser.reload)
+    }
+  }
+
+  @ViewBuilder private var pageTools: some View {
+    control(
+      browser.selectedPage?.reader.view == nil ? "Show Reader" : "Hide Reader",
+      image: browser.selectedPage?.reader.view == nil ? "doc.plaintext" : "doc.plaintext.fill",
+      id: "toggle-reader", action: browser.toggleReader
+    )
+    .disabled(!browser.canToggleReader)
+    control("Close Tab", image: "xmark.square", id: "close-tab", action: browser.closeSelected)
+      .disabled(!browser.ready)
+    control("Downloads", image: "arrow.down.circle", id: "downloads") { showDownloads.toggle() }
+      .popover(isPresented: $showDownloads) { downloadList }
+    if let extensions = browser.extensions, !browser.isPrivateSelection {
+      ForEach(extensions.items.filter { $0.enabled && extensions.hasAction($0.id) }.prefix(3)) {
+        item in
+        ExtensionActionButton(item: item, extensions: extensions, compact: true)
+          .frame(width: 27, height: 24)
+      }
+      control("Manage Extensions", image: "puzzlepiece.extension", id: "manage-extensions") {
+        showExtensions = true
+      }
+    }
+  }
+
+  private var originLabel: some View {
+    Text(browser.origin)
+      .font(.caption.monospaced())
+      .foregroundStyle(.secondary)
+      .lineLimit(1)
+      .truncationMode(.middle)
+      .accessibilityLabel("Committed origin: \(browser.origin)")
+      .accessibilityIdentifier("committed-origin")
+  }
+
+  private var addressField: some View {
+    TextField(
+      "Address or search",
+      text: Binding(
+        get: { browser.addressText },
+        set: {
+          browser.addressText = $0
+          highlightedAddress = nil
+          suggestingAddresses = true
+        })
+    )
+    .focused($addressFocused)
+    .accessibilityIdentifier("address")
+    .disabled(!browser.ready)
+    .background {
+      if showAddressOverlay || !addressMatches.isEmpty {
+        AddressSuggestionKeys { key in
+          switch key {
+          case .next:
+            guard !addressMatches.isEmpty else { return false }
+            stepAddressSuggestion(1)
+          case .previous:
+            guard !addressMatches.isEmpty else { return false }
+            stepAddressSuggestion(-1)
+          case .dismiss:
+            if showAddressOverlay { closeAddressOverlay() } else { dismissAddressSuggestions() }
+          case .accept:
+            guard let highlightedAddress else { return false }
+            commitAddress(highlightedAddress)
+            }
+          return true
+          }
+        .accessibilityHidden(true)
+        }
+      }
+    .onSubmit { commitAddress(highlightedAddress) }
+  }
+
   private var navigationBar: some View {
     VStack(alignment: .leading, spacing: 3) {
       HStack(spacing: 6) {
-        if browser.isPrivateSelection {
-          Label("Private", systemImage: "eye.slash")
-            .font(.caption)
-            .accessibilityIdentifier("private-browsing")
-        }
-        control("Back", image: "chevron.left", id: "go-back", action: browser.goBack)
-          .disabled(browser.selectedPage?.webView.canGoBack != true)
-        control("Forward", image: "chevron.right", id: "go-forward", action: browser.goForward)
-          .disabled(browser.selectedPage?.webView.canGoForward != true)
-        if browser.status.isLoading {
-          control("Stop Loading", image: "xmark", id: "stop-loading", action: browser.stop)
-        } else {
-          control("Reload", image: "arrow.clockwise", id: "reload", action: browser.reload)
-        }
-        TextField("Address or search", text: Binding(
-          get: { browser.addressText },
-          set: {
-            browser.addressText = $0
-            highlightedAddress = nil
-            suggestingAddresses = true
-          }))
-          .focused($addressFocused)
-          .accessibilityIdentifier("address")
-          .disabled(!browser.ready)
-          .background {
-            if !addressMatches.isEmpty {
-              AddressSuggestionKeys { key in
-                switch key {
-                case .next: stepAddressSuggestion(1)
-                case .previous: stepAddressSuggestion(-1)
-                case .dismiss: dismissAddressSuggestions()
-                case .accept:
-                  guard let highlightedAddress else { return false }
-                  commitAddress(highlightedAddress)
-                }
-                return true
-              }
-              .accessibilityHidden(true)
-            }
-          }
-          .onSubmit { commitAddress(highlightedAddress) }
-        control(browser.selectedPage?.reader.view == nil ? "Show Reader" : "Hide Reader",
-                image: browser.selectedPage?.reader.view == nil ? "doc.plaintext" : "doc.plaintext.fill",
-                id: "toggle-reader", action: browser.toggleReader)
-          .disabled(!browser.canToggleReader)
-        control("Close Tab", image: "xmark.square", id: "close-tab", action: browser.closeSelected)
-          .disabled(!browser.ready)
-        control("Downloads", image: "arrow.down.circle", id: "downloads") { showDownloads.toggle() }
-          .popover(isPresented: $showDownloads) { downloadList }
-        if let extensions = browser.extensions, !browser.isPrivateSelection {
-          ForEach(extensions.items.filter { $0.enabled && extensions.hasAction($0.id) }.prefix(3)) {
-            item in
-            ExtensionActionButton(item: item, extensions: extensions, compact: true)
-              .frame(width: 27, height: 24)
-          }
-          control("Manage Extensions", image: "puzzlepiece.extension", id: "manage-extensions") {
-            showExtensions = true
-          }
-        }
+        privateBadge
+        navigationButtons
+        addressField
+        pageTools
       }
-      Text(browser.origin)
-        .font(.caption.monospaced())
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-        .truncationMode(.middle)
-        .accessibilityLabel("Committed origin: \(browser.origin)")
-        .accessibilityIdentifier("committed-origin")
+      originLabel
     }
     .padding(6)
   }

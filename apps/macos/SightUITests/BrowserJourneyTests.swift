@@ -8,6 +8,61 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testLayoutSwitchesKeepTheTabAndFullVerticalAddressIsExplicit() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+    func chooseLayout(_ name: String) {
+      app.menuBars.menuBarItems["View"].click()
+      app.menuItems["Browser Layout"].hover()
+      app.menuItems[name].click()
+    }
+    visit(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+    app.typeKey("d", modifierFlags: .command)
+    let bookmark = app.buttons["bookmark-link"].firstMatch
+    XCTAssertTrue(bookmark.waitForExistence(timeout: 5))
+    app.typeKey("d", modifierFlags: [.command, .shift])
+    XCTAssertTrue(bookmark.waitForNonExistence(timeout: 5))
+    app.typeKey("d", modifierFlags: [.command, .shift])
+    chooseLayout("Horizontal")
+    XCTAssertTrue(app.buttons["open-workspace"].waitForExistence(timeout: 5))
+    XCTAssertTrue(bookmark.exists)
+    assertTab("First Fixture", at: 0, in: app)
+    chooseLayout("Full Vertical")
+    let compact = app.buttons["compact-address"]
+    XCTAssertTrue(compact.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.textFields["address"].exists)
+    app.typeKey("l", modifierFlags: .command)
+    let address = app.textFields["address"]
+    XCTAssertTrue(address.waitForExistence(timeout: 5))
+    address.typeKey("a", modifierFlags: .command)
+    address.typeText(second)
+    address.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(address.waitForNonExistence(timeout: 5))
+    assertTab("First Fixture", at: 0, in: app)
+    compact.click()
+    assertAddress(first, in: app)
+    app.buttons["close-address-overlay"].click()
+    app.typeKey("b", modifierFlags: .command)
+    let reveal = app.buttons["reveal-rail"]
+    XCTAssertTrue(reveal.waitForExistence(timeout: 5))
+    app.typeKey("l", modifierFlags: .command)
+    XCTAssertTrue(address.waitForExistence(timeout: 5))
+    address.typeKey(.escape, modifierFlags: [])
+    app.typeKey("b", modifierFlags: .command)
+    XCTAssertTrue(compact.waitForExistence(timeout: 5))
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    app.launch()
+    XCTAssertTrue(compact.waitForExistence(timeout: 8))
+    assertTab("First Fixture", at: 0, in: app)
+  }
+
   func testReaderShortcutReturnsToTheSourceAndKeepsItsAddress() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

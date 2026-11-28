@@ -18,6 +18,11 @@ enum SidebarWidth {
 
 /// Keeps the saved preference independent of temporary window constraints.
 struct WorkspaceSplitView<Sidebar: View, Content: View>: View {
+  let hasRail: Bool
+  let autoHide: Bool
+  @Binding var revealed: Bool
+  let keepsKeyboardFocus: Bool
+  let revealWithKeyboard: () -> Void
   @ViewBuilder let sidebar: Sidebar
   @ViewBuilder let content: Content
   @AppStorage("workspace-sidebar-width") private var preferredWidth = Double(SidebarWidth.standard)
@@ -28,15 +33,37 @@ struct WorkspaceSplitView<Sidebar: View, Content: View>: View {
       let limits = SidebarWidth.limits(in: geometry.size.width)
       let base = SidebarWidth.fit(preferredWidth, to: limits)
       let width = SidebarWidth.fit(draggingWidth ?? base, to: limits)
-      HStack(spacing: 0) {
-        sidebar.frame(width: width)
-        ResizeHandle(width: width, limits: limits) { proposed, commit in
-          let fitted = SidebarWidth.fit(proposed, to: limits)
-          draggingWidth = commit ? nil : fitted
-          if commit && fitted != base { preferredWidth = fitted }
+      ZStack(alignment: .leading) {
+        content
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .padding(.leading, hasRail && !autoHide ? width + SidebarWidth.handle : 0)
+        if hasRail {
+          if !autoHide || revealed {
+            HStack(spacing: 0) {
+              sidebar.frame(width: width)
+              ResizeHandle(width: width, limits: limits) { proposed, commit in
+                let fitted = SidebarWidth.fit(proposed, to: limits)
+                draggingWidth = commit ? nil : fitted
+                if commit && fitted != base { preferredWidth = fitted }
+              }
+              .frame(width: SidebarWidth.handle)
+            }
+            .background(.background)
+            .onHover { inside in
+              if autoHide && !inside && !keepsKeyboardFocus { revealed = false }
+            }
+          } else {
+            Button(action: revealWithKeyboard) {
+              Rectangle().fill(.clear).frame(width: SidebarWidth.handle)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Reveal Tab Rail")
+            .accessibilityLabel("Reveal Tab Rail")
+            .accessibilityIdentifier("reveal-rail")
+            .onHover { if $0 { revealed = true } }
+          }
         }
-        .frame(width: SidebarWidth.handle)
-        content.frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
   }

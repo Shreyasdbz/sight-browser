@@ -39,6 +39,55 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testLayoutPreferencesSurviveRestartAndPreserveWorkspaceState() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let suite = "Sight.LayoutTest." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await browser.start()
+    XCTAssertEqual(browser.appearance.layout, .mixed)
+    XCTAssertTrue(browser.appearance.showsBookmarks)
+    XCTAssertFalse(browser.appearance.autoHidesRail)
+    browser.addressText = "http://127.0.0.1:8765/article.html"
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.canToggleReader }
+    XCTAssertTrue(loaded)
+    browser.toggleSelectedPin()
+    let selected = try XCTUnwrap(browser.session.selectedID)
+    let space = browser.session.selectedSpace.id
+    let original = try XCTUnwrap(browser.selectedPage)
+    for layout in BrowserLayout.allCases {
+      browser.appearance.layout = layout
+      XCTAssertEqual(browser.session.selectedID, selected)
+      XCTAssertEqual(browser.session.selectedSpace.id, space)
+      XCTAssertNotNil(browser.session.tab(selected)?.pin)
+      XCTAssertTrue(browser.selectedPage === original)
+    }
+    browser.appearance.showsBookmarks = false
+    browser.appearance.autoHidesRail = true
+    browser.appearance.expandsBookmarks = false
+    await browser.flush()
+    let reopened = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await reopened.start()
+    XCTAssertEqual(reopened.appearance.layout, .vertical)
+    XCTAssertFalse(reopened.appearance.showsBookmarks)
+    XCTAssertFalse(reopened.appearance.expandsBookmarks)
+    XCTAssertTrue(reopened.appearance.autoHidesRail)
+    XCTAssertEqual(reopened.session.selectedID, selected)
+    XCTAssertEqual(reopened.session.selectedSpace.id, space)
+    reopened.openPrivateTab()
+    let blank = reopened.session.selectedID
+    reopened.goHome()
+    XCTAssertTrue(reopened.isPrivateSelection)
+    XCTAssertEqual(reopened.session.selectedID, blank)
+    defaults.set("unknown-layout", forKey: "browser-layout")
+    XCTAssertEqual(BrowserAppearance(defaults: defaults).layout, .mixed)
+    await reopened.flush()
+  }
+
+  @MainActor
   func testReaderKeepsOriginalPageAndNavigationInRegularAndPrivateTabs() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

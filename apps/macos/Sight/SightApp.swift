@@ -17,6 +17,8 @@ struct SightApp: App {
     }
     .defaultSize(width: 1000, height: 680)
     .commands { BrowserCommands(browser: delegate.browser) }
+
+    Settings { BrowserAppearanceSettings(appearance: delegate.browser.appearance) }
   }
 }
 
@@ -118,6 +120,29 @@ private struct BrowserCommands: Commands {
       Button("Find in Page", action: browser.requestFind)
         .keyboardShortcut("f", modifiers: .command)
         .disabled(browser.selectedPage == nil)
+    }
+    CommandGroup(after: .toolbar) {
+      Menu("Browser Layout") {
+        ForEach(BrowserLayout.allCases) { layout in
+          Button {
+            browser.appearance.layout = layout
+          } label: {
+            if layout == browser.appearance.layout {
+              Label(layout.title, systemImage: "checkmark")
+            } else {
+              Text(layout.title)
+            }
+          }
+        }
+      }
+      Button(browser.appearance.showsBookmarks ? "Hide Bookmarks Bar" : "Show Bookmarks Bar") {
+        browser.appearance.showsBookmarks.toggle()
+      }.keyboardShortcut("d", modifiers: [.command, .shift])
+      Button(browser.appearance.autoHidesRail ? "Keep Tab Rail Visible" : "Auto-Hide Tab Rail") {
+        browser.appearance.autoHidesRail.toggle()
+      }
+      .keyboardShortcut("b", modifiers: .command)
+      .disabled(browser.appearance.layout == .horizontal)
     }
     CommandMenu("Library") {
       Button("History") { browser.showLibrary(.history) }

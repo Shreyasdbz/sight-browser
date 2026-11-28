@@ -31,6 +31,7 @@ final class BrowserController {
   private static let signposter = OSSignposter(
     subsystem: "com.sightbrowser.Sight", category: "Session")
   private let sessionDirectory: URL
+  let appearance: BrowserAppearance
   let profileDefaults: UserDefaults
   private let defaultStore: SessionStore
   private var store: SessionStore
@@ -77,6 +78,7 @@ final class BrowserController {
     let defaults = profileDefaults ?? Self.defaultProfilePreferences(directory: directory)
     self.sessionDirectory = directory
     self.profileDefaults = defaults
+    appearance = BrowserAppearance(defaults: defaults)
     let defaultStore = store ?? SessionStore(directory: directory)
     self.defaultStore = defaultStore
     self.store = defaultStore
@@ -274,6 +276,18 @@ final class BrowserController {
     session.select(id)
     revealSelection()
     if !tab.isPrivate { save() }
+  }
+
+  func goHome() {
+    guard ready else { return }
+    if let home = session.selectedSpace.tabs.first(where: {
+      $0.url == nil && $0.pin == nil && $0.isPrivate == isPrivateSelection && pages[$0.id] == nil
+    }) {
+      selectTab(home.id)
+      focusAddress()
+    } else {
+      openTab()
+    }
   }
 
   func focusAddress() { focusRequest += 1 }

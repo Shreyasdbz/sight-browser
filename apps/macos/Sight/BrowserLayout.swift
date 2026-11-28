@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: MPL-2.0
+import SwiftUI
+
+enum BrowserLayout: String, CaseIterable, Identifiable {
+  case horizontal, mixed, vertical
+  var id: Self { self }
+  var title: String {
+    switch self {
+    case .horizontal: "Horizontal"
+    case .mixed: "Vertical Tabs"
+    case .vertical: "Full Vertical"
+    }
+  }
+}
+
+/// App-wide chrome preferences. Workspace exports and private tab state are independent.
+@MainActor
+@Observable
+final class BrowserAppearance {
+  private let defaults: UserDefaults
+  var layout: BrowserLayout {
+    didSet { defaults.set(layout.rawValue, forKey: "browser-layout") }
+  }
+  var showsBookmarks: Bool {
+    didSet { defaults.set(showsBookmarks, forKey: "shows-bookmark-bar") }
+  }
+  var autoHidesRail: Bool {
+    didSet { defaults.set(autoHidesRail, forKey: "auto-hide-tab-rail") }
+  }
+  var expandsBookmarks: Bool {
+    didSet { defaults.set(expandsBookmarks, forKey: "expand-rail-bookmarks") }
+  }
+
+  init(defaults: UserDefaults) {
+    self.defaults = defaults
+    layout = defaults.string(forKey: "browser-layout").flatMap(BrowserLayout.init) ?? .mixed
+    showsBookmarks = defaults.object(forKey: "shows-bookmark-bar") as? Bool ?? true
+    autoHidesRail = defaults.bool(forKey: "auto-hide-tab-rail")
+    expandsBookmarks = defaults.object(forKey: "expand-rail-bookmarks") as? Bool ?? true
+  }
+}
+
+struct BrowserAppearanceSettings: View {
+  @Bindable var appearance: BrowserAppearance
+
+  var body: some View {
+    Form {
+      Picker("Browser layout", selection: $appearance.layout) {
+        ForEach(BrowserLayout.allCases) { Text($0.title).tag($0) }
+      }
+      .accessibilityIdentifier("layout-picker")
+      Toggle("Show bookmarks", isOn: $appearance.showsBookmarks)
+      Toggle("Automatically hide the tab rail", isOn: $appearance.autoHidesRail)
+        .disabled(appearance.layout == .horizontal)
+    }
+    .formStyle(.grouped)
+    .frame(width: 380)
+  }
+}
+
+/// Presents the first shelf of saved bookmarks and provides access to the full library.
+struct WorkspaceBookmarks: View {
+  let browser: BrowserController
+  let inRail: Bool
+  private let shelfLimit = 40
+
+  var body: some View {
+    if inRail {
+      DisclosureGroup(
+        "Bookmarks",
+        isExpanded: Binding(
+          get: { browser.appearance.expandsBookmarks },
+          set: { browser.appearance.expandsBookmarks = $0 }
+        )
+      ) { links }
+      .accessibilityIdentifier("rail-bookmarks")
+    } else {
+      HStack(spacing: 6) {
+        Button {
+          browser.showLibrary(.bookmarks)
+        } label: {
+          Image(systemName: "book")
+        }
+        .accessibilityLabel("Open Bookmarks").help("Open Bookmarks")
+        .accessibilityIdentifier("open-bookmarks")
+        ScrollView(.horizontal) {
+          HStack(spacing: 10) { links }
+        }
+        .scrollIndicators(.hidden)
+      }
+      .padding(.horizontal, 8).padding(.bottom, 4)
+      .accessibilityElement(children: .contain).accessibilityIdentifier("bookmark-bar")
+    }
+  }
+
+  @ViewBuilder private var links: some View {
+    ForEach(browser.library.bookmarks.prefix(shelfLimit)) { entry in
+      Button(entry.title ?? entry.url.host ?? entry.url.absoluteString) {
+        browser.openLibraryPage(entry)
+      }
+      .buttonStyle(.plain).lineLimit(1).help(entry.url.absoluteString)
+      .accessibilityIdentifier("bookmark-link")
+    }
+    if browser.library.bookmarks.count > shelfLimit {
+      Button("All Bookmarks…") { browser.showLibrary(.bookmarks) }
+        .accessibilityIdentifier("bookmark-overflow")
+    }
+  }
+}
