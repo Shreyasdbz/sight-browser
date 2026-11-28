@@ -21,6 +21,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     var packageID: UUID?
     var previous: Package?
     var grantedCapabilities: [String]?
+    var packageVersion: String?
 
     fileprivate var grantsActiveTab: Bool {
       (grantedCapabilities ?? permissions).contains("activeTab")
@@ -34,6 +35,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     let requestedHosts: [String]
     let keyHash: Data
     let packageID: UUID?
+    let packageVersion: String?
 
     init?(_ item: Item) {
       guard let keyHash = item.keyHash else { return nil }
@@ -43,6 +45,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
       requestedHosts = item.requestedHosts
       self.keyHash = keyHash
       packageID = item.packageID
+      packageVersion = item.packageVersion
     }
   }
 
@@ -113,13 +116,20 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
             let url = URL(string: "https://chromewebstore.google.com/detail/\(item.id)"),
             ChromeWebStoreListing(url: url)?.id == item.id
           else { throw Failure.unsupportedManifest }
-          if item.keyHash == nil, let manifest = try? manifest(at: resources(for: item)),
-            let key = manifest.key,
-            let hash = VerifiedCRX.developerKeyHash(manifestKey: key, extensionID: item.id)
+          if item.packageVersion == nil || item.keyHash == nil,
+            let manifest = try? manifest(at: resources(for: item))
           {
-            item.keyHash = hash
-            do { try write(item, to: child) } catch {
-              self.error = "Sight could not save this extension’s developer key."
+            let keyHash =
+              item.keyHash
+              ?? manifest.key.flatMap {
+                VerifiedCRX.developerKeyHash(manifestKey: $0, extensionID: item.id)
+              }
+            if item.packageVersion == nil || keyHash != item.keyHash {
+              item.packageVersion = item.packageVersion ?? manifest.version
+              item.keyHash = keyHash
+              do { try write(item, to: child) } catch {
+                self.error = "Sight could not save this extension’s package details."
+              }
             }
           }
           prunePackages(for: item)
@@ -309,9 +319,10 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
       var replacement = Item(
         id: id, name: previous.name, version: previous.version, permissions: previous.permissions,
         requestedHosts: previous.requestedHosts, developer: false, keyHash: previous.keyHash,
-        packageID: previous.packageID)
+        packageID: previous.packageID, packageVersion: previous.packageVersion)
       let webExtension = try await readInstalled(replacement)
       guard running, browser?.isPrivateSelection == false else { return }
+      if replacement.packageVersion == nil { replacement.packageVersion = webExtension.version }
       let currentGrants = current.grantedCapabilities ?? current.permissions
       replacement.grantedCapabilities = previous.permissions.filter(currentGrants.contains)
       replacement.sites = retainedSites(from: current, for: replacement, in: webExtension)
@@ -723,13 +734,14 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   private func inspect(_ resources: URL, id: String, staging: URL?) async throws -> Review {
     let webExtension = try await WKWebExtension(resourceBaseURL: resources)
     guard webExtension.manifestVersion == 3,
-      let name = webExtension.displayName, let version = webExtension.displayVersion
+      let name = webExtension.displayName, let version = webExtension.displayVersion,
+      let packageVersion = webExtension.version
     else { throw Failure.unsupportedManifest }
     let permissions = webExtension.requestedPermissions.map(\.rawValue).sorted()
     let hosts = requestedHosts(webExtension)
     let item = Item(
       id: id, name: name, version: version, permissions: permissions,
-      requestedHosts: hosts, developer: staging == nil)
+      requestedHosts: hosts, developer: staging == nil, packageVersion: packageVersion)
     return Review(item: item, hosts: hosts, webExtension: webExtension, directory: staging)
   }
 
@@ -806,6 +818,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   private func load(_ item: Item, using webExtension: WKWebExtension) throws {
     guard running, contexts[item.id] == nil, webExtension.manifestVersion == 3,
       webExtension.displayVersion == item.version,
+      webExtension.version == item.packageVersion,
       webExtension.requestedPermissions.map(\.rawValue).sorted() == item.permissions,
       requestedHosts(webExtension) == item.requestedHosts
     else { throw Failure.unsupportedManifest }

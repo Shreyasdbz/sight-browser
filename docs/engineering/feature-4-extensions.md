@@ -19,6 +19,8 @@ In a disposable regular profile with a known-good older Store build, record the 
 
 On an arm64 MacBook Pro running macOS 27.2.1 (26B131) with Xcode 27.2 (27B52), all 34 native unit tests and 41 SightCore tests passed with the app and test sources at `e8fcb5d`. The native tests exercised signed fixture upgrades through two versions, rollback, interruption, review cancellation, profile switching, failed persistence and path-limited grant denial. The unsigned UI runner exited before connecting. macOS also rejected the ad hoc runner signature, and the host had no valid code-signing identity. The six UI journeys, live vendor update and rollback, and exact macOS 15.4 verification still need evidence.
 
+The review follow-up passed all 42 SightCore tests and both native updater tests on the same arm64 macOS 27.2.1 host. Two fixture releases share the display name `Stable`; the manager recovers numeric package version `2.0` from a legacy record and shows `1.0` after rollback. Portable fixtures independently exercise removal of match exclusions and globs on an already-declared host.
+
 ## First-party runtime fixture
 
 On Apple silicon, start the [loopback fixture server](../../tools/serve-browser-fixtures.py) from the repository root in a separate terminal:

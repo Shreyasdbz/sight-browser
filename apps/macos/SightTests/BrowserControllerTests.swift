@@ -81,11 +81,11 @@ final class BrowserControllerTests: XCTestCase {
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: [
           "manifest_version": 3, "name": "Scoped fixture", "version": version,
-          "description": "Synthetic fixture", "host_permissions": hosts,
+          "description": "Synthetic fixture", "version_name": "Stable", "host_permissions": hosts,
           "permissions": ["activeTab"],
         ]).write(to: resources.appendingPathComponent("manifest.json"))
         return ExtensionManager.Item(
-          id: id, name: "Scoped fixture", version: version, permissions: ["activeTab"],
+          id: id, name: "Scoped fixture", version: "Stable", permissions: ["activeTab"],
           requestedHosts: hosts.sorted(), developer: false, keyHash: keyHash, packageID: packageID)
       }
 
@@ -118,6 +118,7 @@ final class BrowserControllerTests: XCTestCase {
       XCTAssertTrue(
         try XCTUnwrap(manager.controller.extensionContexts.first).hasAccess(to: excluded))
 
+      XCTAssertEqual(manager.items.first?.packageVersion, "2.0")
       let scopedURL = try XCTUnwrap(URL(string: "\(expanded)/after/item"))
       XCTAssertFalse(manager.canAllow(id, on: scopedURL))
       XCTAssertFalse(manager.siteIsAllowed(current, on: scopedURL))
@@ -127,7 +128,8 @@ final class BrowserControllerTests: XCTestCase {
       await manager.rollBack(id)
 
       let restored = try XCTUnwrap(manager.items.first)
-      XCTAssertEqual(restored.version, "1.0")
+      XCTAssertEqual(restored.packageVersion, "1.0")
+      XCTAssertEqual(restored.version, "Stable")
       XCTAssertEqual(restored.sites, [common])
       let context = try XCTUnwrap(manager.controller.extensionContexts.first)
       XCTAssertEqual(
@@ -233,8 +235,8 @@ final class BrowserControllerTests: XCTestCase {
         try VerifiedCRX(data: updateBytes, listing: listing, developerKeyHash: pin)
       }
       await manager.approve()
-      XCTAssertEqual(manager.items.first?.version, "2.0")
-      XCTAssertEqual(manager.items.first?.previous?.version, "1.0")
+      XCTAssertEqual(manager.items.first?.packageVersion, "2.0")
+      XCTAssertEqual(manager.items.first?.previous?.packageVersion, "1.0")
       await manager.checkForUpdate(id) { listing, pin in
         try VerifiedCRX(data: updateBytes, listing: listing, developerKeyHash: pin)
       }
@@ -265,7 +267,7 @@ final class BrowserControllerTests: XCTestCase {
       XCTAssertEqual(restored.items.first?.version, "2.0")
       XCTAssertNil(restored.items.first?.previous)
       let reverted = try XCTUnwrap(restored.controller.extensionContexts.first)
-      XCTAssertEqual(reverted.webExtension.displayVersion, "2.0")
+      XCTAssertEqual(reverted.webExtension.version, "2.0")
       XCTAssertTrue(reverted.grantedPermissions.isEmpty)
 
       await browser.createProfile("Re-enrollment fixture")

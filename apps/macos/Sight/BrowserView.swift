@@ -657,7 +657,7 @@ private struct ExtensionManagementView: View {
         review.replacingVersion == nil ? "Review Extension Permissions" : "Review Extension Update"
       )
       .font(.headline)
-      Text(verbatim: "\(review.item.name) — \(review.item.version)")
+      Text(verbatim: "\(review.item.name) — \(review.item.packageVersion ?? "Unknown version")")
       if let current = review.replacingVersion, let offered = review.offeredVersion {
         Text(verbatim: "\(current) → \(offered)")
       }
@@ -711,7 +711,7 @@ private struct ExtensionManagementView: View {
 
   private func installed(_ item: ExtensionManager.Item) -> some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text(verbatim: "\(item.name) — \(item.version)")
+      Text(verbatim: "\(item.name) — \(item.packageVersion ?? "Unknown version")")
       if item.developer { Text("Unpacked · session only").foregroundStyle(.secondary) }
       HStack {
         Button(item.enabled ? "Disable" : "Enable") {
@@ -723,9 +723,11 @@ private struct ExtensionManagementView: View {
             task = Task { await extensions.checkForUpdate(item.id) }
           }
           .disabled(extensions.isCheckingUpdate)
-          if item.previous != nil {
-            Button("Roll Back") { Task { await extensions.rollBack(item.id) } }
-              .disabled(extensions.isCheckingUpdate)
+          if let previous = item.previous {
+            Button(previous.packageVersion.map { "Roll Back to \($0)" } ?? "Roll Back") {
+              Task { await extensions.rollBack(item.id) }
+            }
+            .disabled(extensions.isCheckingUpdate)
           }
         }
         if item.enabled && extensions.hasAction(item.id) {
@@ -741,7 +743,7 @@ private struct ExtensionManagementView: View {
         }
         .disabled(!allowed && browser.status.isLoading)
         Text(
-          "Applies to this scheme and hostname on any port, within requested paths if specified. Reload to clear existing page changes."
+          "Applies to all paths and ports on this scheme and hostname. Reload to clear existing page changes."
         )
         .font(.caption)
       }

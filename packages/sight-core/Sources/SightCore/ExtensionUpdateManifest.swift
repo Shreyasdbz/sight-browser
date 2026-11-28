@@ -21,8 +21,61 @@ public struct ExtensionUpdateManifest: Decodable, Sendable {
     case contentScripts = "content_scripts"
   }
 
-  private struct ContentScript: Decodable, Sendable {
-    let matches: [String]?
+  private struct ContentScript: Decodable, Hashable, Sendable {
+    let js: Set<String>
+    let css: Set<String>
+    let matches: Set<String>
+    let excluded: Set<String>
+    let includeGlobs: Set<String>?
+    let excludeGlobs: Set<String>
+    let allFrames: Bool
+    let matchAboutBlank: Bool
+    let originFallback: Bool
+    let world: String
+
+    private enum CodingKeys: String, CodingKey {
+      case js, css, matches, world
+      case excluded = "exclude_matches"
+      case includeGlobs = "include_globs"
+      case excludeGlobs = "exclude_globs"
+      case allFrames = "all_frames"
+      case matchAboutBlank = "match_about_blank"
+      case originFallback = "match_origin_as_fallback"
+    }
+
+    init(from decoder: Decoder) throws {
+      let fields = try decoder.container(keyedBy: CodingKeys.self)
+      js = try fields.decodeIfPresent(Set<String>.self, forKey: .js) ?? []
+      css = try fields.decodeIfPresent(Set<String>.self, forKey: .css) ?? []
+      matches = try fields.decode(Set<String>.self, forKey: .matches)
+      excluded = try fields.decodeIfPresent(Set<String>.self, forKey: .excluded) ?? []
+      includeGlobs = try fields.decodeIfPresent(Set<String>.self, forKey: .includeGlobs)
+      excludeGlobs = try fields.decodeIfPresent(Set<String>.self, forKey: .excludeGlobs) ?? []
+      allFrames = try fields.decodeIfPresent(Bool.self, forKey: .allFrames) ?? false
+      matchAboutBlank = try fields.decodeIfPresent(Bool.self, forKey: .matchAboutBlank) ?? false
+      originFallback = try fields.decodeIfPresent(Bool.self, forKey: .originFallback) ?? false
+      world = try fields.decodeIfPresent(String.self, forKey: .world) ?? "ISOLATED"
+    }
+
+    var summary: String {
+      var lines = ["Content script scope: " + matches.sorted().joined(separator: ", ")]
+      if !excluded.isEmpty {
+        lines.append("Excluded matches: " + excluded.sorted().joined(separator: ", "))
+      }
+      if let includeGlobs {
+        lines.append("Included globs: " + includeGlobs.sorted().joined(separator: ", "))
+      }
+      if !excludeGlobs.isEmpty {
+        lines.append("Excluded globs: " + excludeGlobs.sorted().joined(separator: ", "))
+      }
+      if !js.isEmpty { lines.append("Scripts: " + js.sorted().joined(separator: ", ")) }
+      if !css.isEmpty { lines.append("Styles: " + css.sorted().joined(separator: ", ")) }
+      if allFrames { lines.append("Includes subframes") }
+      if matchAboutBlank { lines.append("Includes related blank frames") }
+      if originFallback { lines.append("Includes frames with a matching origin") }
+      if world != "ISOLATED" { lines.append("Execution world: " + world) }
+      return lines.joined(separator: "\n  ")
+    }
   }
 
   /// Compares Chrome's one-to-four unsigned numeric version fields, zero-padded on the right.
@@ -59,9 +112,9 @@ public struct ExtensionUpdateManifest: Decodable, Sendable {
     compare("Optional capability", optionalPermissions, installed.optionalPermissions)
     compare("Required host", hostPermissions, installed.hostPermissions)
     compare("Optional host", optionalHostPermissions, installed.optionalHostPermissions)
-    compare(
-      "Content script host", contentScripts?.flatMap { $0.matches ?? [] },
-      installed.contentScripts?.flatMap { $0.matches ?? [] })
+    // Keep each script's filters together. Flattening the matches hides removed exclusions.
+    let scopes = Set(contentScripts ?? []).subtracting(installed.contentScripts ?? [])
+    additions += scopes.map(\.summary).sorted()
     return additions
   }
 }
