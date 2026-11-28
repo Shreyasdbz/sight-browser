@@ -83,6 +83,62 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   var isUnavailableExtensionPage: Bool { isExtensionPage && extensionContext?.isLoaded != true }
   private var mediaConsentEpoch = 0
   private var mediaConsentPending = false
+  private(set) var paletteText: String?
+  private var paletteGeneration = UUID()
+  private var paletteResponseNavigation: WKNavigation?
+  private var paletteDocumentEligible = false
+
+  func invalidatePaletteText() {
+    paletteGeneration = UUID()
+    paletteText = nil
+  }
+
+  /// Index bounded main-frame prose only. Skip editable, hidden and embedded subtrees.
+  func capturePaletteText(for url: URL, updated: @escaping @MainActor () -> Void) {
+    guard canCapturePaletteText(for: url) else { return }
+    let generation = paletteGeneration
+    let script = """
+      (() => {
+        if (!document.body || document.designMode.toLowerCase() === 'on') return '';
+        const skip = 'head,input,textarea,select,button,form,script,style,noscript,iframe,object,embed,template,dialog:not([open]),[contenteditable],[role~=textbox i],[role~=searchbox i],[aria-hidden=true i],[hidden],[inert]';
+        let text = '', examined = 0;
+        function visit(node, depth) {
+          if (++examined > 4000 || depth > 64 || text.length >= 8192) return;
+          if (node.nodeType === Node.TEXT_NODE) {
+            const value = node.nodeValue.slice(0, 8192 - text.length).trim();
+            if (value) text += value + ' ';
+          } else if (node.nodeType === Node.ELEMENT_NODE && !node.matches(skip)) {
+            const style = getComputedStyle(node);
+            if (style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0'
+                || style.contentVisibility === 'hidden' || node.isContentEditable) return;
+            if (node.localName === 'details' && !node.open) {
+              for (let child = node.firstChild; child && ++examined < 4000; child = child.nextSibling) {
+                if (child.localName === 'summary') { visit(child, depth + 1); break; }
+              }
+              return;
+            }
+            for (let child = node.firstChild; child && examined < 4000 && text.length < 8192; child = child.nextSibling)
+              visit(child, depth + 1);
+          }
+        }
+        visit(document.documentElement, 0);
+        return text.trim();
+      })()
+      """
+    webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
+      guard let self, paletteGeneration == generation, canCapturePaletteText(for: url),
+        case .success(let value) = result, let text = value as? String
+      else { return }
+      paletteText = text
+      updated()
+    }
+  }
+
+  private func canCapturePaletteText(for url: URL) -> Bool {
+    paletteDocumentEligible && requested == nil && !isMainFrameProvisional
+      && webView.url == url && committedURL == url
+  }
+
   private(set) var committedURL: URL?
   private var phase = Phase.idle
   private var requested: Attempt?
@@ -148,6 +204,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     guard let navigation else { return false }
     retryTarget = nil
     reader.dismiss()
+    invalidatePaletteText()
     requested = Attempt(navigation: navigation, target: target, restoring: restoring)
     return true
   }
@@ -248,6 +305,15 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       guard isSelected() else { return .cancel }
       return .download
     }
+    // A WebKit finish also fires for rendered HTTP error pages and other formats.
+    // Bind approval to this main-frame navigation; a same-document URL keeps the response.
+    if case .provisional(let attempt) = phase, !isExtensionPage,
+      webView.configuration.websiteDataStore.isPersistent, WebOrigin(url) != nil,
+      (200..<300).contains(response.statusCode),
+      ["text/html", "application/xhtml+xml"].contains(response.mimeType?.lowercased() ?? "")
+    {
+      paletteResponseNavigation = attempt.navigation
+    }
     return .allow
   }
 
@@ -343,6 +409,8 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     if let stoppedNavigation, stoppedNavigation == navigation { return }
+    paletteResponseNavigation = nil
+    paletteDocumentEligible = false
     reader.dismiss()
     mediaConsentEpoch += 1
     let matched = requested.flatMap { $0.navigation == navigation ? $0 : nil }
@@ -369,6 +437,8 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       let url = webView.url, allowsPageURL(url)
     else { return }
     phase = .committed(navigation)
+    paletteDocumentEligible = navigation != nil && navigation == paletteResponseNavigation
+    paletteResponseNavigation = nil
     committedURL = url
     publish(.committed(url, webView.title, restoring: attempt.restoring))
   }
@@ -426,6 +496,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     mediaConsentEpoch += 1
     reader.dismiss()
     committedURL = nil
+    paletteDocumentEligible = false
     phase = .idle
     requested = nil
     stoppedNavigation = nil

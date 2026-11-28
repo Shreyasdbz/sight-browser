@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<meta charset="utf-8">
+<title>Shortcut fixture</title>
+<button type="button">Focus page</button>
+<p>Page shortcut count <output>0</output></p>
+<script>
+  const count = document.querySelector("output");
+  window.addEventListener("keydown", event => {
+    if (event.metaKey && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      count.textContent = String(Number(count.textContent) + 1);
+      document.title = "Page shortcut " + count.textContent;
+    }
+  });
+</script>

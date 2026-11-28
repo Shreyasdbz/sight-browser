@@ -42,6 +42,7 @@ final class BrowserAppearance {
 
 struct BrowserAppearanceSettings: View {
   @Bindable var appearance: BrowserAppearance
+  let browser: BrowserController
 
   var body: some View {
     Form {
@@ -52,6 +53,23 @@ struct BrowserAppearanceSettings: View {
       Toggle("Show bookmarks", isOn: $appearance.showsBookmarks)
       Toggle("Automatically hide the tab rail", isOn: $appearance.autoHidesRail)
         .disabled(appearance.layout == .horizontal)
+      Section("Command Palette") {
+        if let origin = browser.paletteOrigin {
+          Toggle("Let " + origin + " use ⌘K", isOn: Binding(
+            get: { browser.paletteExceptions.contains(origin) },
+            set: { browser.paletteShortcuts.setDisabled($0, origin: origin, isPrivate: browser.isPrivateSelection) }
+          ))
+        }
+        ForEach(browser.paletteExceptions.sorted(), id: \.self) { origin in
+          HStack {
+            Text(verbatim: origin).lineLimit(1)
+            Spacer()
+            Button("Remove") {
+              browser.paletteShortcuts.setDisabled(false, origin: origin, isPrivate: browser.isPrivateSelection)
+            }.accessibilityLabel("Remove shortcut exception for " + origin)
+          }
+        }
+      }
     }
     .formStyle(.grouped)
     .frame(width: 380)

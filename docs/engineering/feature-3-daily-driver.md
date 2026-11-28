@@ -9,6 +9,14 @@ Use an unsigned Apple silicon debug build and a fresh app state or disposable ma
 | Downloads | Authenticated loopback attachment, duplicate destination rejection, cancelled picker, write failure and private list teardown. | Use the actual destination sheet, cancel a slow transfer, test quarantine/metadata on the saved file and check that no file auto-opens. Transfers are session-only and cancel on profile switch. Private downloads explicitly saved to disk remain after private mode ends. |
 | Local library and utilities | History and bookmark separation, regular-only persistence, private guards, removal, WebKit text search, and zoom/reset. | Check Find focus and next/previous matching, bookmark add/open/remove, history deletion, and menu and sheet accessibility. Zoom is per realized page, not a stored site setting. |
 
+## Command palette and Reading List
+
+Press **Cmd+K** or choose **Browser → Command Palette…**. Type a tab title, site, address, words from a loaded page, a bookmark or an action. Use the arrow keys and Return to activate a result. Escape returns to the page. Choosing a tab switches to its Space. Choosing a bookmark opens it in a new tab. An address or web search goes through the same submission as the address field. **Cmd+L** opens that field directly.
+
+**Add Bookmark** and **Add to Reading List** save the selected regular page in the current profile. Find saved reading entries in **Library → Reading List**. In **Settings → Command Palette**, give the current site Cmd+K or remove a previous exception. The exception applies to the displayed origin, including a nondefault port. The Browser menu still opens the palette. Exceptions set in private tabs expire when the last private tab closes or the profile changes.
+
+Search spans the current profile’s Spaces. Dormant tabs contribute their saved titles and addresses. Loaded regular HTML pages can contribute a short excerpt of main-frame text captured after navigation. Form controls, editable regions, hidden subtrees and embedded frames are excluded. Excerpts and queries stay in memory. Private mode searches private tab titles and addresses and offers explicit address or web search. Typing a query does not send it to a search provider.
+
 ## Reading articles
 
 Choose **Browser → Show Reader**, click the document button beside the address field, or press **Cmd+Shift+R**. The address and origin remain visible. Reader uses the loaded page, retains headings and web links, and displays descriptive image text when available. Find, zoom and print target the reading view. Press the shortcut again or click **Hide Reader** to return to the same page and scroll position. Following a web link opens it in that tab.

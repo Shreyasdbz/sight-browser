@@ -79,14 +79,30 @@ struct BrowserView: View {
     } content: {
       browserContent
     }
-    .accessibilityHidden(showAddressOverlay)
-    .disabled(showAddressOverlay)
+    .accessibilityHidden(showAddressOverlay || browser.palette != nil)
+    .disabled(showAddressOverlay || browser.palette != nil)
     .navigationTitle(browser.isPrivateSelection ? "Sight — Private" : "Sight")
     .navigationSubtitle(
       browser.appearance.layout == .vertical && browser.appearance.autoHidesRail
         ? browser.origin : ""
     )
-    .overlay(alignment: .top) { addressOverlay }
+    .background {
+      WindowKeyMonitor { event, _ in
+        guard event.charactersIgnoringModifiers?.lowercased() == "k",
+          event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+          browser.ready, browser.libraryPanel == nil, !browser.siteUsesPaletteKey
+        else { return false }
+        if !event.isARepeat { browser.togglePalette() }
+        return true
+      }.accessibilityHidden(true)
+    }
+    .overlay(alignment: .top) {
+      if let palette = browser.palette {
+        CommandPaletteView(palette: palette) {
+          browser.dismissPalette(restoringFocus: true)
+        }
+      } else { addressOverlay }
+    }
   }
 
   @ViewBuilder private var addressOverlay: some View {
@@ -127,6 +143,14 @@ struct BrowserView: View {
       .disabled(!browser.ready)
       .onChange(of: browser.ready) {
         if browser.ready && browser.selectedPage == nil { focusAddress() }
+      }
+      .onChange(of: browser.palette != nil) {
+        if browser.palette != nil {
+          showAddressOverlay = false
+          addressFocused = false
+          closeFind()
+          dismissAddressSuggestions()
+        }
       }
       .onChange(of: browser.focusRequest) { focusAddress() }
       .onChange(of: browser.appearance.layout) {
@@ -313,7 +337,11 @@ struct BrowserView: View {
   }
 
   private func libraryView(_ panel: BrowserController.LibraryPanel) -> some View {
-    let entries = panel == .history ? browser.library.history : browser.library.bookmarks
+    let entries = switch panel {
+    case .history: browser.library.history
+    case .bookmarks: browser.library.bookmarks
+    case .readingList: browser.library.readingList
+    }
     return VStack(alignment: .leading) {
       Text(panel.rawValue).font(.headline)
       if panel == .bookmarks { BookmarkImportControls(browser: browser).id(browser.profile.id) }

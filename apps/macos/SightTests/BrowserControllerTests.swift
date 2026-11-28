@@ -8,6 +8,137 @@ import XCTest
 @testable import Sight
 
 final class BrowserControllerTests: XCTestCase {
+  @MainActor
+  func testPaletteActionsPersistInOriginatingProfileAndRejectStaleChoices() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let suite = "Sight.PaletteTest." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await browser.start()
+    browser.addressText = "http://127.0.0.1:8765/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.canSavePalettePage && browser.selectedPage?.paletteText != nil }
+    XCTAssertTrue(loaded)
+    let url = try XCTUnwrap(browser.status.committedURL)
+    for action in [CommandPalette.Action.bookmark, .save, .readingList] {
+      browser.togglePalette()
+      let palette = try XCTUnwrap(browser.palette)
+      palette.query = action.rawValue
+      let found = await waitUntil { palette.rows.contains { $0.id == .action(action) } }
+      XCTAssertTrue(found)
+      palette.activate(.action(action))
+      XCTAssertNil(browser.palette)
+    }
+    XCTAssertEqual(browser.libraryPanel, .readingList)
+    browser.libraryPanel = nil
+    XCTAssertEqual(browser.library.bookmarks.map(\.url), [url])
+    XCTAssertEqual(browser.library.readingList.map(\.url), [url])
+    await browser.flush()
+    let store = BrowsingLibraryStore(directory: directory)
+    let persisted = try await store.load()
+    XCTAssertEqual(persisted.readingList, browser.library.readingList)
+    browser.togglePalette()
+    let old = try XCTUnwrap(browser.palette)
+    old.query = "Open Reading List"
+    let matched = await waitUntil { !old.searching }
+    XCTAssertTrue(matched)
+    await browser.createProfile("Second")
+    old.activate(.action(.readingList))
+    XCTAssertNil(browser.libraryPanel)
+    XCTAssertTrue(browser.library.readingList.isEmpty)
+    await browser.selectProfile(nil)
+    let page = try XCTUnwrap(browser.library.readingList.first)
+    browser.removeLibraryPage(page, from: .readingList)
+    await browser.flush()
+    let cleared = try await store.load()
+    XCTAssertTrue(cleared.readingList.isEmpty)
+    XCTAssertEqual(cleared.bookmarks.map(\.url), [url])
+  }
+
+  @MainActor
+  func testReturnDuringPaletteRefreshKeepsTheHighlightedDestination() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    let first = try XCTUnwrap(browser.session.selectedID)
+    browser.openRegularTab()
+    let second = try XCTUnwrap(browser.session.selectedID)
+    browser.selectTab(first)
+    browser.togglePalette()
+    let palette = try XCTUnwrap(browser.palette)
+    palette.query = "New Tab"
+    let found = await waitUntil { !palette.searching }
+    XCTAssertTrue(found)
+    palette.move(1)
+    XCTAssertEqual(palette.rows[palette.selection].id, .match(.tab(second)))
+    var reordered = browser.session
+    reordered.move(second, to: 0)
+    palette.rebuild(session: reordered, library: browser.library, text: [:])
+    palette.accept()
+    let activated = await waitUntil { browser.palette == nil }
+    XCTAssertTrue(activated)
+    XCTAssertEqual(browser.session.selectedID, second)
+    browser.togglePalette()
+    let next = try XCTUnwrap(browser.palette)
+    next.query = "New Tab"
+    let ready = await waitUntil { !next.searching }
+    XCTAssertTrue(ready)
+    next.move(1)
+    var removed = browser.session
+    removed.close(second)
+    next.rebuild(session: removed, library: browser.library, text: [:])
+    next.accept()
+    let refreshed = await waitUntil { !next.searching }
+    XCTAssertTrue(refreshed)
+    XCTAssertTrue(browser.palette === next)
+    XCTAssertEqual(browser.session.selectedID, second)
+    await browser.flush()
+  }
+
+  @MainActor
+  func testSitePaletteExceptionsRespectOriginsProfilesAndPrivateLifetime() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let suite = "Sight.PaletteTest." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await browser.start()
+    let origin = "http://127.0.0.1:8765"
+    browser.addressText = origin + "/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let committed = await waitUntil { browser.paletteOrigin == origin }
+    XCTAssertTrue(committed)
+    browser.paletteShortcuts.setDisabled(true, origin: origin, isPrivate: false)
+    XCTAssertTrue(browser.siteUsesPaletteKey)
+    XCTAssertTrue(PaletteShortcuts(defaults).regular.contains(origin))
+    browser.openPrivateTab()
+    XCTAssertTrue(browser.paletteExceptions.isEmpty)
+    browser.paletteShortcuts.setDisabled(true, origin: "https://private.test", isPrivate: true)
+    browser.togglePalette()
+    let privatePalette = try XCTUnwrap(browser.palette)
+    let indexed = await waitUntil { !privatePalette.searching }
+    XCTAssertTrue(indexed)
+    XCTAssertFalse(privatePalette.rows.contains { if case .action = $0.id { return true }; return false })
+    browser.focusAddress()
+    XCTAssertNil(browser.palette)
+    browser.closeSelected()
+    XCTAssertTrue(browser.paletteShortcuts.temporary.isEmpty)
+    XCTAssertEqual(browser.paletteExceptions, [origin])
+    XCTAssertFalse(defaults.dictionaryRepresentation().values.contains { String(describing: $0).contains("private.test") })
+    await browser.createProfile("Other")
+    XCTAssertTrue(browser.paletteExceptions.isEmpty)
+    await browser.selectProfile(nil)
+    XCTAssertEqual(browser.paletteExceptions, [origin])
+    browser.paletteShortcuts.setDisabled(false, origin: origin, isPrivate: false)
+    XCTAssertTrue(PaletteShortcuts(defaults).regular.isEmpty)
+    await browser.flush()
+  }
+
+
   func testSidebarBoundsProtectPageWidthAndPreservePreferredWidth() {
     let narrow = SidebarWidth.limits(in: 640)
     let wide = SidebarWidth.limits(in: 1000)
@@ -2155,5 +2286,111 @@ private final class PrintCompletion: NSObject {
   @objc func finished(_ operation: NSPrintOperation, success: Bool, context: UnsafeMutableRawPointer?) {
     succeeded = success
     done.fulfill()
+  }
+}
+
+extension BrowserControllerTests {
+  @MainActor
+  func testPaletteCapturesVisibleProseAndDiscardsStaleNavigationCallbacks() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    browser.addressText = "http://127.0.0.1:8765/article.html"
+    XCTAssertTrue(browser.submitAddress())
+    let page = try XCTUnwrap(browser.selectedPage)
+    let captured = await waitUntil { page.paletteText?.contains("Restoring the orchard") == true }
+    XCTAssertTrue(captured)
+    let original = try XCTUnwrap(page.paletteText)
+    XCTAssertFalse(original.contains("Unpublished paragraph"))
+    XCTAssertFalse(original.contains("Field notes"))
+    browser.togglePalette()
+    let palette = try XCTUnwrap(browser.palette)
+    let tab = try XCTUnwrap(browser.session.selectedID)
+    palette.query = "old trees have begun to flower"
+    let bodyMatch = await waitUntil { palette.rows.contains { $0.id == .match(.tab(tab)) } }
+    XCTAssertTrue(bodyMatch)
+    browser.dismissPalette()
+
+    _ = try await page.webView.evaluateJavaScript("""
+      document.body.innerHTML = '<p>Current article</p><details><summary>Notes</summary>Closed passage</details>'
+        + '<p contenteditable>Draft passage</p><textarea>Typed notes</textarea>'
+        + '<section aria-hidden="TRUE">Hidden passage</section><iframe srcdoc="Frame passage"></iframe>';
+      history.pushState(null, '', '?revised'); true
+      """)
+    let revised = await waitUntil { page.paletteText == "Current article Notes" }
+    XCTAssertTrue(revised)
+    let revisedURL = try XCTUnwrap(page.committedURL)
+    var staleUpdate = false
+    page.capturePaletteText(for: revisedURL) { staleUpdate = true }
+    // A fresh load of the same URL also replaces the document that owns the excerpt.
+    page.open(revisedURL)
+    XCTAssertNil(page.paletteText)
+    let replaced = await waitUntil { page.paletteText?.contains("Restoring the orchard") == true }
+    XCTAssertTrue(replaced)
+    XCTAssertFalse(staleUpdate)
+    await browser.flush()
+  }
+
+  @MainActor
+  func testPaletteExcludesHTTPFailuresAndPrivateDocuments() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    browser.addressText = "http://127.0.0.1:8765/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let regular = try XCTUnwrap(browser.selectedPage)
+    let captured = await waitUntil { regular.paletteText?.contains("First fixture page") == true }
+    XCTAssertTrue(captured)
+    browser.addressText = "http://127.0.0.1:8765/missing-palette-fixture.html"
+    XCTAssertTrue(browser.submitAddress())
+    let failedHTTP = await waitUntil {
+      regular.committedURL?.path == "/missing-palette-fixture.html" && !browser.status.isLoading
+    }
+    XCTAssertTrue(failedHTTP)
+    // Python's fixture server sends a readable HTML document for the 404.
+    let body = try await regular.webView.evaluateJavaScript("document.body.innerText") as? String
+    XCTAssertTrue(body?.contains("404") == true)
+    XCTAssertNil(regular.paletteText)
+
+    browser.openPrivateTab()
+    browser.addressText = "http://127.0.0.1:8765/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let page = try XCTUnwrap(browser.selectedPage)
+    let loaded = await waitUntil { page.committedURL?.path == "/index.html" && !browser.status.isLoading }
+    XCTAssertTrue(loaded)
+    let privateURL = try XCTUnwrap(page.committedURL)
+    page.capturePaletteText(for: privateURL) { XCTFail("A private document published palette text") }
+    _ = try await page.webView.evaluateJavaScript("document.readyState", in: nil, contentWorld: .defaultClient)
+    XCTAssertNil(page.paletteText)
+    await browser.flush()
+  }
+
+  @MainActor
+  func testPaletteMatchesDormantMetadataWithoutRealizingItsPage() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SessionStore(directory: directory)
+    var saved = BrowserSession()
+    let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/article.html"))
+    let dormant = saved.open(url: url)
+    saved.update(dormant, url: url, title: "Dormant orchard")
+    _ = saved.open()
+    try await store.save(saved)
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    XCTAssertEqual(browser.realizedPageCount, 0)
+    browser.togglePalette()
+    let palette = try XCTUnwrap(browser.palette)
+    palette.query = "Dormant orchard"
+    let found = await waitUntil { palette.rows.contains { $0.id == .match(.tab(dormant)) } }
+    XCTAssertTrue(found)
+    palette.query = "volunteers recorded"
+    let done = await waitUntil { !palette.searching }
+    XCTAssertTrue(done)
+    XCTAssertFalse(palette.rows.contains { $0.id == .match(.tab(dormant)) })
+    XCTAssertEqual(browser.realizedPageCount, 0)
+    await browser.flush()
   }
 }
