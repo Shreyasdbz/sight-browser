@@ -92,23 +92,43 @@ private struct BrowserCommands: Commands {
   }
 
   @ViewBuilder private var splitCommands: some View {
-    if let split = browser.session.activeSplit {
-      Button("Focus Left Pane") { browser.focusSplitPaneFromMenu(split.left) }
-        .keyboardShortcut(.leftArrow, modifiers: [.command, .control])
-        .disabled(browserWindow != true)
-      Button("Focus Right Pane") { browser.focusSplitPaneFromMenu(split.right) }
-        .keyboardShortcut(.rightArrow, modifiers: [.command, .control])
-        .disabled(browserWindow != true)
-      Button("Separate Split Tabs", action: browser.separateSplit)
-        .disabled(browserWindow != true)
-    } else {
-      let candidates = browser.session.splitCandidates
-      Menu("Split Tab With") {
-        ForEach(candidates) { tab in
-          Button(tab.title ?? tab.url?.host ?? "New Tab") { browser.splitWithTab(tab.id) }
+    let candidates = browser.session.splitCandidates
+    let group = browser.session.activeSplit
+    Menu(group == nil ? "Split Tab With" : "Add Tab to Split") {
+      ForEach(candidates) { tab in
+        Button(tab.title ?? tab.url?.host ?? "New Tab") {
+          if let selected = browser.session.selectedID {
+            browser.placeSplitTab(tab.id, beside: selected, before: false)
+          }
         }
       }
-      .disabled(browserWindow != true || !browser.ready || candidates.isEmpty)
+    }
+    .disabled(browserWindow != true || !browser.ready || candidates.isEmpty)
+    if let group {
+      Button(group.tabs.count == 2 ? "Focus Left Pane" : "Focus Previous Pane") {
+        if group.tabs.count == 2 { browser.focusSplitPaneFromMenu(group.left) }
+        else { browser.focusNextSplitPane(-1) }
+      }
+        .keyboardShortcut(.leftArrow, modifiers: [.command, .control])
+        .disabled(browserWindow != true || (group.tabs.count > 2 && !browser.canMoveFocusedPane(by: -1)))
+      Button(group.tabs.count == 2 ? "Focus Right Pane" : "Focus Next Pane") {
+        if group.tabs.count == 2 { browser.focusSplitPaneFromMenu(group.right) }
+        else { browser.focusNextSplitPane(1) }
+      }
+        .keyboardShortcut(.rightArrow, modifiers: [.command, .control])
+        .disabled(browserWindow != true || (group.tabs.count > 2 && !browser.canMoveFocusedPane(by: 1)))
+      Button("Move Pane Left") { browser.moveFocusedPane(by: -1) }
+        .keyboardShortcut(.leftArrow, modifiers: [.control, .command, .shift])
+        .disabled(browserWindow != true || !browser.canMoveFocusedPane(by: -1))
+      Button("Move Pane Right") { browser.moveFocusedPane(by: 1) }
+        .keyboardShortcut(.rightArrow, modifiers: [.control, .command, .shift])
+        .disabled(browserWindow != true || !browser.canMoveFocusedPane(by: 1))
+      if group.tabs.count > 2 {
+        Button("Remove Pane from Split", action: browser.removeFocusedPane)
+          .disabled(browserWindow != true)
+      }
+      Button("Separate Split Tabs", action: browser.separateSplit)
+        .disabled(browserWindow != true)
     }
     Divider()
   }

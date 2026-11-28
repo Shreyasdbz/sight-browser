@@ -34,7 +34,9 @@ Choose **View → Browser Layout** or open **Sight → Settings**. Vertical Tabs
 
 Select the tab you want on the left. In **Browser → Split Tab With**, choose a second tab from the same Space and browsing mode. Each pane keeps its own page and navigation history. Click in either pane to direct the address field, Back and Find there. **Control+Cmd+Left** and **Control+Cmd+Right** move focus between panes. Drag the divider to change how much space each page gets.
 
-Choose **Browser → Separate Split Tabs** to return to one page and keep both tabs. Selecting an unrelated tab hides the pair. Selecting either member brings it back. Regular pairs and divider positions restore with their Space and travel with offline workspace exports. Private pairs last for the current private session.
+To add a third or fourth page, choose **Browser → Add Tab to Split**. The new page appears beside the focused pane. **Move Pane Left** and **Move Pane Right** (Control+Shift+Cmd+Left or Right) change its position. **Remove Pane from Split** returns the focused page to an ordinary tab and keeps the others together. Control+Cmd+Left and Control+Cmd+Right step through the panes in their displayed order.
+
+Choose **Browser → Separate Split Tabs** to return to one page and keep both tabs. Selecting an unrelated tab hides the group. Selecting any member brings it back. Regular groups and divider positions restore with their Space and travel with offline workspace exports. Private groups last for the current private session.
 
 ## Sidebar sizing
 

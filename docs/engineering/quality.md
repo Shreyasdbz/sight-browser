@@ -187,3 +187,15 @@ Selecting a split page in Cmd+K from an unrelated third tab exposed a second foc
 The standalone host app displayed both panes in all three window layouts. At a 640-point window width, the panes temporarily used 250 and 150 points. Widening the window restored the preferred 63.55% divider position, as did quit and relaunch. Clicking empty space in a blank pane selected it and Cmd+L focused its empty address. A private pair displayed two distinct fixture pages. After quit, both private markers were absent from the primary session, previous session and library. Relaunch restored the three regular tabs and their regular pair.
 
 Pressing an inactive WebKit text field through Accessibility can place the insertion point there without a mouse event. On the host, entering text in that field selected its pane and showed its origin. Selecting the other tab through the rail, then using Cmd+L and Cmd+F, kept the new target and preserved the first field’s text.
+
+## Three- and four-pane groups
+
+The portable suite reads a literal v3 pair archive and re-encodes the same bytes. A workspace containing both a regular pair and a four-pane group round-trips using v4. Private group members and their width information stay out of the export, primary snapshot and backup. The tests reject repeated or cross-Space members and exercise finite weights large enough to overflow a direct sum.
+
+Application-hosted tests compare the physical order of four WKWebViews with the group’s tab order. Moving or removing a pane keeps its document and browsing history. The focused page receives typing, Back and Find. Reopening a Space restores the four visible regular tabs and leaves other tabs dormant. All four visible pages are protected during a memory-release review.
+
+On the host Mac, dragging a tab row onto a web page created a pair, inserted a page before a neighbor, appended a fourth page and moved the fourth tab to the front. The first implementation let WebKit consume the drop. The native drop destination now checks Sight’s local transfer type, source and payload. Escape, leaving the window and an external app’s synthetic drop preserved the tab order. The next ordinary click and typing reached the web input.
+
+All four full panes fit side by side at a 1,000-point window width in the mixed layout. At 640 points, keyboard navigation scrolled each 220-point pane fully into view. The Accessibility interface reported each divider’s adjacent panes and current percentage, and increment/decrement changed the widths. Spoken VoiceOver traversal of the larger group remains to be checked.
+
+Separation exposed a selected tab with the correct URL but no mounted web view. A retiring split host could take the view back from its new single-page host. Each host now checks current placement before mounting, and the selected page gets a fresh mount when the layout changes. Six consecutive native runs kept the surviving document attached and accepting keyboard input. A newer Cmd+L request kept the address field focused.

@@ -83,6 +83,7 @@ struct ResizeHandle: NSViewRepresentable {
   var resetWidth = SidebarWidth.standard
   var step: CGFloat = 16
   var percentageOf: CGFloat?
+  var percentageLabel = "Left pane"
   let resize: (CGFloat, Bool) -> Void
 
   func makeNSView(context: Context) -> Handle {
@@ -90,13 +91,13 @@ struct ResizeHandle: NSViewRepresentable {
     view.setAccessibilityElement(true)
     view.setAccessibilityRole(.splitter)
     view.setAccessibilityOrientation(.vertical)
-    view.setAccessibilityLabel(label)
-    view.setAccessibilityIdentifier(identifier)
-    view.toolTip = help
     return view
   }
 
   func updateNSView(_ view: Handle, context: Context) {
+    view.setAccessibilityLabel(label)
+    view.setAccessibilityIdentifier(identifier)
+    view.toolTip = help
     view.width = width
     view.resize = resize
     view.step = step
@@ -104,7 +105,7 @@ struct ResizeHandle: NSViewRepresentable {
     let scale = percentageOf.map { 100 / max(1, $0) } ?? 1
     view.setAccessibilityValue(width * scale)
     let value = Int((width * scale).rounded())
-    view.setAccessibilityValueDescription(percentageOf == nil ? "\(value) points" : "Left pane \(value) percent")
+    view.setAccessibilityValueDescription(percentageOf == nil ? "\(value) points" : "\(percentageLabel) \(value) percent")
     view.setAccessibilityMinValue(limits.lowerBound * scale)
     view.setAccessibilityMaxValue(limits.upperBound * scale)
   }
