@@ -52,6 +52,78 @@ final class BrowserControllerTests: XCTestCase {
 
   #if DEBUG
     @MainActor
+    func testExtensionRollbackRetainsOriginConsentOnlyOnReplacementPaths() async throws {
+      let directory = temporaryDirectory()
+      let suite = directory.lastPathComponent
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let id = "eoemfhdhjljebpgehmdkfhfmlajebcdi"
+      let origin = "https://example.com"
+      let retained = try XCTUnwrap(URL(string: "\(origin)/private/report"))
+      let excluded = try XCTUnwrap(URL(string: "\(origin)/public/report"))
+      let subdomain = try XCTUnwrap(URL(string: "https://child.example.com/private/report"))
+      let otherScheme = try XCTUnwrap(URL(string: "http://example.com/private/report"))
+      let removed = "https://removed.example"
+      let install = directory.appendingPathComponent("Extensions").appendingPathComponent(id)
+      let previousID = UUID()
+      let keyHash = Data(repeating: 1, count: 32)
+
+      func store(_ version: String, hosts: [String], packageID: UUID? = nil) throws
+        -> ExtensionManager.Item
+      {
+        let root =
+          packageID.map { install.appendingPathComponent(".package-\($0.uuidString)") }
+          ?? install
+        let resources = root.appendingPathComponent("Resources")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: [
+          "manifest_version": 3, "name": "Scoped fixture", "version": version,
+          "description": "Synthetic fixture", "host_permissions": hosts,
+          "permissions": ["activeTab"],
+        ]).write(to: resources.appendingPathComponent("manifest.json"))
+        return ExtensionManager.Item(
+          id: id, name: "Scoped fixture", version: version, permissions: ["activeTab"],
+          requestedHosts: hosts.sorted(), developer: false, keyHash: keyHash, packageID: packageID)
+      }
+
+      let previousPattern = "*://*.example.com/private/*"
+      let pattern = try WKWebExtension.MatchPattern(string: previousPattern)
+      XCTAssertTrue(pattern.matches(retained, options: []))
+      XCTAssertFalse(pattern.matches(try XCTUnwrap(URL(string: origin)), options: []))
+      let previous = try store("1.0", hosts: [previousPattern], packageID: previousID)
+      var current = try store("2.0", hosts: ["\(origin)/*", "\(removed)/*"])
+      current.previous = try XCTUnwrap(ExtensionManager.Package(previous))
+      current.sites = [origin, removed]
+      try JSONEncoder().encode(current).write(to: install.appendingPathComponent("install.json"))
+
+      let browser = BrowserController(
+        sessionDirectory: directory, profileDefaults: defaults, enableExtensions: true)
+      await browser.start()
+      let manager = try XCTUnwrap(browser.extensions)
+      XCTAssertTrue(
+        try XCTUnwrap(manager.controller.extensionContexts.first).hasAccess(to: excluded))
+
+      await manager.rollBack(id)
+
+      let restored = try XCTUnwrap(manager.items.first)
+      XCTAssertEqual(restored.version, "1.0")
+      XCTAssertEqual(restored.sites, [origin])
+      let context = try XCTUnwrap(manager.controller.extensionContexts.first)
+      XCTAssertEqual(
+        context.grantedPermissionMatchPatterns.keys.map(\.string),
+        [
+          "\(origin)/private/*"
+        ])
+      XCTAssertTrue(context.hasAccess(to: retained))
+      XCTAssertFalse(context.hasAccess(to: excluded))
+      XCTAssertFalse(context.hasAccess(to: subdomain))
+      XCTAssertFalse(context.hasAccess(to: otherScheme))
+    }
+
+    @MainActor
     func testVerifiedExtensionUpdateReviewRollbackAndInterruptedCheck() async throws {
       let id = "eoemfhdhjljebpgehmdkfhfmlajebcdi"
       let key =

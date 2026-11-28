@@ -741,7 +741,7 @@ private struct ExtensionManagementView: View {
         }
         .disabled(!allowed && browser.status.isLoading)
         Text(
-          "Applies to this scheme and hostname on any port. Reload to clear existing page changes."
+          "Applies to this scheme and hostname on any port, within requested paths if specified. Reload to clear existing page changes."
         )
         .font(.caption)
       }

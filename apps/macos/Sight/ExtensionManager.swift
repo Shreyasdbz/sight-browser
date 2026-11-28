@@ -21,6 +21,10 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     var packageID: UUID?
     var previous: Package?
     var grantedCapabilities: [String]?
+
+    fileprivate var grantsActiveTab: Bool {
+      (grantedCapabilities ?? permissions).contains("activeTab")
+    }
   }
 
   struct Package: Codable {
@@ -54,7 +58,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   }
 
   private enum Failure: Error {
-    case inactive, unsupportedManifest, siteUnavailable, noPopup, tabUnavailable, downgrade
+    case inactive, unsupportedManifest, noPopup, tabUnavailable, downgrade
   }
 
   let controller: WKWebExtensionController
@@ -308,9 +312,9 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
         packageID: previous.packageID)
       let webExtension = try await readInstalled(replacement)
       guard running, browser?.isPrivateSelection == false else { return }
-      replacement.sites = retainedSites(current.sites, by: webExtension)
       let currentGrants = current.grantedCapabilities ?? current.permissions
       replacement.grantedCapabilities = previous.permissions.filter(currentGrants.contains)
+      replacement.sites = retainedSites(from: current, for: replacement, in: webExtension)
       try activate(replacement, using: webExtension, at: index)
       prunePackages(for: replacement)
     } catch {
@@ -385,7 +389,8 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
         var replacement = item
         replacement.enabled = current.enabled
         replacement.sites =
-          candidate.reenrolling ? [] : retainedSites(current.sites, by: candidate.webExtension)
+          candidate.reenrolling
+          ? [] : retainedSites(from: current, for: replacement, in: candidate.webExtension)
         if !candidate.reenrolling, contexts[current.id] != nil {
           replacement.previous = Package(current)
         }
@@ -501,13 +506,11 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   }
 
   func canAllow(_ id: String, on url: URL?) -> Bool {
-    guard let context = contexts[id], let url, addressKey(url) != nil else { return false }
-    return context.webExtension.requestedPermissionMatchPatterns.contains {
+    guard let context = contexts[id], let url, let key = addressKey(url) else { return false }
+    let activeTab = context.grantedPermissions.keys.contains { $0.rawValue == "activeTab" }
+    return sitePatterns(key, in: context.webExtension, activeTab: activeTab).contains {
       $0.matches(url, options: [])
     }
-      || context.webExtension.optionalPermissionMatchPatterns.contains {
-        $0.matches(url, options: [])
-      } || context.grantedPermissions.keys.contains { $0.rawValue == "activeTab" }
   }
 
   func siteIsAllowed(_ item: Item, on url: URL?) -> Bool {
@@ -520,15 +523,17 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
       let url, let key = addressKey(url),
       !allowed
         || (browser?.status.isLoading == false
-          && browser?.status.committedURL.flatMap(addressKey) == key && canAllow(id, on: url))
+          && browser?.status.committedURL.flatMap(addressKey) == key
+          && canAllow(id, on: browser?.status.committedURL))
     else { return }
     if !allowed { invalidateUpdate(for: id) }
     var item = items[index]
     if allowed { item.sites.insert(key) } else { item.sites.remove(key) }
     do {
-      guard sitePattern(key) != nil else { throw Failure.siteUnavailable }
       if !item.developer { try write(item, to: installedFolder(item)) }
-      contexts[id]?.grantedPermissionMatchPatterns = siteGrants(item)
+      if let context = contexts[id] {
+        context.grantedPermissionMatchPatterns = siteGrants(item, in: context.webExtension)
+      }
       items[index] = item
       if !allowed { closePopup() }
     } catch {
@@ -687,17 +692,35 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     return components.string
   }
 
-  private func sitePattern(_ key: String) -> WKWebExtension.MatchPattern? {
+  /// Intersects an approved scheme and host with the package's requested paths.
+  private func sitePatterns(_ key: String, in webExtension: WKWebExtension, activeTab: Bool)
+    -> [WKWebExtension.MatchPattern]
+  {
     guard let url = URL(string: key), addressKey(url) == key,
       let scheme = url.scheme, let host = url.host, !host.contains("*")
-    else { return nil }
-    return try? WKWebExtension.MatchPattern(scheme: scheme, host: host, path: "/*")
+    else { return [] }
+    let requested = webExtension.requestedPermissionMatchPatterns
+      .union(webExtension.optionalPermissionMatchPatterns)
+      .filter { $0.matches(url, options: [.ignorePaths]) }
+    let paths =
+      requested.isEmpty && activeTab
+      ? ["/*"]
+      : requested.compactMap {
+        $0.matchesAllURLs ? "/*" : $0.path
+      }
+    return paths.compactMap {
+      try? WKWebExtension.MatchPattern(scheme: scheme, host: host, path: $0)
+    }
   }
 
-  private func siteGrants(_ item: Item) -> [WKWebExtension.MatchPattern: Date] {
-    Dictionary(
-      item.sites.compactMap { sitePattern($0).map { ($0, Date.distantFuture) } },
-      uniquingKeysWith: { first, _ in first })
+  private func siteGrants(_ item: Item, in webExtension: WKWebExtension)
+    -> [WKWebExtension.MatchPattern: Date]
+  {
+    let patterns = item.sites.flatMap {
+      sitePatterns($0, in: webExtension, activeTab: item.grantsActiveTab)
+    }
+    return Dictionary(
+      patterns.map { ($0, Date.distantFuture) }, uniquingKeysWith: { first, _ in first })
   }
 
   private func inspect(_ resources: URL, id: String, staging: URL?) async throws -> Review {
@@ -749,13 +772,15 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     }
   }
 
-  private func retainedSites(_ sites: Set<String>, by webExtension: WKWebExtension) -> Set<String> {
-    let patterns = webExtension.requestedPermissionMatchPatterns
-      .union(webExtension.optionalPermissionMatchPatterns)
-    return sites.filter { site in
-      guard let url = URL(string: site) else { return false }
-      return webExtension.requestedPermissions.contains { $0.rawValue == "activeTab" }
-        || patterns.contains { $0.matches(url, options: []) }
+  private func retainedSites(
+    from current: Item, for replacement: Item, in webExtension: WKWebExtension
+  ) -> Set<String> {
+    let currentExtension = contexts[current.id]?.webExtension
+    return current.sites.filter { site in
+      let keepActiveTabFallback =
+        current.grantsActiveTab && replacement.grantsActiveTab
+        && currentExtension.map { sitePatterns(site, in: $0, activeTab: false).isEmpty } == true
+      return !sitePatterns(site, in: webExtension, activeTab: keepActiveTabFallback).isEmpty
     }
   }
 
@@ -792,7 +817,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     }
     context.baseURL = baseURL
     context.hasAccessToPrivateData = false
-    context.grantedPermissionMatchPatterns = siteGrants(item)
+    context.grantedPermissionMatchPatterns = siteGrants(item, in: webExtension)
     context.grantedPermissions = Dictionary(
       uniqueKeysWithValues: (item.grantedCapabilities ?? item.permissions)
         .filter(item.permissions.contains)
