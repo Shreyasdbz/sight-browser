@@ -60,4 +60,4 @@ This policy applies as each feature lands. For each change test the nearest publ
 
 ## Optional engine qualification
 
-The [Chromium trial](../research/chromium.md) records arm64 upstream-client results and repeat commands. The loopback check covers link navigation, an explicit renderer failure and reload, regular/private cookie and local storage isolation, and teardown across two private contexts. Repeat the same checks against the native Sight host before offering engine switching.
+The [Chromium trial](../research/chromium.md) records arm64 upstream-client results and repeat commands. The loopback check covers link navigation, an explicit renderer failure and reload, and regular/private cookie and local storage isolation. It disposes two successive private contexts and verifies that each context and its targets disappear from Chromium’s live lists. Repeat the same checks against the native Sight host before offering engine switching.

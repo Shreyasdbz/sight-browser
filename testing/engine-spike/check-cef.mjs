@@ -133,17 +133,20 @@ async function checkBrowser(browser, start) {
 
   for (let round = 0; round < 2; round++) {
     const { browserContextId } = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true });
-    try {
-      const { targetId } = await cdp.send('Target.createTarget', { url: start, browserContextId });
-      const temporary = await attach(targetId);
-      await ready(temporary);
-      assert.deepEqual(await evaluate(temporary, read), [null, '']);
-      await evaluate(temporary, write('private'));
-      assert.deepEqual(await evaluate(temporary, read), ['private', 'sample=private']);
-      assert.deepEqual(await evaluate(regular, read), ['regular', 'sample=regular']);
-    } finally {
-      await cdp.send('Target.disposeBrowserContext', { browserContextId });
-    }
+    const { targetId } = await cdp.send('Target.createTarget', { url: start, browserContextId });
+    const temporary = await attach(targetId);
+    await ready(temporary);
+    assert.deepEqual(await evaluate(temporary, read), [null, '']);
+    await evaluate(temporary, write('private'));
+    assert.deepEqual(await evaluate(temporary, read), ['private', 'sample=private']);
+    assert.deepEqual(await evaluate(regular, read), ['regular', 'sample=regular']);
+    await cdp.send('Target.disposeBrowserContext', { browserContextId });
+    await waitFor(async () => {
+      const { browserContextIds } = await cdp.send('Target.getBrowserContexts');
+      const { targetInfos } = await cdp.send('Target.getTargets');
+      return !browserContextIds.includes(browserContextId) &&
+        !targetInfos.some(target => target.targetId === targetId || target.browserContextId === browserContextId);
+    }, 'disposed private context and its targets to disappear');
   }
   await cdp.send('Inspector.enable', {}, regular);
   // A deliberately stopped fixture renderer cannot acknowledge its own crash command.
