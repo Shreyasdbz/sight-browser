@@ -19,6 +19,8 @@ struct BrowserView: View {
   @State private var naming: NameAction?
   @State private var name = ""
   @State private var showNamePrompt = false
+  @State private var dragWindow = UUID()
+  @State private var targetedRow: WorkspaceRow?
   @State private var expandedGroups: Set<UUID> = []
   @State private var pendingImport: BrowserSession?
   @State private var showImportConfirmation = false
@@ -353,6 +355,7 @@ struct BrowserView: View {
           .padding(.trailing, 30)
           .accessibilityIdentifier("pinned-group-\(group.id)")
           .contextMenu { groupActions(group, in: space) }
+          .modifier(rowDrag(.group(group.id), in: space))
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .overlay(alignment: .topTrailing) {
@@ -398,6 +401,17 @@ struct BrowserView: View {
     .accessibilityIdentifier("tab-\(index)")
     .accessibilityAddTraits(selected ? .isSelected : [])
     .contextMenu { tabActions(tab, in: space) }
+    .modifier(rowDrag(.tab(tab.id), in: space))
+  }
+
+  private func rowDrag(_ row: WorkspaceRow, in space: BrowserSpace) -> SidebarRowDrag {
+    SidebarRowDrag(
+      payload: SidebarRowPayload(window: dragWindow, profile: browser.profile.id, space: space.id, row: row),
+      targeted: $targetedRow
+    ) { source in
+      guard browser.session.selectedSpaceID == space.id else { return false }
+      return browser.reorder(source, onto: row)
+    }
   }
 
   @ViewBuilder
@@ -805,5 +819,44 @@ private struct PageHost: NSViewRepresentable {
     page.frame = container.bounds
     page.autoresizingMask = [.width, .height]
     container.addSubview(page)
+  }
+}
+
+private struct SidebarRowPayload: Codable, Transferable {
+  let window: UUID
+  let profile: UUID?
+  let space: UUID
+  let row: WorkspaceRow
+
+  static var transferRepresentation: some TransferRepresentation {
+    CodableRepresentation(contentType: UTType(exportedAs: "com.sightbrowser.workspace-row"))
+      .visibility(.ownProcess)
+  }
+}
+
+private struct SidebarRowDrag: ViewModifier {
+  let payload: SidebarRowPayload
+  @Binding var targeted: WorkspaceRow?
+  let reorder: (WorkspaceRow) -> Bool
+
+  func body(content: Content) -> some View {
+    content
+      .contentShape(Rectangle())
+      .draggable(payload)
+      .overlay {
+        if targeted == payload.row {
+          RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor)
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+      }
+      .dropDestination(for: SidebarRowPayload.self) { items, _ in
+        guard items.count == 1, let item = items.first,
+          item.window == payload.window, item.profile == payload.profile, item.space == payload.space
+        else { return false }
+        return reorder(item.row)
+      } isTargeted: { inside in
+        if inside { targeted = payload.row }
+        else if targeted == payload.row { targeted = nil }
+      }
   }
 }
