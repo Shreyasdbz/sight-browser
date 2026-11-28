@@ -4,6 +4,8 @@
 
 Desktop is the implementation priority: macOS 15.4+ on Apple silicon only. Defer native Apple account, signing and mobile implementation until separately approved; design portable data and tests now. The later iPhone app should be developed in lockstep with desktop once started: same workspace semantics, portable data and shared acceptance fixtures. No Intel Mac, Windows or Linux product in this plan.
 
+Sight’s desktop roadmap gives people a choice of layout, keyboard shortcuts and engine. The planned default pairs vertical tabs with a horizontal address bar. Switching among the three layouts should preserve the workspace, including tab order and selection. Extensions use documented, permissioned interfaces. The [desktop roadmap](roadmap.md#desktop-layout-search-and-cleanup) records the interaction details.
+
 ## Target feature set
 
 Tiers describe intended scope, not what exists today. See [roadmap](roadmap.md) for working order.
@@ -19,7 +21,7 @@ Tiers describe intended scope, not what exists today. See [roadmap](roadmap.md) 
 | Product minimum | Continuity | Optional user-iCloud sync, local fallback, device list, status and recovery; replicate workspace metadata and share device tabs. Hosted sync is deferred to the later Railway phase with the marketing site, behind separate cost and security gates. | Same synced state and conflict behavior; handoff via shared sanitized tab references. |
 | Product minimum | Developer control | Built-in local MCP opt-in for bounded inspection; page/console and Web Inspector as supported; test-fixture persona evals. Safe scoped actions only after policy review. | Same accept/revoke concept if feasible; no promise of background server or desktop dev tool equivalence. |
 | Product minimum | User AI | Invoke on a selected page or tabs, preview what is sent, cite URLs, cancel; reversible saved workflows and local/bring-your-own-provider options evaluated later. | Same explicit context and consent; touch-first presentation. |
-| Later | Power browsing | Split view, Peek, tab switcher/search, theming, user-configurable shortcuts, optional time/rules-based archiving, profile-specific settings, focused work modes. | Platform-specific UI; preserve workspace and data behaviors. |
+| Later | Power browsing | Split view, Peek, theming, user-configurable shortcuts, optional time/rules-based archiving, profile-specific settings, focused work modes. | Platform-specific UI; preserve workspace and data behaviors. |
 | Later | Transfer and ecosystem | Arc/Chrome/Safari migration with preview and dry-run; browser-default/share integrations; optional hosted sync; broader extension coverage; optional signed agent connectors. | Same interchange format and semantics; separately qualify Apple default-browser entitlements and extensions. |
 
 ## SWOT

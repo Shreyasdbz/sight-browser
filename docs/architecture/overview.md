@@ -2,6 +2,8 @@
 
 Sight’s first deliverable is a native SwiftUI/AppKit desktop client using system WebKit on Apple silicon and macOS 15.4+. Defer Apple account/entitlement work and iPhone builds. The portable Swift core omits WebKit and UI so Linux can validate shared behavior without disguising platform gaps.
 
+[ADR 0009](../adr/0009-engine-choice.md) adds Chromium as a product target. The current desktop client implements WebKit.
+
 ## Repository layout
 
 | Path | Owns |

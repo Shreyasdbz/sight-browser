@@ -1,6 +1,6 @@
 # 0001: Use system WebKit on macOS
 
-**Status:** Accepted as the baseline; navigation, media and extension feasibility gates remain.
+**Status:** WebKit remains the baseline. [ADR 0009](0009-engine-choice.md) supersedes the original single-engine restriction.
 
 **Context:** Small install, low resource use and support for Chrome extensions are all goals; the engine choice cannot guarantee all three.
 
