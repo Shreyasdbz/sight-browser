@@ -6,6 +6,8 @@ import Testing
 
 @Test(arguments: [
   ("1password", "aeblfdkhhhdcdjpifhhbdiojplfjncoa"),
+  ("1password-%E2%80%93-password-mana", "aeblfdkhhhdcdjpifhhbdiojplfjncoa"),
+  ("%E6%8B%A1%E5%BC%B5", "aeblfdkhhhdcdjpifhhbdiojplfjncoa"),
   ("bitwarden-password-manager", "nngceckbapebfimnlniiiahkandclblb"),
   ("ublock-origin-lite", "ddkjiahejlhfcafbddmgiahcphecmpfh"),
   ("dark-reader", "eimadpbcbfnmbkopoojfekhnkhdbieeh"),
@@ -37,6 +39,10 @@ func canonicalizesStoreListings(_ slug: String, _ id: String) throws {
   "https://chromewebstore.google.com/detail/%ID%/",
   "https://chromewebstore.google.com/detail//%ID%",
   "https://chromewebstore.google.com/detail/some%2Fslug/%ID%",
+  "https://chromewebstore.google.com/detail/some%5Cslug/%ID%",
+  "https://chromewebstore.google.com/detail/some%252Fslug/%ID%",
+  "https://chromewebstore.google.com/detail/some%00slug/%ID%",
+  "https://chromewebstore.google.com/detail/%FF/%ID%",
   "https://chromewebstore.google.com/detail/../%ID%",
   "https://chromewebstore.google.com/detail/slug/abcdefghijklmnop",
   "https://chromewebstore.google.com/detail/slug/abcdefghijklmnopabcdefghijklmnox",

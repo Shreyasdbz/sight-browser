@@ -9,7 +9,7 @@ public struct ChromeWebStoreListing: Equatable, Sendable {
   /// The HTTPS listing URL, with the display slug, query, and fragment removed.
   public let url: URL
 
-  /// Accepts an HTTPS Store detail URL with an optional ASCII slug and a 32-letter extension ID.
+  /// Accepts an HTTPS Store detail URL with an optional Unicode slug and a 32-letter extension ID.
   public init?(url: URL) {
     guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
       components.scheme?.lowercased() == "https",
@@ -23,12 +23,8 @@ public struct ChromeWebStoreListing: Equatable, Sendable {
       id.utf8.allSatisfy({ (UInt8(ascii: "a")...UInt8(ascii: "p")).contains($0) })
     else { return nil }
     if path.count == 4 {
-      let slug = path[2]
-      guard !slug.isEmpty,
-        slug.utf8.allSatisfy({
-          (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0)
-            || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) || $0 == UInt8(ascii: "-")
-        })
+      guard let slug = path[2].removingPercentEncoding, !slug.isEmpty,
+        slug.unicodeScalars.allSatisfy(Self.isSlugScalar)
       else { return nil }
     }
 
@@ -40,5 +36,14 @@ public struct ChromeWebStoreListing: Equatable, Sendable {
     guard let canonical = components.url else { return nil }
     self.id = String(id)
     self.url = canonical
+  }
+
+  private static func isSlugScalar(_ scalar: Unicode.Scalar) -> Bool {
+    if scalar.isASCII {
+      return ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) || scalar == "-"
+    }
+    return CharacterSet.alphanumerics.contains(scalar)
+      || CharacterSet.nonBaseCharacters.contains(scalar)
+      || scalar.properties.generalCategory == .dashPunctuation
   }
 }
