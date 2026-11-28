@@ -20,6 +20,7 @@ struct BookmarkImportControls: View {
     VStack(alignment: .leading) {
       HStack {
         Button("Import Bookmark HTML…") { choosing = true }
+          .keyboardShortcut("i", modifiers: [.command, .shift])
           .disabled(!browser.canImportBookmarks || selectedFile != nil)
         if selectedFile != nil { ProgressView().controlSize(.small) }
         if browser.library.canUndoBookmarkImport {
@@ -27,6 +28,7 @@ struct BookmarkImportControls: View {
             Task { await browser.undoBookmarkImport() }
             message = nil
           }
+          .keyboardShortcut("z", modifiers: .command)
           .disabled(!browser.canImportBookmarks)
         }
       }
