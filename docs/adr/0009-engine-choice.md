@@ -1,0 +1,9 @@
+# 0009. Offer WebKit and Chromium on macOS
+
+**Decision.** Sight will offer a user-selectable Chromium engine alongside system WebKit on Apple silicon. WebKit remains the working default. This supersedes the single-engine restriction in [ADR 0001](0001-engine.md). The Chromium embedder, packaging method and switching boundary are open implementation decisions.
+
+**Reason.** People should be able to keep their Sight workspace and choose the engine they need. The [extension matrix](../engineering/feature-4-extensions.md#launch-workflow-matrix) records specific WebKit gaps affecting password managers and developer panels. Chromium compatibility must be demonstrated in the chosen embedder.
+
+**Feasibility gate.** Compare candidate embedders with a runnable arm64 fixture. Exercise navigation, renderer failure, private storage teardown and real extension installation. Measure startup, memory and packaged size alongside the WebKit baseline. Record the upstream license, sandbox and signing requirements, patch cadence, update owner and rollback procedure before distributing a runtime. The neighboring Search checkout at `10ed7b2` runs its pages in WebKit. Its separate Engine target is an AI helper. [Feasibility issue](https://github.com/Shreyasdbz/sight-browser/issues/40)
+
+**Delivery gate.** Keep engine objects and data stores under `apps/macos`. Share tab identity, Spaces and account-free export/restore through SightCore. Make the active engine visible and switching explicit. Before choosing profile-level or tab-level switching, demonstrate what happens to active pages, downloads, logins, extension grants and private tabs. Test both engines on the same fixtures, with independent capability results and an update drill. [Engine choice issue](https://github.com/Shreyasdbz/sight-browser/issues/41)

@@ -25,6 +25,7 @@ For developer RSA keys below 2048 bits, Sight also requires a valid P-256 signat
 | [Grammarly](https://chromewebstore.google.com/detail/kbfnbcaeplbcioakkpcpgfkobkghlhen) | Show and apply a suggestion in a non-sensitive editable fixture with explicit host access; verify revocation. |
 | [React Developer Tools](https://chromewebstore.google.com/detail/fmkadmapgofadopljbjfkapdkoienihi) | Inspect a fixture app’s component tree through a supported developer panel. |
 | [Redux DevTools](https://chromewebstore.google.com/detail/lmhkpmbekcpmknklioeibfkpmmfibljd) | Inspect action and state changes in an instrumented fixture app. |
+| [Apple iCloud Passwords](https://chromewebstore.google.com/detail/icloud-passwords/pejdijmoenmkgeppbflobdenhhabjlaj) | Pair using an Apple-supported path, fill a synthetic sign-in on an approved site, revoke access and check private exclusion. Record results for each engine. [#39](https://github.com/Shreyasdbz/sight-browser/issues/39) |
 
 Record store ID, version, macOS build, required APIs and install/update/disable results for each. Compare with Chrome and publish gaps. Password-manager pairing and developer panels are explicit risk spikes, not assumed WebKit features. If one of these workflows is blocked by vendor, policy or platform constraints, document the blocker and get an explicit product decision before marking the feature complete; don't silently swap in an unrelated extension.
 
