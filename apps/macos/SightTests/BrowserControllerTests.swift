@@ -1359,6 +1359,20 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertEqual(browser.realizedPageCount, 0)
   }
 
+  func testSafariBookmarkExportWithoutOuterListKeepsFoldersAndRootLinks() throws {
+    let html = """
+      <!DOCTYPE NETSCAPE-Bookmark-file-1>
+      <HTML><META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+      <TITLE>Bookmarks</TITLE><H1>Bookmarks</H1>
+      <DT><H3 FOLDED>Favorites</H3><DL><p><DT><A HREF="https://first.test/">First</A></DL><p>
+      <DT><H3 FOLDED>Travel</H3><DL><p><DT><A HREF="https://second.test/">Second</A></DL><p>
+      <DT><A HREF="https://root.test/">Root</A></HTML>
+      """
+    let preview = try BookmarkHTMLFile.parse(Data(html.utf8)).preview(in: BrowsingLibrary())
+    XCTAssertEqual(preview.additions.map(\.title), ["First", "Second", "Root"])
+    XCTAssertEqual(preview.additions.map(\.folderPath), [["Favorites"], ["Travel"], nil])
+  }
+
   @MainActor
   func testBookmarkHTMLPreviewIsOfflineProfileBoundAndUndoable() async throws {
     let directory = temporaryDirectory()

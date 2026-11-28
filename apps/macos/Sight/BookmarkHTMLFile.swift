@@ -55,7 +55,14 @@ enum BookmarkHTMLFile {
     defer { xmlFreeDoc(doc) }
 
     var file = BookmarkImport()
+    // Safari can put its outer DT entries directly under HTML without a wrapping DL.
+    let netscape =
+      doc.pointee.intSubset.map {
+        String(cString: $0.pointee.name).caseInsensitiveCompare("NETSCAPE-Bookmark-file-1")
+          == .orderedSame
+      } ?? false
     var foundList = false
+    var foundTerm = false
     var folders: [String] = []
     var heading: String?
     var textSize = 0
@@ -82,6 +89,7 @@ enum BookmarkHTMLFile {
           if folder != nil { folders.removeLast() }
           heading = nil
         case "dt":
+          foundTerm = true
           heading = nil
           try walk(node.pointee.children, inList: inList, inTerm: true, folderBytes: folderBytes)
         case "h3" where inList:
@@ -103,8 +111,8 @@ enum BookmarkHTMLFile {
         }
       }
     }
-    try walk(xmlDocGetRootElement(doc), inList: false, inTerm: false, folderBytes: 0)
-    guard foundList else { throw ReadError.notAnExport }
+    try walk(xmlDocGetRootElement(doc), inList: netscape, inTerm: false, folderBytes: 0)
+    guard foundList || (netscape && foundTerm) else { throw ReadError.notAnExport }
     return file
   }
 }
