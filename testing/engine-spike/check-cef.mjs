@@ -32,7 +32,7 @@ try {
   await once(fixture, 'listening');
   const start = 'http://127.0.0.1:' + fixture.address().port + '/index.html';
   const browser = spawn(resolve(executable), [
-    '--remote-debugging-pipe', '--cache-path=' + profile, '--user-data-dir=' + profile, '--url=' + start,
+    '--use-mock-keychain', '--remote-debugging-pipe', '--cache-path=' + profile, '--user-data-dir=' + profile, '--url=' + start,
   ], { cwd: profile, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   const closed = once(browser, 'close');
   try {

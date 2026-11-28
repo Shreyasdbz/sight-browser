@@ -87,7 +87,7 @@ def run_once(engine, executable, server, measure_memory):
             (Path(directory) / "session.json").write_text(json.dumps({"version": 1, "session": session}))
             env["SIGHT_TEST_SESSION_PATH"] = directory
         else:
-            command.extend(["--cache-path=" + directory, "--user-data-dir=" + directory, "--url=" + url])
+            command.extend(["--use-mock-keychain", "--cache-path=" + directory, "--user-data-dir=" + directory, "--url=" + url])
         before = processes()
         start = time.monotonic()
         process = subprocess.Popen(command, cwd=directory, env=env, stdout=subprocess.DEVNULL,

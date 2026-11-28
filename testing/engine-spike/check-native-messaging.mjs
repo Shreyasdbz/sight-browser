@@ -69,7 +69,7 @@ try {
   await copyFile(new URL('native-echo-fixture.py', import.meta.url), host);
   await chmod(host, 0o700);
   const browser = spawn(executable, [
-    '--user-data-dir=' + data, '--cache-path=' + data, '--remote-debugging-pipe',
+    '--user-data-dir=' + data, '--cache-path=' + data, '--use-mock-keychain', '--remote-debugging-pipe',
     '--load-extension=' + [allowed.path, other.path].join(','), '--url=about:blank',
   ], { cwd: root, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   const closed = once(browser, 'close');
