@@ -31,5 +31,5 @@ This policy applies as each feature lands. For each change test the nearest publ
 
 ## Feature 2 regression evidence
 
-- `WorkspaceTests` covers v1 migration and recovery, round-trip offline interchange, per-Space selection, close/undo, pin-home preservation, private-tab exclusion, and rejection of invalid group and Space references.
+- `WorkspaceTests` covers v1 migration and recovery, round-trip offline interchange, per-Space selection, close/undo, pin-home preservation, private-tab exclusion, and rejection of invalid group and Space references. Tab reordering swaps only neighboring rows in the same sidebar section, including when the saved positions are interleaved.
 - `BrowserControllerTests` checks lazy restore across Spaces, closing a pin without deleting it, and protecting the current session when import cannot be saved. `BrowserJourneyTests` checks keyboard Space switching and pin-home navigation after relaunch. The [exit issue](https://github.com/Shreyasdbz/sight-browser/issues/20) tracks interactive visual, keyboard, and VoiceOver checks.

@@ -7,6 +7,41 @@ import Testing
 private let home = URL(string: "https://example.test/home")!
 private let next = URL(string: "https://example.test/next")!
 
+@Test func reorderingSwapsOnlyNeighborsInTheSameSidebarSection() throws {
+  var session = BrowserSession()
+  let created = session.createGroup("Reference")
+  let group = try #require(created)
+  let a = session.open()
+  let root = session.open(url: home)
+  session.pinTab(root)
+  let b = session.open()
+  let first = session.open(url: home)
+  session.pinTab(first)
+  session.groupTab(first, in: group)
+  let otherRoot = session.open(url: home)
+  session.pinTab(otherRoot)
+  let second = session.open(url: home)
+  session.pinTab(second)
+  session.groupTab(second, in: group)
+
+  let movedUnpinned = session.moveWithinSection(b, towardStart: true)
+  #expect(movedUnpinned)
+  #expect(session.tabs.map(\.id) == [b, root, a, first, otherRoot, second])
+  let movedPastStart = session.moveWithinSection(b, towardStart: true)
+  #expect(!movedPastStart)
+  let movedRootPin = session.moveWithinSection(root, towardStart: false)
+  #expect(movedRootPin)
+  #expect(session.tabs.map(\.id) == [b, otherRoot, a, first, root, second])
+  let movedGroupedPin = session.moveWithinSection(second, towardStart: true)
+  #expect(movedGroupedPin)
+  let movedPastEnd = session.moveWithinSection(first, towardStart: false)
+  #expect(!movedPastEnd)
+  let movedUnknownTab = session.moveWithinSection(UUID(), towardStart: false)
+  #expect(!movedUnknownTab)
+  #expect(session.tabs.map(\.id) == [b, otherRoot, a, second, root, first])
+  #expect(session.selectedID == second)
+}
+
 @Test func spacesKeepIndependentSelectionAndUndoReturnsToItsSource() throws {
   var session = BrowserSession()
   let personal = session.selectedSpaceID

@@ -141,7 +141,7 @@ struct BrowserView: View {
             Spacer()
             control("New Tab", image: "plus", id: "new-tab", action: browser.openTab)
           }
-          ForEach(space.tabs.filter { $0.pin == nil }) { tab in
+          ForEach(space.tabs.filter { $0.section == .unpinned }) { tab in
             tabButton(tab, in: space)
           }
         }
@@ -161,7 +161,7 @@ struct BrowserView: View {
   }
 
   private func pinnedTabs(in groupID: UUID?, space: BrowserSpace) -> some View {
-    ForEach(space.tabs.filter { $0.pin != nil && $0.pin?.groupID == groupID }) { tab in
+    ForEach(space.tabs.filter { $0.section == .pinned(groupID: groupID) }) { tab in
       tabButton(tab, in: space)
     }
   }

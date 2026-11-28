@@ -121,9 +121,10 @@ final class BrowserController {
     selectTab(session.tabs[next].id)
   }
 
-  func moveSelected(_ delta: Int) {
-    guard ready, let id = session.selectedID, let index = selectedIndex else { return }
-    session.move(id, to: index + delta)
+  func moveSelected(towardStart: Bool) {
+    guard ready, let id = session.selectedID,
+      session.moveWithinSection(id, towardStart: towardStart)
+    else { return }
     save()
   }
 

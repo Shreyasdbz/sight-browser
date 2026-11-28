@@ -3,11 +3,23 @@ import Foundation
 
 /// The portable metadata for a tab; no renderer or site data is stored here.
 public struct BrowserTab: Equatable, Identifiable, Sendable {
+  /// Identifies the row list a tab belongs to within its Space.
+  public enum Section: Equatable, Sendable {
+    case unpinned
+    case pinned(groupID: UUID?)
+  }
+
   public let id: UUID
   public internal(set) var url: URL?
   public internal(set) var title: String?
   public let isPrivate: Bool
   public internal(set) var pin: BrowserPin?
+
+  /// A folder's pins are ordered separately from root pins and unpinned tabs.
+  public var section: Section {
+    if let pin { return .pinned(groupID: pin.groupID) }
+    return .unpinned
+  }
 }
 
 /// A durable destination, independent of the tab's current page.
@@ -128,6 +140,22 @@ public struct BrowserSession: Equatable, Sendable {
     let tab = spaces[location.space].tabs.remove(at: location.tab)
     let destination = Self.insertionIndex(index, count: spaces[location.space].tabs.count)
     spaces[location.space].tabs.insert(tab, at: destination)
+  }
+
+  /// Swaps a tab with its previous or next row in the same section.
+  /// Returns false at the edge of the section or for an unknown tab.
+  @discardableResult
+  public mutating func moveWithinSection(_ id: UUID, towardStart: Bool) -> Bool {
+    guard let location = locate(id) else { return false }
+    let tabs = spaces[location.space].tabs
+    let section = tabs[location.tab].section
+    let neighbor =
+      towardStart
+      ? tabs[..<location.tab].lastIndex { $0.section == section }
+      : tabs[(location.tab + 1)...].firstIndex { $0.section == section }
+    guard let neighbor else { return false }
+    spaces[location.space].tabs.swapAt(location.tab, neighbor)
+    return true
   }
 
   /// Moves a tab to another Space without changing its identity or pin home.

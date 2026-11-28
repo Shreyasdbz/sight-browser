@@ -62,9 +62,9 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
       Button("Previous Tab") { browser.stepSelection(-1) }
         .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
-      Button("Move Tab Right") { browser.moveSelected(1) }
+      Button("Move Tab Down") { browser.moveSelected(towardStart: false) }
         .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
-      Button("Move Tab Left") { browser.moveSelected(-1) }
+      Button("Move Tab Up") { browser.moveSelected(towardStart: true) }
         .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
       Button("Next Space") { browser.stepSpace(1) }
         .keyboardShortcut(.downArrow, modifiers: [.command, .option])
