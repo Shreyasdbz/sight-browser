@@ -124,6 +124,45 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testBackgroundAttachmentEndsLoadingWithoutStartingADownload() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let downloads = DownloadCenter { _ in
+      XCTFail("A background attachment must not request a destination")
+      return nil
+    }
+    let browser = BrowserController(sessionDirectory: directory, downloads: downloads)
+    await browser.start()
+    browser.openPrivateTab()
+    let authPage = "http://127.0.0.1:8765/download-auth"
+    browser.addressText = authPage
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil {
+      browser.status.committedURL?.absoluteString == authPage && !browser.status.isLoading
+    }
+    XCTAssertTrue(loaded)
+    let page = try XCTUnwrap(browser.selectedPage)
+    let tab = try XCTUnwrap(browser.session.selectedID)
+
+    browser.addressText = "http://127.0.0.1:8765/fixture-download?slow"
+    XCTAssertTrue(browser.submitAddress())
+    guard await waitUntil({ browser.status.isLoading && page.isMainFrameProvisional }) else {
+      return XCTFail("Expected the attachment navigation to start")
+    }
+    browser.openTab()
+    XCTAssertNotEqual(browser.session.selectedID, tab)
+    guard await waitUntil({ !page.isMainFrameProvisional && !page.webView.isLoading }) else {
+      return XCTFail("Expected WebKit to end the background navigation")
+    }
+
+    browser.selectTab(tab)
+    XCTAssertFalse(browser.status.isLoading)
+    XCTAssertNil(browser.status.error)
+    XCTAssertEqual(browser.status.committedURL?.absoluteString, authPage)
+    XCTAssertTrue(downloads.items.isEmpty)
+  }
+
+  @MainActor
   func testBlobAndDataDownloadLinksUseTheDestinationPicker() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

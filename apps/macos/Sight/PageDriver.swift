@@ -18,7 +18,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     case sameDocument(URL, String?)
     case titleChanged(URL, String?)
     case failed(String)
-    case downloadStarted
+    case loadEnded
     case terminated
   }
 
@@ -235,7 +235,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     phase = .idle
     requested = nil
     retryTarget = nil
-    publish(.downloadStarted)
+    publish(.loadEnded)
     onDownload(download, webView.window)
   }
 
@@ -353,12 +353,15 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       return
     }
     let attempt: Attempt
+    let endedActiveLoad: Bool
     if case .provisional(let active) = phase, active.navigation == navigation {
       attempt = active
       phase = .idle
+      endedActiveLoad = true
     } else if let requested, requested.navigation == navigation {
       attempt = requested
       self.requested = nil
+      endedActiveLoad = false
     } else {
       return
     }
@@ -366,7 +369,9 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     // WebKit can interrupt the provisional frame before handing off an attachment
     // to WKDownload. The policy interruption does not indicate a failed page load.
     let interruptedByPolicy = failure.domain == "WebKitErrorDomain" && failure.code == 102
-    if failure.code != NSURLErrorCancelled && !interruptedByPolicy {
+    if failure.code == NSURLErrorCancelled || interruptedByPolicy {
+      if endedActiveLoad { publish(.loadEnded) }
+    } else {
       retryTarget = retryDestination(for: error, attempt: attempt)
       publishFailure()
     }

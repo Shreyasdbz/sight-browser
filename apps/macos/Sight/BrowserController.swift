@@ -521,7 +521,7 @@ final class BrowserController {
     case .failed(let message):
       state.isLoading = false
       state.error = message
-    case .downloadStarted:
+    case .loadEnded:
       state.isLoading = false
     case .terminated:
       state = PageState(error: "This page stopped unexpectedly. Reload to recover it.")

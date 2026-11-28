@@ -43,3 +43,4 @@ This policy applies as each feature lands. For each change test the nearest publ
 - Permission tests verify origin normalization and require a selected, committed main-frame origin both before and after asynchronous media consent. Download tests exercise a WebKit transfer from a cookie-authenticated attachment, duplicate destinations, picker cancellation, a failed destination, and private transfer teardown.
 - Review regressions cover recovery after a library write error, preserving history deletions over passive tab restoration, WebKit blob/data download links, and revoking media consent without losing Back/Forward navigation.
 - Repeated authenticated attachment clicks stay on the source page without a page-load error. Save, duplicate destination, cancellation, and write failures report their outcome through Downloads.
+- A delayed attachment response in a background tab clears the tab's loading state without starting a download or replacing the committed page.

@@ -53,10 +53,12 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Set-Cookie", "sight_download=allowed; Path=/; HttpOnly")
             self.end_headers()
             self.wfile.write(body)
-        elif self.path == "/fixture-download":
+        elif self.path in ("/fixture-download", "/fixture-download?slow"):
             if "sight_download=allowed" not in self.headers.get("Cookie", "").split("; "):
                 self.send_error(403)
                 return
+            if self.path.endswith("?slow"):
+                sleep(4)
             body = b"Sight synthetic download\n"
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
