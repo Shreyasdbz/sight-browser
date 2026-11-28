@@ -8,6 +8,47 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testMemoryReviewReleasesOnlyChosenTabAndReopensItsPage() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    visit(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+    app.typeKey("t", modifierFlags: .command)
+    visit(second, in: app)
+    assertTab("Second Fixture", at: 1, in: app)
+    app.menuBars.menuBarItems["Browser"].click()
+    app.menuItems["Manage Tab Memory…"].click()
+    let sheet = app.sheets.firstMatch
+    let eligible = sheet.checkBoxes["Release First Fixture in Personal"]
+    XCTAssertTrue(eligible.waitForExistence(timeout: 10))
+    XCTAssertFalse(sheet.checkBoxes["Release Second Fixture in Personal"].exists)
+    let review = sheet.buttons["Review Selection…"]
+    XCTAssertFalse(review.isEnabled)
+    eligible.click()
+    review.click()
+    let release = sheet.buttons["Release Selected Tabs"]
+    XCTAssertTrue(release.waitForExistence(timeout: 5))
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(eligible.waitForExistence(timeout: 5))
+    review.click()
+    release.click()
+    XCTAssertTrue(sheet.staticTexts["memory-feedback"].waitForExistence(timeout: 10))
+    XCTAssertFalse(eligible.exists)
+    XCTAssertFalse(review.isEnabled)
+    sheet.buttons["Done"].click()
+
+    assertAddress(second, in: app)
+    app.buttons["tab-0"].click()
+    assertAddress(first, in: app)
+    XCTAssertTrue(app.webViews.links["Second page"].waitForExistence(timeout: 8))
+  }
+
   func testWebsiteDataPreviewsClearsInNamedProfileAndDisablesInPrivate() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

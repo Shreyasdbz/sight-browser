@@ -40,11 +40,13 @@ final class CommandPalette {
     case save = "Add to Reading List"
     case readingList = "Open Reading List"
     case websiteData = "Manage Website Data"
+    case tabMemory = "Manage Tab Memory"
 
     @MainActor func isAvailable(in browser: BrowserController) -> Bool {
       switch self {
       case .bookmark: browser.canSavePalettePage && !browser.savingBookmarkImport
       case .save: browser.canSavePalettePage
+      case .tabMemory: true
       case .readingList, .websiteData: !browser.isPrivateSelection
       }
     }
@@ -151,12 +153,10 @@ final class CommandPalette {
           id: .match(match.id), title: match.title, detail: detail,
           symbol: tab ? "rectangle.on.rectangle" : "bookmark")
       }
-      if !isPrivate {
-        let actions = Action.allCases.filter {
-          $0.isAvailable(in: browser) && (term.isEmpty || $0.rawValue.localizedCaseInsensitiveContains(term))
-        }.map { Row(id: .action($0), title: $0.rawValue, detail: "Action", symbol: "bolt") }
-        visible.append(contentsOf: actions)
-      }
+      let actions = Action.allCases.filter {
+        $0.isAvailable(in: browser) && (term.isEmpty || $0.rawValue.localizedCaseInsensitiveContains(term))
+      }.map { Row(id: .action($0), title: $0.rawValue, detail: "Action", symbol: "bolt") }
+      visible.append(contentsOf: actions)
       if !term.isEmpty {
         switch AddressIntent(text: term) {
         case .navigate:
@@ -227,6 +227,7 @@ final class CommandPalette {
     case .action(.save): browser.saveSelectedForReading()
     case .action(.readingList): browser.showLibrary(.readingList)
     case .action(.websiteData): browser.openDiskCleanup()
+    case .action(.tabMemory): browser.openMemoryCleanup()
     }
   }
 }

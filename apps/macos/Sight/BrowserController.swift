@@ -52,6 +52,9 @@ final class BrowserController {
   private(set) var libraryWarning: String?
   var libraryPanel: LibraryPanel?
   private(set) var diskCleanup: DiskCleanup?
+  private(set) var memoryCleanup: MemoryCleanup?
+  // Only released regular tabs have a snapshot. Switching profiles discards it.
+  private var releasedPages: [UUID: (state: Any, zoom: CGFloat, scroll: CGPoint?, url: URL)] = [:]
   private(set) var findRequest = 0
   private(set) var session = BrowserSession()
   private(set) var ready = false
@@ -120,7 +123,7 @@ final class BrowserController {
   }
 
   func togglePalette() {
-    guard ready, libraryPanel == nil, diskCleanup == nil else { return }
+    guard ready, libraryPanel == nil, diskCleanup == nil, memoryCleanup == nil else { return }
     if palette != nil { dismissPalette(restoringFocus: true); return }
     palette = CommandPalette(browser: self)
     refreshPalette()
@@ -194,6 +197,7 @@ final class BrowserController {
     else { return }
     dismissPalette()
     closeDiskCleanup()
+    closeMemoryCleanup()
     ready = false
     extensions?.stop()
     extensions = nil
@@ -201,6 +205,7 @@ final class BrowserController {
     pendingWrite = nil
     pendingLibraryWrite = nil
     pages.removeAll()
+    releasedPages.removeAll()
     pageState.removeAll()
     privateDataStore = nil
     downloads.clear()
@@ -347,6 +352,7 @@ final class BrowserController {
   func closeTab(_ id: UUID) {
     guard ready, let tab = session.tab(id) else { return }
     session.close(id)
+    releasedPages[id] = nil
     pages[id] = nil
     pageState[id] = nil
     if tab.isPrivate, !session.spaces.contains(where: { $0.tabs.contains(where: \.isPrivate) }) {
@@ -476,6 +482,7 @@ final class BrowserController {
     let candidate = imported.portableWorkspace()
     dismissPalette()
     closeDiskCleanup()
+    closeMemoryCleanup()
     ready = false
     var replaced = false
     defer { finishWorkspaceTransition(revealRestoredSelection: replaced) }
@@ -488,6 +495,7 @@ final class BrowserController {
       return false
     }
     pages.removeAll()
+    releasedPages.removeAll()
     pageState.removeAll()
     privateDataStore = nil
     downloads.clear(privateOnly: true)
@@ -577,7 +585,7 @@ final class BrowserController {
   }
 
   func openDiskCleanup() {
-    guard ready, !isPrivateSelection, diskCleanup == nil, libraryPanel == nil else { return }
+    guard ready, !isPrivateSelection, diskCleanup == nil, memoryCleanup == nil, libraryPanel == nil else { return }
     dismissPalette()
     diskCleanup = DiskCleanup(
       profileName: profile.name, store: regularDataStore,
@@ -611,7 +619,7 @@ final class BrowserController {
 
   func showLibrary(_ panel: LibraryPanel) {
     guard ready, !isPrivateSelection else { return }
-    guard diskCleanup == nil else { return }
+    guard diskCleanup == nil, memoryCleanup == nil else { return }
     dismissPalette()
     libraryPanel = panel
   }
@@ -742,6 +750,7 @@ final class BrowserController {
   }
 
   private func revealSelection(navigatingTo destination: URL? = nil) {
+    if let memoryCleanup, memoryCleanup.isPrivate != isPrivateSelection { closeMemoryCleanup() }
     if isPrivateSelection { closeDiskCleanup() }
     dismissPalette()
     extensions?.syncTabs()
@@ -759,7 +768,14 @@ final class BrowserController {
 
   private func openStoredPage(_ url: URL, for id: UUID, restoring: Bool) {
     if AddressIntent.allowsNavigation(to: url) {
-      realize(id).open(url, restoring: restoring)
+      let released = releasedPages.removeValue(forKey: id)
+      let page = realize(id)
+      if let released, released.url == url {
+        page.webView.pageZoom = released.zoom
+        page.wake(state: released.state, url: url, scrollPosition: released.scroll)
+      } else {
+        page.open(url, restoring: restoring)
+      }
     } else if session.tab(id)?.isPrivate == false,
       let context = extensions?.pageContext(for: url),
       let configuration = context.webViewConfiguration
@@ -798,6 +814,7 @@ final class BrowserController {
     extensionConfiguration: WKWebViewConfiguration? = nil
   ) -> PageDriver {
     if let existing = pages[id] { return existing }
+    releasedPages[id] = nil
     let interval = Self.signposter.beginInterval("RealizePage")
     defer { Self.signposter.endInterval("RealizePage", interval) }
     let dataStore: WKWebsiteDataStore
@@ -825,7 +842,7 @@ final class BrowserController {
           download.cancel(nil)
           return
         }
-        self.downloads.accept(download, in: window, isPrivate: tab.isPrivate)
+        self.downloads.accept(download, in: window, isPrivate: tab.isPrivate, tabID: id)
       },
       publish: { [weak self] change in
         guard let self, self.pages[id]?.instanceID == instance else { return }
@@ -994,5 +1011,66 @@ final class BrowserController {
     #endif
     return URL.applicationSupportDirectory.appendingPathComponent(
       "Sight/LocalSession", isDirectory: true)
+  }
+}
+
+extension BrowserController {
+  func openMemoryCleanup() {
+    guard ready, memoryCleanup == nil, diskCleanup == nil, libraryPanel == nil else { return }
+    dismissPalette()
+    memoryCleanup = MemoryCleanup(browser: self)
+  }
+
+  func closeMemoryCleanup() {
+    memoryCleanup?.close()
+    memoryCleanup = nil
+  }
+
+  func memoryRows(for panel: MemoryCleanup) -> [MemoryCleanup.Row] {
+    guard memoryCleanup === panel, ready, panel.isPrivate == isPrivateSelection else { return [] }
+    let selectedID = session.selectedID
+    return session.spaces.flatMap { space in
+      space.tabs.compactMap { tab in
+        guard tab.isPrivate == panel.isPrivate else { return nil }
+        let page = pages[tab.id]
+        let document = page.map { MemoryCleanup.Document(instance: $0.instanceID, generation: $0.releaseGeneration) }
+        let status: MemoryCleanup.Status
+        if tab.id == selectedID { status = .protected("Current tab") }
+        else if let page { status = releaseBlocker(for: tab.id, page: page).map { .protected($0) } ?? .available }
+        else { status = .dormant }
+        return MemoryCleanup.Row(id: tab.id, title: tab.title ?? tab.url?.host ?? "New Tab",
+                                 space: space.name, document: document, status: status)
+      }
+    }
+  }
+
+  private func releaseBlocker(for id: UUID, page: PageDriver) -> String? {
+    if id == session.selectedID { return "Current tab" }
+    if downloads.hasActiveDownload(for: id) { return "Download in progress" }
+    if pageState[id]?.error != nil { return "Page needs attention" }
+    return page.immediateReleaseBlocker
+  }
+
+  /// Check the exact document selected during review. Recheck native state after the last
+  /// WebKit callback, then detach synchronously so a tab selection cannot interleave.
+  func checkMemoryRow(_ row: MemoryCleanup.Row, in panel: MemoryCleanup, releasing: Bool) async -> MemoryCleanup.Status {
+    func current(_ page: PageDriver) -> Bool {
+      ready && memoryCleanup === panel && panel.isPrivate == isPrivateSelection
+        && pages[row.id] === page && row.document?.instance == page.instanceID
+        && row.document?.generation == page.releaseGeneration
+    }
+    guard let page = pages[row.id], current(page) else { return .protected("Tab changed") }
+    if let reason = releaseBlocker(for: row.id, page: page) { return .protected(reason) }
+    if let reason = await page.releaseBlocker() { return .protected(reason) }
+    guard current(page) else { return .protected("Page changed") }
+    if let reason = releaseBlocker(for: row.id, page: page) { return .protected(reason) }
+    guard releasing else { return .available }
+    guard let url = page.committedURL, let state = page.webView.interactionState else {
+      return .protected("Navigation history unavailable")
+    }
+    releasedPages[row.id] = (state, page.webView.pageZoom, page.releaseScrollPosition, url)
+    pages[row.id] = nil
+    pageState[row.id] = nil
+    return .dormant
   }
 }

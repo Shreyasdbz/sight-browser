@@ -155,11 +155,16 @@ private struct BrowserCommands: Commands {
         .disabled(browser.status.committedURL == nil || browser.isPrivateSelection || browser.savingBookmarkImport)
     }
     CommandMenu("Browser") {
+      Button("Manage Tab Memory…") {
+        guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
+        browser.openMemoryCleanup()
+      }
+      .disabled(browserWindow != true || !browser.ready || browser.memoryCleanup != nil || browser.diskCleanup != nil || browser.libraryPanel != nil)
       Button("Manage Website Data…") {
         guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
         browser.openDiskCleanup()
       }
-      .disabled(browserWindow != true || !browser.ready || browser.isPrivateSelection || browser.diskCleanup != nil || browser.libraryPanel != nil)
+      .disabled(browserWindow != true || !browser.ready || browser.isPrivateSelection || browser.memoryCleanup != nil || browser.diskCleanup != nil || browser.libraryPanel != nil)
       Button("Command Palette…") {
         guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
         browser.togglePalette()

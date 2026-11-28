@@ -25,6 +25,14 @@ WebKit does not report a byte total for an entire site group or an individual da
 
 Filter by site and select individual categories. Tab and Shift+Tab move through the filter and checkboxes, and Space toggles the focused category. **Review Selection…** lists the selected site groups and categories and describes the effects. For example, clearing cookies may sign you out, and clearing databases can discard locally saved work. **Cancel** returns to the inventory with your selections. **Clear Selected Data** (Cmd+Return in the review) applies the reviewed choices to the named profile, then reads the store again. If a category still appears, Sight keeps it selected for another review. An active site can recreate data.
 
+## Managing tab memory
+
+Choose **Browser → Manage Tab Memory…** or search for **Manage Tab Memory** with Cmd+K. The chart measures Sight’s own process across profiles. WebKit runs pages and other services in separate processes. The tab counts show how many tabs you can release, how many are protected and how many are already dormant in the current profile and browsing mode.
+
+Filter by tab or Space, select inactive tabs and choose **Review Selection…**. The review lists each tab that will reload when you next select it. Cancel keeps the selection. **Release Selected Tabs** (Cmd+Return) checks each document again. A page you selected, edited or reloaded during review stays open. Sight keeps pages with active loads, downloads, media, capture or content it cannot inspect, and leaves private pages loaded. Opening the panel leaves dormant tabs asleep.
+
+Releasing a tab keeps its place in the workspace. Sight holds WebKit history, zoom and the main document’s scroll position in memory for the next visit to that tab. Reloading can discard other page state. Closing the tab or switching profiles discards its snapshot. Before and current host measurements can rise or fall as Sight runs.
+
 ## Reading articles
 
 Choose **Browser → Show Reader**, click the document button beside the address field, or press **Cmd+Shift+R**. The address and origin remain visible. Reader uses the loaded page, retains headings and web links, and displays descriptive image text when available. Find, zoom and print target the reading view. Press the shortcut again or click **Hide Reader** to return to the same page and scroll position. Following a web link opens it in that tab.
