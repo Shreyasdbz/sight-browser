@@ -4,7 +4,7 @@ import SightCore
 
 /// Downloads one explicitly requested package without cookies, tracking, or an updater.
 final class ChromeStoreFetcher: NSObject, URLSessionTaskDelegate, Sendable {
-  enum Failure: Error { case invalidResponse, packageTooLarge }
+  enum Failure: Error { case invalidResponse, noPackageAvailable, packageTooLarge }
 
   static func request(for listing: ChromeWebStoreListing) -> URLRequest? {
     var endpoint = URLComponents()
@@ -14,7 +14,7 @@ final class ChromeStoreFetcher: NSObject, URLSessionTaskDelegate, Sendable {
     endpoint.queryItems = [
       .init(name: "response", value: "redirect"),
       .init(name: "acceptformat", value: "crx3"),
-      .init(name: "prodversion", value: "131.0.0.0"),
+      .init(name: "prodversion", value: "159.0.8154.34"),
       .init(name: "x", value: "id=\(listing.id)&uc"),
     ]
     guard let url = endpoint.url else { return nil }
@@ -42,9 +42,7 @@ final class ChromeStoreFetcher: NSObject, URLSessionTaskDelegate, Sendable {
     let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     defer { session.invalidateAndCancel() }
     let (bytes, response) = try await session.bytes(for: request)
-    guard let response = response as? HTTPURLResponse, response.statusCode == 200,
-      Self.allowsResponse(from: response.url)
-    else { throw Failure.invalidResponse }
+    try Self.validate(response)
     let limit = VerifiedCRX.maximumPackageSize
     guard response.expectedContentLength <= limit else { throw Failure.packageTooLarge }
     var data = Data()
@@ -53,6 +51,13 @@ final class ChromeStoreFetcher: NSObject, URLSessionTaskDelegate, Sendable {
       data.append(byte)
     }
     return try VerifiedCRX(data: data, listing: listing)
+  }
+
+  static func validate(_ response: URLResponse) throws {
+    guard let response = response as? HTTPURLResponse, allowsResponse(from: response.url)
+    else { throw Failure.invalidResponse }
+    if response.statusCode == 204 { throw Failure.noPackageAvailable }
+    guard response.statusCode == 200 else { throw Failure.invalidResponse }
   }
 
   func urlSession(

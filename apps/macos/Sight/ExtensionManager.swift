@@ -120,6 +120,10 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
       try Task.checkCancellation()
       guard running, browser?.isPrivateSelection == false else { throw Failure.inactive }
       review = candidate
+    } catch ChromeStoreFetcher.Failure.noPackageAvailable {
+      if running {
+        error = "Chrome Web Store did not offer an installable package for this listing."
+      }
     } catch {
       try? files.removeItem(at: staging)
       if running { self.error = "Sight could not download, verify, or read this extension." }

@@ -7,6 +7,26 @@ import XCTest
 @testable import Sight
 
 final class BrowserControllerTests: XCTestCase {
+  func testStoreFetcherDistinguishesNoPackageFromInvalidResponses() throws {
+    let url = try XCTUnwrap(URL(string: "https://clients2.google.com/service/update2/crx"))
+    for status in [200, 204, 503] {
+      let response = try XCTUnwrap(
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+      switch status {
+      case 200:
+        XCTAssertNoThrow(try ChromeStoreFetcher.validate(response))
+      case 204:
+        XCTAssertThrowsError(try ChromeStoreFetcher.validate(response)) {
+          XCTAssertEqual($0 as? ChromeStoreFetcher.Failure, .noPackageAvailable)
+        }
+      default:
+        XCTAssertThrowsError(try ChromeStoreFetcher.validate(response)) {
+          XCTAssertEqual($0 as? ChromeStoreFetcher.Failure, .invalidResponse)
+        }
+      }
+    }
+  }
+
   #if DEBUG
     @MainActor
     func testExtensionManagerRequiresReviewAndKeepsUnpackedInstallProfileLocal() async throws {
