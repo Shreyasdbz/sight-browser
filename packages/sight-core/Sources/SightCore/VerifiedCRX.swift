@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
-import Crypto
 import Foundation
 import ZIPFoundation
 import _CryptoExtras
+
+#if canImport(CryptoKit)
+  import CryptoKit
+#else
+  import Crypto
+#endif
 
 /// A CRX3 package verified against the expected Store ID and its developer key.
 public struct VerifiedCRX: Sendable {

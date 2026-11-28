@@ -27,6 +27,28 @@ final class BrowserControllerTests: XCTestCase {
     }
   }
 
+  func testChromeStoreRequestUsesCurrentPackageSelectionVersion() throws {
+    let id = "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
+    let url = try XCTUnwrap(URL(string: "https://chromewebstore.google.com/detail/\(id)"))
+    let listing = try XCTUnwrap(ChromeWebStoreListing(url: url))
+    let request = try XCTUnwrap(ChromeStoreFetcher.request(for: listing))
+    let endpoint = try XCTUnwrap(request.url)
+    let components = try XCTUnwrap(URLComponents(url: endpoint, resolvingAgainstBaseURL: false))
+    let query = try XCTUnwrap(components.queryItems)
+
+    XCTAssertEqual(components.scheme, "https")
+    XCTAssertEqual(components.host, "clients2.google.com")
+    XCTAssertEqual(components.path, "/service/update2/crx")
+    XCTAssertEqual(
+      query, [
+        .init(name: "response", value: "redirect"),
+        .init(name: "acceptformat", value: "crx3"),
+        .init(name: "prodversion", value: "159.0.8154.34"),
+        .init(name: "x", value: "id=\(id)&uc"),
+      ])
+    XCTAssertEqual(request.allHTTPHeaderFields, ["User-Agent": "Sight"])
+  }
+
   #if DEBUG
     @MainActor
     func testExtensionOptionsAndTabRequestsStayInRegularProfile() async throws {

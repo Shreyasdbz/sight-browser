@@ -14,7 +14,9 @@ let package = Package(
     .target(
       name: "SightCore",
       dependencies: [
-        .product(name: "Crypto", package: "swift-crypto"),
+        // CryptoKit supplies this API on macOS. A second explicit Crypto product
+        // alongside _CryptoExtras makes Xcode link a missing framework.
+        .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
         .product(name: "_CryptoExtras", package: "swift-crypto"),
         .product(name: "ZIPFoundation", package: "ZIPFoundation"),
       ]),

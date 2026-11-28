@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
-import Crypto
 import Foundation
 import Testing
 import ZIPFoundation
 import _CryptoExtras
 
 @testable import SightCore
+
+#if canImport(CryptoKit)
+  import CryptoKit
+#else
+  import Crypto
+#endif
 
 @Test(arguments: [false, true])
 func verifiedCRXInstallsOnlyUntamperedPackages(rsa: Bool) throws {
