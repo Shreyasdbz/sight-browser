@@ -86,7 +86,7 @@ The portable regression covers ranking, case folding, scheme and www prefixes, r
 
 Portable fixtures cover duplicate URLs, Unicode, repeated folder names across branches, an address saved while the preview is open, manual re-saving, and undo after archive decoding. Native parser fixtures cover Safari’s top-level entries, Chrome-style nested lists, incomplete HTML, glossary rejection and exclusion of description links. A native disk failure on import and on undo preserves the last committed state. Retrying each operation succeeds.
 
-On arm64 macOS 27.2.1 the native file picker opened a synthetic export with two new bookmarks, two duplicates and two skipped entries. Cancelling preserved the single existing bookmark. Confirming retained its title and folder and added both Unicode entries. After relaunch, undo removed exactly those two additions and cleared the persisted receipt.
+On arm64 macOS 27.2.1 the native file picker opened a synthetic export with two new bookmarks, two duplicates and two skipped entries. Cancelling preserved the single existing bookmark. Confirming retained its title and folder and added both Unicode entries. After relaunch, undo removed exactly those two additions and cleared the persisted receipt. A separate keyboard run opened Bookmarks with Cmd+Shift+B and the file picker with Cmd+Shift+I. Return confirmed the preview. With the bookmarks list focused, Cmd+Z undid the import both immediately and after a fresh launch.
 
 ## Address clipboard
 

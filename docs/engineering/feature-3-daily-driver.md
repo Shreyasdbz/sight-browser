@@ -11,9 +11,9 @@ Use an unsigned Apple silicon debug build and a fresh app state or disposable ma
 
 ## Importing bookmarks
 
-Open **Library → Bookmarks** in a regular profile and choose **Import Bookmark HTML…**. The preview shows the destination profile, new addresses and their folder paths, duplicate count, and entries skipped because they lack an eligible web address. Import adds the reviewed entries in file order. Existing bookmarks keep their titles and places. Equal folder names under different parents retain their paths. The library displays folders as breadcrumbs on bookmarks. Empty folders have no entry in the library.
+In a regular profile, open **Library → Bookmarks** (Cmd+Shift+B) and choose **Import Bookmark HTML…** (Cmd+Shift+I). The preview shows the destination profile, new addresses and their folder paths, duplicate count, and entries skipped because they lack an eligible web address. Import adds the reviewed entries in file order. Existing bookmarks keep their titles and places. Equal folder names under different parents retain their paths. The library displays folders as breadcrumbs on bookmarks. Empty folders have no entry in the library.
 
-**Undo Last Import** in the same profile removes the latest imported batch, including after quitting and reopening Sight. Saving a bookmark again keeps it when the batch is undone. A failed disk write leaves the previous bookmarks and undo action available for retry. The importer accepts local bookmark HTML up to 32 MiB, parses it offline, and limits the expanded title, URL and folder data to the same size.
+**Undo Last Import** (Cmd+Z with the bookmarks list focused) in the same profile removes the latest imported batch, including after quitting and reopening Sight. Saving a bookmark again keeps it when the batch is undone. A failed disk write leaves the previous bookmarks and undo action available for retry. The importer accepts local bookmark HTML up to 32 MiB, parses it offline, and limits the expanded title, URL and folder data to the same size.
 
 ## Clipboard commands
 
