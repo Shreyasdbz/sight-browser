@@ -138,6 +138,40 @@ final class PageReleaseSafetyTests: XCTestCase {
     XCTAssertEqual(restoring, [true])
   }
 
+  func testReturningToSameURLDoesNotRestartWakeScrollReplay() async throws {
+    let article = first.deletingLastPathComponent().appendingPathComponent("article.html")
+    let store = regularStore()
+    let source = try await load(article, store: store)
+    let state = try XCTUnwrap(source.webView.interactionState)
+    let finished = expectation(description: "Restored article finished")
+    let page = PageDriver(dataStore: store) { change in
+      if case .finished = change { finished.fulfill() }
+    }
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = page.webView
+    window.orderFront(nil)
+    page.wake(state: state, url: article, scrollPosition: CGPoint(x: 0, y: 640))
+    await fulfillment(of: [finished], timeout: 8)
+
+    let location = try await page.webView.callAsyncJavaScript("""
+      history.scrollRestoration = 'manual';
+      history.pushState(null, '', '?draft');
+      history.scrollRestoration = 'manual';
+      const returned = new Promise(resolve => addEventListener('popstate', () => {
+        scrollTo(0, 0); resolve(location.href);
+      }, {once: true}));
+      history.back();
+      return await Promise.race([returned, new Promise(resolve => setTimeout(() => resolve('timeout'), 2000))]);
+      """, contentWorld: .page)
+    XCTAssertEqual(location as? String, article.absoluteString)
+    try await Task.sleep(for: .milliseconds(900))
+    let y = try await page.webView.evaluateJavaScript("scrollY")
+    XCTAssertEqual(y as? Int, 0)
+  }
+
   func testResponseToPOSTIsNeverReleasedForAutomaticReplay() async throws {
     let finished = expectation(description: "POST response displayed")
     let page = PageDriver(dataStore: regularStore()) { change in

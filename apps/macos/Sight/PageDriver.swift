@@ -545,16 +545,21 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     phase = .idle
     if let position = wakeScroll, position.url == url, webView.url == url {
       let script = """
-        let active = true;
-        addEventListener('pagehide', () => { active = false; }, {once: true});
+        const lifetime = new AbortController();
+        const cancel = () => lifetime.abort();
+        for (const event of ['pagehide', 'popstate', 'hashchange'])
+          addEventListener(event, cancel, {capture: true, signal: lifetime.signal});
+        globalThis.navigation?.addEventListener('currententrychange', cancel, {signal: lifetime.signal});
         const restore = () => {
-          if (!active || location.href !== expected || globalThis.sightCanRestoreScroll !== true) return;
+          if (lifetime.signal.aborted) return;
+          if (location.href !== expected || globalThis.sightCanRestoreScroll !== true) { cancel(); return; }
           if ((scrollX === 0 || scrollX === x) && (scrollY === 0 || scrollY === y))
             window.scrollTo({left: x, top: y, behavior: 'instant'});
         };
         restore();
         // WebKit can apply its own history scroll position after didFinish, during the first layouts.
-        for (const delay of [75, 250, 600]) setTimeout(restore, delay);
+        for (const delay of [75, 250]) setTimeout(restore, delay);
+        setTimeout(() => { restore(); cancel(); }, 600);
         """
       webView.callAsyncJavaScript(script, arguments: [
         "expected": url.absoluteString, "x": position.point.x, "y": position.point.y,

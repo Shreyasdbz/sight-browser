@@ -144,6 +144,8 @@ Native controller tests verify the released view deallocates, the tab retains it
 
 In the guest, VoiceOver read the release checkbox, review warning and 95,750,848-byte before measurement. Cmd+K reopened the released page in a new WebContent process. In the refreshed panel VoiceOver read the current 92,900,160-byte host sample and one of two tabs available.
 
+A separate desktop run restored a 2,436 CSS-pixel scroll position and then navigated Back. Review found a same-document race when a router returned to the original URL during restoration. The regression test has the router scroll to the top on Back and checks it stays there after the final scheduled restore.
+
 ## Optional engine qualification
 
 The [Chromium trial](../research/chromium.md) records arm64 upstream-client results and repeat commands. The loopback check covers link navigation, an explicit renderer failure and reload, and regular/private cookie and local storage isolation. It disposes two successive private contexts and verifies that each context and its targets disappear from Chromium’s live lists. Repeat the same checks against the native Sight host before offering engine switching.
