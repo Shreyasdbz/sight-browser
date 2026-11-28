@@ -158,8 +158,11 @@ final class BrowserJourneyTests: XCTestCase {
 
     let siblingRow = app.buttons["tab-1"]
     XCTAssertTrue(siblingRow.exists)
-    let disclosure = parentLabel.coordinate(withNormalizedOffset: .zero)
-      .withOffset(CGVector(dx: 5, dy: parentActions.frame.midY - parentLabel.frame.minY))
+    // The disclosure's accessibility frame can extend left of the window.
+    // The root chevron sits just inside the sidebar's 10-point leading inset.
+    let window = app.windows.firstMatch
+    let disclosure = window.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: 14, dy: parentLabel.frame.midY - window.frame.minY))
     disclosure.click()
     let hidden = XCTNSPredicateExpectation(
       predicate: NSPredicate { _, _ in
