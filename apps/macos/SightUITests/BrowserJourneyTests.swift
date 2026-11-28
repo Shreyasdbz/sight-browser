@@ -41,6 +41,56 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertEqual(handle.frame.midX, initial, accuracy: 1)
   }
 
+  func testDropReordersTabsAndSiblingGroupsAndPreservesSelection() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let space = UUID(), parent = UUID(), one = UUID(), two = UUID()
+    let pin = UUID(), alpha = UUID(), beta = UUID()
+    let archive = """
+      {"version":2,"session":{"selectedSpaceID":"\(space)","closed":[],"spaces":[
+        {"id":"\(space)","name":"Personal","selectedID":"\(pin)","groups":[
+          {"id":"\(parent)","name":"Projects"},
+          {"id":"\(one)","name":"Reading","parentID":"\(parent)"},
+          {"id":"\(two)","name":"Writing","parentID":"\(parent)"}
+        ],"tabs":[
+          {"metadata":{"id":"\(pin)","url":"\(first)"},"home":"\(first)","groupID":"\(one)"},
+          {"metadata":{"id":"\(alpha)","title":"Alpha"}},
+          {"metadata":{"id":"\(beta)","title":"Beta"}}
+        ]}]}}
+      """
+    try Data(archive.utf8).write(to: directory.appendingPathComponent("session.json"))
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+    assertAddress(first, in: app)
+    func drag(_ from: XCUIElement, _ to: XCUIElement) {
+      let middle = CGVector(dx: 0.5, dy: 0.5)
+      from.coordinate(withNormalizedOffset: middle)
+        .click(forDuration: 0.4, thenDragTo: to.coordinate(withNormalizedOffset: middle))
+    }
+    let a = app.buttons["tab-1"], b = app.buttons["tab-2"]
+    drag(a, app.buttons["tab-0"])
+    assertTab("Alpha", at: 1, in: app)
+    drag(b, a)
+    assertTab("Beta", at: 1, in: app)
+    let reading = app.descendants(matching: .any)["pinned-group-\(one)"].firstMatch
+    let writing = app.descendants(matching: .any)["pinned-group-\(two)"].firstMatch
+    XCTAssertLessThan(reading.frame.midY, writing.frame.midY)
+    drag(writing, reading)
+    let reordered = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in writing.frame.midY < reading.frame.midY }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [reordered], timeout: 5), .completed)
+    assertAddress(first, in: app)
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    app.launch()
+    assertAddress(first, in: app)
+    assertTab("Beta", at: 1, in: app)
+    XCTAssertLessThan(writing.frame.midY, reading.frame.midY)
+  }
+
   func testPrivateTabIsLabeledAndDoesNotRestore() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

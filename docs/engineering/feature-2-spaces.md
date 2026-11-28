@@ -30,8 +30,10 @@ Drag the divider between the workspace and the page, or focus it and press Left 
 
 On arm64 macOS 27.2.1 the native splitter exposed its role, label, width in points, and both adjustable actions. Shift+Tab from the address field reached it. At 640 points the effective width was 231. A further accessibility increment at that limit preserved the 430-point preference when the window widened again. Space, group and tab controls fit, including an operable group disclosure. SwiftUI reported the root disclosure’s accessibility frame 12.5 points past the window edge; the visible chevron responded inside the window. This run exercised the macOS accessibility interface without checking spoken VoiceOver output.
 
-## Remaining visual polish
+## Sidebar row reordering
 
-- Arc-style drag-and-drop would make spatial reordering and moves easier to discover. Sight exposes these actions in menus and provides shortcuts for tab moves within a section.
+Drag a tab onto a sibling to take its position within ordinary tabs, root pins, or one pinned group. Drag a group by its label onto another group with the same parent. The destination outline identifies eligible rows. The selected tab, group membership and the positions belonging to other sections are preserved. Cmd-Shift-Left/Right moves the selected tab one position. Group Actions provides Move Group Up and Move Group Down. Use the existing menus for intentional changes of Space or parent.
+
+The drag carries row identity through a process-local transfer type. The receiving window, profile and Space must match, and the session rechecks the two rows before saving.
 
 Exact macOS 15.4 and signed distribution were outside this run. The VM figures describe the fixture workspace and leave release budgets on physical Apple silicon open.
