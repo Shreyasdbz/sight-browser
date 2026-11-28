@@ -292,9 +292,9 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     var item = items[index]
     if allowed { item.sites.insert(key) } else { item.sites.remove(key) }
     do {
-      guard let site = URL(string: key) else { throw Failure.siteUnavailable }
+      guard sitePattern(key) != nil else { throw Failure.siteUnavailable }
       if !item.developer { try write(item, to: installedFolder(item)) }
-      contexts[id]?.setPermissionStatus(allowed ? .grantedExplicitly : .unknown, for: site)
+      contexts[id]?.grantedPermissionMatchPatterns = siteGrants(item)
       items[index] = item
       if !allowed { closePopup() }
     } catch {
@@ -387,6 +387,19 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     return components.string
   }
 
+  private func sitePattern(_ key: String) -> WKWebExtension.MatchPattern? {
+    guard let url = URL(string: key), addressKey(url) == key,
+      let scheme = url.scheme, let host = url.host, !host.contains("*")
+    else { return nil }
+    return try? WKWebExtension.MatchPattern(scheme: scheme, host: host, path: "/*")
+  }
+
+  private func siteGrants(_ item: Item) -> [WKWebExtension.MatchPattern: Date] {
+    Dictionary(
+      item.sites.compactMap { sitePattern($0).map { ($0, Date.distantFuture) } },
+      uniquingKeysWith: { first, _ in first })
+  }
+
   private func inspect(_ resources: URL, id: String, staging: URL?) async throws -> Review {
     let webExtension = try await WKWebExtension(resourceBaseURL: resources)
     guard webExtension.manifestVersion == 3,
@@ -434,15 +447,10 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     let context = WKWebExtensionContext(for: webExtension)
     context.uniqueIdentifier = item.id
     context.hasAccessToPrivateData = false
-    context.grantedPermissionMatchPatterns = [:]
+    context.grantedPermissionMatchPatterns = siteGrants(item)
     context.grantedPermissions = Dictionary(
       uniqueKeysWithValues:
         item.permissions.map { (WKWebExtension.Permission(rawValue: $0), Date.distantFuture) })
-    for site in item.sites {
-      if let url = URL(string: site), addressKey(url) == site {
-        context.setPermissionStatus(.grantedExplicitly, for: url)
-      }
-    }
     try controller.load(context)
     contexts[item.id] = context
   }

@@ -25,7 +25,7 @@ final class BrowserControllerTests: XCTestCase {
           "name": "Sight review fixture",
           "version": "1.0",
           "permissions": ["storage"],
-          "host_permissions": ["https://example.com/*"],
+          "host_permissions": ["<all_urls>"],
           "action": { "default_title": "Fixture" }
         }
         """
@@ -50,6 +50,22 @@ final class BrowserControllerTests: XCTestCase {
       let context = try XCTUnwrap(manager.controller.extensionContexts.first)
       XCTAssertFalse(context.hasAccess(to: site))
       XCTAssertTrue(manager.hasAction(item.id))
+
+      let fixtureSite = try XCTUnwrap(URL(string: "http://localhost:8765/index.html"))
+      let otherScheme = try XCTUnwrap(URL(string: "https://localhost:8765/"))
+      let subdomain = try XCTUnwrap(URL(string: "http://child.localhost:8765/"))
+      browser.addressText = fixtureSite.absoluteString
+      XCTAssertTrue(browser.submitAddress())
+      let loaded = await waitUntil {
+        browser.status.committedURL == fixtureSite && !browser.status.isLoading
+      }
+      XCTAssertTrue(loaded)
+      manager.setSite(true, for: item.id, url: fixtureSite)
+      XCTAssertTrue(context.hasAccess(to: fixtureSite))
+      XCTAssertFalse(context.hasAccess(to: otherScheme))
+      XCTAssertFalse(context.hasAccess(to: subdomain))
+      manager.setSite(false, for: item.id, url: fixtureSite)
+      XCTAssertFalse(context.hasAccess(to: fixtureSite))
 
       await manager.setEnabled(false, for: item.id)
       XCTAssertTrue(manager.controller.extensionContexts.isEmpty)
