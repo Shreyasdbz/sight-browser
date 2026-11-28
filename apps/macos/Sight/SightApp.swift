@@ -113,6 +113,8 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut("w", modifiers: [.command, .shift])
     }
     CommandGroup(replacing: .printItem) {
+      Button("Share Page…", action: browser.shareSelectedPage)
+        .disabled(browserWindow != true || browser.shareablePageURL == nil)
       Button("Print…") {
         guard let window = browser.selectedPage?.displayedView.window,
           let operation = browser.printOperation()

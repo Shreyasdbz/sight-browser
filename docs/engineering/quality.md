@@ -132,6 +132,14 @@ The portable fixtures check signed links, query byte preservation, site-specific
 
 Cmd+P opens the system print sheet for the current committed page. On arm64 macOS 27.2.1, a fixture with a CSS page break produced two PDF pages in both a regular and a private tab. PDFKit checked the selected document’s heading and text on both pages. The keyboard UI journey opened and cancelled the system sheet in each tab. A separate native Save as PDF run wrote a 20,321-byte, two-page document. PDFKit found the expected heading and body on each page. Cancelling a second save after entering a different filename left that destination absent. The private job uses a generic title and the private fixture stayed out of Sight history. Physical printer output and macOS 15.4 are outside this run.
 
+## Sharing a web page
+
+Application-hosted tests invoke the File command’s controller action and activate the Notes and Reminders search results in Cmd+K. A synthetic redirect shares its final URL while an unsent address draft remains in the field. A separate fixture preserves the query and fragment. Blank and private tabs, stale palette actions, credential-bearing addresses, and pending or failed navigations produce no handoff. The presenter used by the tests receives only the selected URL and view. Dismissing without choosing a destination leaves the session and library intact.
+
+On an arm64 macOS 26.6.2 guest, typing Reminders in the palette opened AppKit’s share picker. It previewed the synthetic page title and host and offered Notes and Reminders. The first menu build omitted **Share Page…** because a neighboring SwiftUI command group replaced the Print section. The File menu regression checks both commands together and checks their availability after switching to a private tab.
+
+After the menu fix, **File → Share Page…** opened the same picker. VoiceOver identified its destinations. Reminders opened an editable draft with the full loopback URL, a list selector and the Cancel and Add buttons. Notes opened its own dialog requiring an Apple Account upgrade on this guest. Cancelling returned to the original page. This qualifies the system handoffs and the unavailable-Notes path. Saving into a configured Notes or Reminders account was outside the check.
+
 ## Tab memory
 
 In a 640 × 420-point content area on arm64 macOS 27.2.1, the Browser menu opened an inventory of six synthetic tabs. Three could be released, two were protected and one was dormant. Tab and Space selected the three available tabs. Escape from review kept the selection. After one page acquired an unsaved edit during the next review, Cmd+Return released two tabs and kept the edited page with its text intact. The dormant fixture received zero requests. Selecting a released tab returned to its URL and Back reached the preceding page. Cmd+K also opened the tool. In private mode the inventory showed the single private tab, with no regular titles.

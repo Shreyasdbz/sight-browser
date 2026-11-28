@@ -512,6 +512,27 @@ final class BrowserController {
     return url
   }
 
+  /// Only the committed regular page address is offered to the system share picker.
+  var shareablePageURL: URL? {
+    guard !isPrivateSelection, !status.isLoading, status.error == nil,
+      let url = addressForCopy, selectedPage?.webView.url == url else { return nil }
+    return url
+  }
+
+  @ObservationIgnored var presentPageShare: @MainActor (URL, WKWebView) -> Void = { url, view in
+    guard let window = view.window, window.isKeyWindow, window.attachedSheet == nil else { return }
+    let edge: NSRectEdge = view.isFlipped ? .maxY : .minY
+    let anchor = NSRect(x: view.bounds.maxX - 12, y: view.isFlipped ? 12 : view.bounds.maxY - 12,
+                        width: 1, height: 1)
+    NSSharingServicePicker(items: [url]).show(relativeTo: anchor, of: view, preferredEdge: edge)
+  }
+
+  func shareSelectedPage() {
+    guard let url = shareablePageURL, let view = selectedPage?.displayedView else { return }
+    dismissPalette()
+    presentPageShare(url, view)
+  }
+
   func copyAddress(clean: Bool, to board: NSPasteboard) {
     guard let url = addressForCopy else { return }
     let address = clean ? LinkCopy.clean(url) : url.absoluteString

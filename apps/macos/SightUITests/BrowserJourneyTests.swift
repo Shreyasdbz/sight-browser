@@ -8,6 +8,35 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testFileMenuOffersShareAlongsidePrintOnlyForARegularPage() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    visit(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+    let file = app.menuBars.menuBarItems["File"]
+    file.click()
+    let share = app.menuItems["Share Page…"]
+    XCTAssertTrue(share.waitForExistence(timeout: 5))
+    XCTAssertTrue(share.isEnabled)
+    XCTAssertTrue(app.menuItems["Print…"].isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+
+    app.typeKey("n", modifierFlags: [.command, .shift])
+    visit(second, in: app)
+    assertTab("Private tab: Second Fixture", at: 1, in: app)
+    file.click()
+    XCTAssertTrue(share.waitForExistence(timeout: 5))
+    XCTAssertFalse(share.isEnabled)
+    XCTAssertTrue(app.menuItems["Print…"].isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+  }
+
   func testMemoryReviewReleasesOnlyChosenTabAndReopensItsPage() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

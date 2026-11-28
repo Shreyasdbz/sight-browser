@@ -41,12 +41,20 @@ final class CommandPalette {
     case readingList = "Open Reading List"
     case websiteData = "Manage Website Data"
     case tabMemory = "Manage Tab Memory"
+    case sharePage = "Share Page…"
+
+    func matches(_ term: String) -> Bool {
+      if term.isEmpty || rawValue.localizedCaseInsensitiveContains(term) { return true }
+      guard self == .sharePage else { return false }
+      return ["Add to Notes", "Add to Reminders"].contains { $0.localizedCaseInsensitiveContains(term) }
+    }
 
     @MainActor func isAvailable(in browser: BrowserController) -> Bool {
       switch self {
       case .bookmark: browser.canSavePalettePage && !browser.savingBookmarkImport
       case .save: browser.canSavePalettePage
       case .tabMemory: true
+      case .sharePage: browser.shareablePageURL != nil
       case .readingList, .websiteData: !browser.isPrivateSelection
       }
     }
@@ -154,8 +162,12 @@ final class CommandPalette {
           symbol: tab ? "rectangle.on.rectangle" : "bookmark")
       }
       let actions = Action.allCases.filter {
-        $0.isAvailable(in: browser) && (term.isEmpty || $0.rawValue.localizedCaseInsensitiveContains(term))
-      }.map { Row(id: .action($0), title: $0.rawValue, detail: "Action", symbol: "bolt") }
+        $0.isAvailable(in: browser) && $0.matches(term)
+      }.map { action in
+        Row(id: .action(action), title: action.rawValue,
+            detail: action == .sharePage ? "Choose a macOS sharing destination" : "Action",
+            symbol: action == .sharePage ? "square.and.arrow.up" : "bolt")
+      }
       visible.append(contentsOf: actions)
       if !term.isEmpty {
         switch AddressIntent(text: term) {
@@ -228,6 +240,7 @@ final class CommandPalette {
     case .action(.readingList): browser.showLibrary(.readingList)
     case .action(.websiteData): browser.openDiskCleanup()
     case .action(.tabMemory): browser.openMemoryCleanup()
+    case .action(.sharePage): browser.shareSelectedPage()
     }
   }
 }

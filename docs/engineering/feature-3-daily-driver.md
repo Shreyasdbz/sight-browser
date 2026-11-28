@@ -17,6 +17,12 @@ Press **Cmd+K** or choose **Browser → Command Palette…**. Type a tab title, 
 
 Search spans the current profile’s Spaces. Dormant tabs contribute their saved titles and addresses. Loaded regular HTML pages can contribute a short excerpt of main-frame text captured after navigation. Form controls, editable regions, hidden subtrees and embedded frames are excluded. Excerpts and queries stay in memory. Private mode searches private tab titles and addresses and offers explicit address or web search. Typing a query does not send it to a search provider.
 
+### Share a page to Notes or Reminders
+
+With a regular page loaded, choose **File → Share Page…** or press **Cmd+K** and search for **Notes** or **Reminders**. Choose **Share Page…** to preview the committed web address in the macOS share picker. Pick a destination and complete or cancel its composer. An unsubmitted address draft stays in the address field. The picker receives a single URL, including its query and fragment.
+
+macOS determines which destinations are available on each Mac. Private tabs keep sharing disabled. Sight uses the system picker for this handoff, following Search’s File menu workflow. [AppKit sharing picker](https://developer.apple.com/documentation/appkit/nssharingservicepicker) · [Search’s implementation](https://github.com/driceroland/Search/blob/10ed7b29db4b90f60fd9abf31355b073d2d5bec4/Sources/Search/Sharing.swift)
+
 ## Managing website data
 
 In a regular tab, choose **Browser → Manage Website Data…** or search for **Manage Website Data** with Cmd+K. The sheet names the profile it will change. WebKit groups stored data by site, which can include several subdomains. The category chart counts how many site groups hold each type of data. One site can appear in several counts.
