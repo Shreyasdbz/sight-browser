@@ -23,7 +23,7 @@ In a regular tab, choose **Browser → Manage Website Data…** or search for **
 
 WebKit does not report a byte total for an entire site group or an individual data category. Where an open regular page supports it, Sight displays WebKit’s estimate of that origin’s quota-managed storage. The estimate applies to one scheme, host and port and can include rounding. Opening or refreshing the sheet leaves dormant tabs asleep.
 
-Filter by site and select individual categories. **Review Selection…** lists the selected site groups and categories and describes the effects. For example, clearing cookies may sign you out, and clearing databases can discard locally saved work. **Cancel** returns to the inventory with your selections. **Clear Selected Data** applies the reviewed choices to the named profile, then reads the store again. If a category still appears, Sight keeps it selected for another review. An active site can recreate data.
+Filter by site and select individual categories. Tab and Shift+Tab move through the filter and checkboxes, and Space toggles the focused category. **Review Selection…** lists the selected site groups and categories and describes the effects. For example, clearing cookies may sign you out, and clearing databases can discard locally saved work. **Cancel** returns to the inventory with your selections. **Clear Selected Data** (Cmd+Return in the review) applies the reviewed choices to the named profile, then reads the store again. If a category still appears, Sight keeps it selected for another review. An active site can recreate data.
 
 ## Reading articles
 

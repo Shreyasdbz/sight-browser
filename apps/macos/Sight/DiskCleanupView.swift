@@ -96,6 +96,11 @@ struct DiskCleanupView: View {
                       set: { cleanup.setSelected($0, item: item) }
                     ))
                     .toggleStyle(.checkbox)
+                    .focusable(interactions: .edit)
+                    .onKeyPress(.space) {
+                      cleanup.setSelected(!cleanup.selection.contains(item), item: item)
+                      return .handled
+                    }
                     .accessibilityLabel("\(category.title) for \(site.name)")
                   }
                 }
@@ -191,6 +196,7 @@ struct DiskCleanupView: View {
         Spacer()
         Button("Cancel") { cleanup.cancelPreview() }.keyboardShortcut(.cancelAction)
         Button("Clear Selected Data", role: .destructive) { Task { await cleanup.confirm() } }
+          .keyboardShortcut(.return, modifiers: .command)
       }
     }
     .disabled(cleanup.isClearing)
