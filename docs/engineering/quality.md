@@ -65,3 +65,5 @@ This policy applies as each feature lands. For each change test the nearest publ
 ## Optional engine qualification
 
 The [Chromium trial](../research/chromium.md) records arm64 upstream-client results and repeat commands. The loopback check covers link navigation, an explicit renderer failure and reload, and regular/private cookie and local storage isolation. It disposes two successive private contexts and verifies that each context and its targets disappear from Chromium’s live lists. Repeat the same checks against the native Sight host before offering engine switching.
+
+The [install-time consent trial](../research/chromium.md#withholding-access-during-installation) uses same-key signed fixture versions, an install worker and independently visible page markers. Exercise install on already-open sites, fresh navigation, explicit grant, revocation, replacement and renderer recovery. Keep private and second-profile controls open alongside a granted regular page. Repeat on each proposed engine revision because upstream defaults and installer eligibility can change.
