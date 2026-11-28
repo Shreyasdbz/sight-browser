@@ -28,6 +28,8 @@ Three cold/warm pairs. For each pair, seed a fresh `SIGHT_TEST_SESSION_PATH` wit
 
 Drag the divider between the workspace and the page, or focus it and press Left or Right to resize in 16-point steps. Double-click the divider to return to 222 points. Sight saves the width as an app preference so switching Spaces or profiles preserves the layout. A narrow window reserves 400 points for browsing and temporarily limits the sidebar. The available range at the 640-point window minimum is 190–231 points. At wider sizes the sidebar can grow to 440 points.
 
+On arm64 macOS 27.2.1 the native splitter exposed its role, label, width in points, and both adjustable actions. Shift+Tab from the address field reached it. At 640 points the effective width was 231. A further accessibility increment at that limit preserved the 430-point preference when the window widened again. Space, group and tab controls fit, including an operable group disclosure. SwiftUI reported the root disclosure’s accessibility frame 12.5 points past the window edge; the visible chevron responded inside the window. This run exercised the macOS accessibility interface without checking spoken VoiceOver output.
+
 ## Sidebar row reordering
 
 Drag a tab onto a sibling to take its position within ordinary tabs, root pins, or one pinned group. Drag a group by its label onto another group with the same parent. The destination outline identifies eligible rows. The selected tab, group membership and the positions belonging to other sections are preserved. Cmd-Shift-Left/Right moves the selected tab one position. Group Actions provides Move Group Up and Move Group Down. Use the existing menus for intentional changes of Space or parent.
