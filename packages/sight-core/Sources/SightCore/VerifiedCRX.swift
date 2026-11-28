@@ -19,10 +19,22 @@ public struct VerifiedCRX: Sendable {
   /// Maximum accepted download size in bytes.
   public static let maximumPackageSize = 64 * 1024 * 1024
 
+  // SHA-256 of Chromium's production CRX3 Store publisher SPKI (kPublisherKeyHash).
+  private static let storePublisherKeyHash: [UInt8] = [
+    0x61, 0xf7, 0xf2, 0xa6, 0xbf, 0xcf, 0x74, 0xcd, 0x0b, 0xc1, 0xfe,
+    0x24, 0x97, 0xcc, 0x9b, 0x04, 0x25, 0x4c, 0x65, 0x8f, 0x79, 0xf2,
+    0x14, 0x53, 0x92, 0x86, 0x7e, 0xa8, 0x36, 0x63, 0x67, 0xcf,
+  ]
+
   private let archive: Data
 
   /// Verifies the signed header and ZIP bytes with SHA-256 RSA PKCS#1 v1.5 or P-256 ECDSA.
+  /// A legacy RSA developer key also requires a valid signature from the pinned Store publisher.
   public init(data: Data, listing: ChromeWebStoreListing) throws {
+    try self.init(data: data, listing: listing, publisherKeyHash: Self.storePublisherKeyHash)
+  }
+
+  init(data: Data, listing: ChromeWebStoreListing, publisherKeyHash: [UInt8]) throws {
     guard (12...Self.maximumPackageSize).contains(data.count),
       data.prefix(8).elementsEqual([67, 114, 50, 52, 3, 0, 0, 0])
     else { throw Rejection.malformed }
@@ -50,17 +62,34 @@ public struct VerifiedCRX: Sendable {
     hash.update(data: archive)
     let digest = hash.finalize()
     var developerProof = false
+    var legacyDeveloperProof = false
+    var publisherProof = false
     for (bytes, algorithm) in proofList {
       let proof = try Message(bytes)
       let key = try proof.one(1)
       let signature = try proof.one(2)
-      guard algorithm.verify(key: key, signature: signature, digest: digest) else {
-        throw Rejection.invalidSignature
+      let fingerprint = SHA256.hash(data: key)
+      let isDeveloper = fingerprint.prefix(16).elementsEqual(id)
+      if !algorithm.verify(key: key, signature: signature, digest: digest) {
+        guard isDeveloper, algorithm == .rsa,
+          Self.verifyLegacyRSA(key: key, signature: signature, digest: digest)
+        else { throw Rejection.invalidSignature }
+        legacyDeveloperProof = true
       }
-      if SHA256.hash(data: key).prefix(16).elementsEqual(id) { developerProof = true }
+      if isDeveloper { developerProof = true }
+      if algorithm == .ecdsa, fingerprint.elementsEqual(publisherKeyHash) { publisherProof = true }
     }
     guard developerProof else { throw Rejection.identityMismatch }
+    guard !legacyDeveloperProof || publisherProof else { throw Rejection.invalidSignature }
     self.archive = archive
+  }
+
+  private static func verifyLegacyRSA(key: Data, signature: Data, digest: SHA256.Digest) -> Bool {
+    guard let publicKey = try? _RSA.Signing.PublicKey(unsafeDERRepresentation: key),
+      (1024..<2048).contains(publicKey.keySizeInBits)
+    else { return false }
+    return publicKey.isValidSignature(
+      .init(rawRepresentation: signature), for: digest, padding: .insecurePKCS1v1_5)
   }
 
   /// Extracts into a new directory, rejecting links, unsafe paths, duplicate entries and oversized data.

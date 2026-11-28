@@ -17,7 +17,7 @@ func verifiedCRXInstallsOnlyUntamperedPackages(rsa: Bool) throws {
   let base = try makeDirectory()
   defer { try? FileManager.default.removeItem(at: base) }
   let zip = try makeZIP(in: base, paths: ["manifest.json", "scripts/main.js", "empty/"])
-  let (data, listing) = try makeCRX(zip, rsa: rsa)
+  let (data, listing) = try makeCRX(zip, rsaKeySize: rsa ? .bits2048 : nil)
   let verified = try VerifiedCRX(data: data, listing: listing)
   let target = base.appendingPathComponent("staging")
   try verified.extract(to: target)
@@ -37,6 +37,32 @@ func verifiedCRXInstallsOnlyUntamperedPackages(rsa: Bool) throws {
   let (wrongSigner, wrongSignerListing) = try makeCRX(zip, mismatch: true)
   #expect(throws: VerifiedCRX.Rejection.identityMismatch) {
     try VerifiedCRX(data: wrongSigner, listing: wrongSignerListing)
+  }
+}
+
+@Test
+func verifiedCRXRequiresPinnedPublisherForLegacyDeveloperKeys() throws {
+  let base = try makeDirectory()
+  defer { try? FileManager.default.removeItem(at: base) }
+  let zip = try makeZIP(in: base, paths: ["manifest.json"])
+  let publisher = P256.Signing.PrivateKey()
+  let pin = Array(SHA256.hash(data: publisher.publicKey.derRepresentation))
+  let legacyKeySize = _RSA.Signing.KeySize(bitCount: 1024)
+  let (valid, listing) = try makeCRX(zip, rsaKeySize: legacyKeySize, publisher: publisher)
+  let verified = try VerifiedCRX(data: valid, listing: listing, publisherKeyHash: pin)
+  try verified.extract(to: base.appendingPathComponent("verified"))
+
+  #expect(throws: VerifiedCRX.Rejection.invalidSignature) {
+    try VerifiedCRX(data: valid, listing: listing)
+  }
+  let (legacyOnly, legacyListing) = try makeCRX(zip, rsaKeySize: legacyKeySize)
+  #expect(throws: VerifiedCRX.Rejection.invalidSignature) {
+    try VerifiedCRX(data: legacyOnly, listing: legacyListing, publisherKeyHash: pin)
+  }
+  let (tampered, tamperedListing) = try makeCRX(
+    zip, rsaKeySize: legacyKeySize, publisher: publisher, corruptPublisherProof: true)
+  #expect(throws: VerifiedCRX.Rejection.invalidSignature) {
+    try VerifiedCRX(data: tampered, listing: tamperedListing, publisherKeyHash: pin)
   }
 }
 
@@ -102,13 +128,14 @@ private func makeZIP(in base: URL, paths: [String]) throws -> Data {
   return try Data(contentsOf: url)
 }
 
-private func makeCRX(_ archive: Data, rsa: Bool = false, mismatch: Bool = false) throws
-  -> (Data, ChromeWebStoreListing)
-{
+private func makeCRX(
+  _ archive: Data, rsaKeySize: _RSA.Signing.KeySize? = nil, mismatch: Bool = false,
+  publisher: P256.Signing.PrivateKey? = nil, corruptPublisherProof: Bool = false
+) throws -> (Data, ChromeWebStoreListing) {
   let key: Data
   let sign: (Data) throws -> Data
-  if rsa {
-    let privateKey = try _RSA.Signing.PrivateKey(keySize: .bits2048)
+  if let rsaKeySize {
+    let privateKey = try _RSA.Signing.PrivateKey(unsafeKeySize: rsaKeySize)
     key = privateKey.publicKey.derRepresentation
     sign = { try privateKey.signature(for: $0, padding: .insecurePKCS1v1_5).rawRepresentation }
   } else {
@@ -124,7 +151,12 @@ private func makeCRX(_ archive: Data, rsa: Bool = false, mismatch: Bool = false)
   let signedHeader = field(1, id)
   let message = Data("CRX3 SignedData\0".utf8) + le(signedHeader.count) + signedHeader + archive
   let proof = field(1, key) + field(2, try sign(message))
-  let header = field(rsa ? 2 : 3, proof) + field(10_000, signedHeader)
+  var header = field(rsaKeySize == nil ? 3 : 2, proof) + field(10_000, signedHeader)
+  if let publisher {
+    var signature = try publisher.signature(for: message).derRepresentation
+    if corruptPublisherProof { signature[signature.count - 1] ^= 1 }
+    header += field(3, field(1, publisher.publicKey.derRepresentation) + field(2, signature))
+  }
   return (Data([67, 114, 50, 52, 3, 0, 0, 0]) + le(header.count) + header + archive, listing)
 }
 
