@@ -90,6 +90,44 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testBlobAndDataDownloadLinksUseTheDestinationPicker() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let downloads = DownloadCenter { directory.appendingPathComponent($0) }
+    let browser = BrowserController(sessionDirectory: directory, downloads: downloads)
+    await browser.start()
+    let fixture = "http://127.0.0.1:8765/index.html"
+    browser.addressText = fixture
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.status.committedURL?.absoluteString == fixture }
+    XCTAssertTrue(loaded)
+    let webView = try XCTUnwrap(browser.selectedPage?.webView)
+    for (name, expression) in [
+      ("blob.txt", "URL.createObjectURL(new Blob(['fixture'], { type: 'text/plain' }))"),
+      ("data.txt", "'data:text/plain,fixture'"),
+    ] {
+      _ = try await webView.evaluateJavaScript(
+        """
+        (() => {
+          const link = document.createElement('a');
+          link.href = \(expression);
+          link.download = '\(name)';
+          document.body.appendChild(link);
+          link.click();
+        })();
+        """)
+      let saved = await waitUntil {
+        downloads.items.contains { $0.name == name && $0.state == .completed }
+      }
+      XCTAssertTrue(saved, "Expected a completed \(name) download")
+      XCTAssertEqual(
+        try Data(contentsOf: directory.appendingPathComponent(name)), Data("fixture".utf8))
+      XCTAssertEqual(browser.status.committedURL?.absoluteString, fixture)
+    }
+  }
+
+  @MainActor
   func testDownloadNameTreatsPathAndControlCharactersAsData() {
     let name = DownloadCenter.safeName("../elsewhere\\foo:\nbar")
     XCTAssertEqual(name, "_elsewhere_foo__bar")

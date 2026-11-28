@@ -176,14 +176,17 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction
   ) async -> WKNavigationActionPolicy {
     guard let url = navigationAction.request.url else { return .cancel }
-    if AddressIntent.allowsNavigation(to: url) {
-      if navigationAction.shouldPerformDownload {
-        return isSelected() && navigationAction.sourceFrame.isMainFrame ? .download : .cancel
-      }
-      return .allow
+    let isWebAddress = AddressIntent.allowsNavigation(to: url)
+    let scheme = url.scheme?.lowercased()
+    if navigationAction.shouldPerformDownload {
+      guard isSelected(), navigationAction.sourceFrame.isMainFrame,
+        isWebAddress || scheme == "blob" || scheme == "data"
+      else { return .cancel }
+      return .download
     }
+    if isWebAddress { return .allow }
     if navigationAction.targetFrame?.isMainFrame == false,
-      ["about", "blob", "data"].contains(url.scheme ?? "")
+      scheme == "about" || scheme == "blob" || scheme == "data"
     {
       return .allow
     }
