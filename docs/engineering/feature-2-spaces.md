@@ -24,6 +24,12 @@ Unsigned arm64 Debug build on an Apple M4 Pro virtual machine (`VirtualMac2,1`, 
 
 Three cold/warm pairs. For each pair, seed a fresh `SIGHT_TEST_SESSION_PATH` with a v2 archive containing five Spaces of 20 uniquely identified loopback tabs, one nested pin per Space, and the first tab selected in each Space. Purge the macOS disk caches before the cold process launch and relaunch the same profile for the warm sample. Use the accessibility tree to detect the enabled address field and selected page heading. Sample `proc_pid_rusage` physical footprint 10 seconds after observing the heading. Count Sight and newly started WebKit GPU, Networking, and WebContent PIDs. Each launch started one WebContent process and preserved the 100 tab IDs and their order.
 
+## Window layouts
+
+Choose **View → Browser Layout** or open **Sight → Settings**. Vertical Tabs is the first-run layout and keeps the horizontal address and bookmarks bars beside the tab rail. Horizontal moves tabs to the top. Its Workspace button opens the existing profile, Space and pinned group controls. Full Vertical moves navigation into the rail. Click its compact address or press **Cmd+L** to edit the full address. Escape returns to the page. Home opens the local start page in the current Space and browsing mode and reuses an empty tab when available.
+
+**Cmd+Shift+D** toggles the bookmarks bar or rail section. In Full Vertical, the disclosure control also folds and unfolds bookmarks. The shelf shows the first 40 bookmarks in library order and gives access to the complete library. Private browsing excludes regular bookmarks. **Cmd+B** toggles auto-hide in either layout with a rail. Move to the left edge or activate **Reveal Tab Rail** to use the hidden rail. **Hide Tab Rail** dismisses it. The app retains the chosen layout and bookmark and rail preferences across launches.
+
 ## Sidebar sizing
 
 Drag the divider between the workspace and the page, or focus it and press Left or Right to resize in 16-point steps. Double-click the divider to return to 222 points. Sight saves the width as an app preference so switching Spaces or profiles preserves the layout. A narrow window reserves 400 points for browsing and temporarily limits the sidebar. The available range at the 640-point window minimum is 190–231 points. At wider sizes the sidebar can grow to 440 points.
