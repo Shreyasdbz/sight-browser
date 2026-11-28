@@ -61,3 +61,7 @@ This policy applies as each feature lands. For each change test the nearest publ
 - `contentScriptReviewTracksFiltersFramesAndWhichScriptRuns` checks that review identifies removed match exclusions and globs, changes to frame and execution settings, and the specific script affected on a shared origin. Reordering script declarations preserves the review result.
 - `testExtensionRollbackRetainsOnlyWholeSiteGrantsAuthorizedByBothPackages` uses two packages with the same `version_name` and legacy install metadata. It checks their distinct numeric versions across restore and rollback.
 - On macOS 27.2.1, `testExtensionRollbackRetainsOnlyWholeSiteGrantsAuthorizedByBothPackages` verifies that a saved path-limited grant produces no WebKit access. Replacement keeps an explicitly approved whole host shared by both packages and drops narrowed, widened, disjoint and removed grants, including when the extension declares `activeTab`. See the [updater evidence](feature-4-extensions.md#verified-update-checks).
+
+## Optional engine qualification
+
+The [Chromium trial](../research/chromium.md) records arm64 upstream-client results and repeat commands. The loopback check covers link navigation, an explicit renderer failure and reload, and regular/private cookie and local storage isolation. It disposes two successive private contexts and verifies that each context and its targets disappear from Chromium’s live lists. Repeat the same checks against the native Sight host before offering engine switching.

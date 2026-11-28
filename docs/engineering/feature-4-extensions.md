@@ -114,6 +114,12 @@ The same package's worker started in a standalone WebKit probe with the fixture 
 
 The developer panel follow-up is tracked in [#36](https://github.com/Shreyasdbz/sight-browser/issues/36).
 
+### Apple iCloud Passwords
+
+On Apple silicon running macOS 27.2.1 (26B131), a standalone probe used Sight’s `ChromeStoreFetcher` and `VerifiedCRX` from `427ff23` to fetch and verify Apple’s Store package. WebKit opened the extracted Manifest V3 resources and reported version **3.4.0**. The signed manifest requests `nativeMessaging`, and its `background.js` contains a `connectNative` call and the Apple host identifier `com.apple.passwordmanager`. [Apple’s Store listing](https://chromewebstore.google.com/detail/icloud-passwords/pejdijmoenmkgeppbflobdenhhabjlaj)
+
+**Pairing is blocked in the current host.** Sight loads Store extensions from a resources directory. Its extension controller implements neither native-message delegate callback. For that loading path the macOS 27.2 WebKit SDK documents no default forwarding to an installed native application. The probe ended at package inspection. Pairing, credential fill, revocation and private exclusion for this extension still need a supported integration and a disposable account. Track those checks in [#39](https://github.com/Shreyasdbz/sight-browser/issues/39). [Apple’s browser extension guide](https://support.apple.com/en-asia/guide/passwords/mchlf7ac261e/mac)
+
 ## Native acceptance checks
 
 | Check | Result |
