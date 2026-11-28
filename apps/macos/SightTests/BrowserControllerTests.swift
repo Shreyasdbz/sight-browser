@@ -692,7 +692,9 @@ final class BrowserControllerTests: XCTestCase {
       XCTAssertFalse(browser.isPrivateSelection)
       let optionsTab = try XCTUnwrap(manager.activeTab(for: context))
       XCTAssertEqual(optionsTab.url?(for: context), optionsURL)
-      XCTAssertEqual(optionsTab.title?(for: context), "Fixture Options")
+      // WebKit can deliver the document title after the main-frame finish.
+      let publishedTitle = await waitUntil { optionsTab.title?(for: context) == "Fixture Options" }
+      XCTAssertTrue(publishedTitle)
       let optionsID = try XCTUnwrap(browser.session.selectedID)
       let page = try XCTUnwrap(browser.selectedPage?.webView)
       let fixtureURL = "http://127.0.0.1:8765/index.html"
