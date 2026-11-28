@@ -8,6 +8,102 @@ import XCTest
 
 final class BrowserControllerTests: XCTestCase {
   @MainActor
+  func testAuthenticatedDownloadUsesExplicitDestinationWithoutReplacingFiles() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let newFile = directory.appendingPathComponent("fixture.txt")
+    var destination: URL? = newFile
+    var proposals: [String] = []
+    let downloads = DownloadCenter { name in
+      proposals.append(name)
+      return destination
+    }
+    let browser = BrowserController(sessionDirectory: directory, downloads: downloads)
+    await browser.start()
+    browser.openPrivateTab()
+    let authPage = "http://127.0.0.1:8765/download-auth"
+    let fixture = "http://127.0.0.1:8765/fixture-download"
+    browser.addressText = authPage
+    XCTAssertTrue(browser.submitAddress())
+    let loggedIn = await waitUntil { browser.status.committedURL?.absoluteString == authPage }
+    XCTAssertTrue(loggedIn)
+
+    browser.addressText = fixture
+    XCTAssertTrue(browser.submitAddress())
+    let saved = await waitUntil { downloads.items.first?.state == .completed }
+    XCTAssertTrue(saved)
+    XCTAssertEqual(try Data(contentsOf: newFile), Data("Sight synthetic download\n".utf8))
+    XCTAssertEqual(browser.status.committedURL?.absoluteString, authPage)
+    XCTAssertFalse(browser.status.isLoading)
+
+    browser.addressText = fixture
+    XCTAssertTrue(browser.submitAddress())
+    let protected = await waitUntil { downloads.items.first?.state == .failed }
+    XCTAssertTrue(protected)
+    XCTAssertEqual(try Data(contentsOf: newFile), Data("Sight synthetic download\n".utf8))
+
+    destination = nil
+    browser.addressText = fixture
+    XCTAssertTrue(browser.submitAddress())
+    let cancelled = await waitUntil { downloads.items.first?.state == .cancelled }
+    XCTAssertTrue(cancelled)
+
+    destination = directory.appendingPathComponent("missing/new.txt")
+    browser.addressText = fixture
+    XCTAssertTrue(browser.submitAddress())
+    let failed = await waitUntil { downloads.items.first?.state == .failed }
+    XCTAssertTrue(failed)
+    XCTAssertEqual(proposals, Array(repeating: "fixture.txt", count: 4))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(destination).path))
+    browser.closeSelected()
+    XCTAssertTrue(downloads.items.isEmpty)
+  }
+
+  @MainActor
+  func testDownloadNameTreatsPathAndControlCharactersAsData() {
+    let name = DownloadCenter.safeName("../elsewhere\\foo:\nbar")
+    XCTAssertEqual(name, "_elsewhere_foo__bar")
+    XCTAssertEqual(DownloadCenter.safeName("..."), "Download")
+    XCTAssertLessThanOrEqual(
+      DownloadCenter.safeName(String(repeating: "💾", count: 100)).utf8.count, 180)
+  }
+
+  @MainActor
+  func testMediaConsentIsBoundToAnActiveCommittedMainFrame() async throws {
+    var selected = true
+    let driver = PageDriver(
+      dataStore: .nonPersistent(), isSelected: { selected }, publish: { _ in })
+    let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    let origin = try XCTUnwrap(WebOrigin(url))
+    let foreign = try XCTUnwrap(WebOrigin(scheme: "http", host: origin.host, port: 8766))
+    let beforeCommit = await driver.authorizeMedia(origin, mainFrame: true) { true }
+    XCTAssertEqual(beforeCommit, .deny)
+    driver.open(url)
+    let loaded = await waitUntil { driver.committedURL == url }
+    XCTAssertTrue(loaded)
+    let rejectedFrame = await driver.authorizeMedia(origin, mainFrame: false) {
+      XCTFail("A subframe must not prompt")
+      return true
+    }
+    XCTAssertEqual(rejectedFrame, .deny)
+    let rejectedOrigin = await driver.authorizeMedia(foreign, mainFrame: true) {
+      XCTFail("A mismatched origin must not prompt")
+      return true
+    }
+    XCTAssertEqual(rejectedOrigin, .deny)
+    let denied = await driver.authorizeMedia(origin, mainFrame: true) { false }
+    XCTAssertEqual(denied, .deny)
+    let granted = await driver.authorizeMedia(origin, mainFrame: true) { true }
+    XCTAssertEqual(granted, .grant)
+    let stale = await driver.authorizeMedia(origin, mainFrame: true) {
+      selected = false
+      return true
+    }
+    XCTAssertEqual(stale, .deny)
+  }
+
+  @MainActor
   func testLibraryRecordsRegularVisitsOnlyAndWebKitFindAndZoomWork() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

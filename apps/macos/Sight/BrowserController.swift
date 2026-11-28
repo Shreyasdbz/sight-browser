@@ -36,6 +36,7 @@ final class BrowserController {
   private var libraryStore: BrowsingLibraryStore
   private let saveOverride: ((BrowserSession) async throws -> Void)?
   private var regularDataStore: WKWebsiteDataStore = .default()
+  let downloads: DownloadCenter
   private(set) var profiles: [Profile]
   private(set) var profile = Profile(id: nil, name: "Default")
   private(set) var library = BrowsingLibrary()
@@ -57,7 +58,7 @@ final class BrowserController {
 
   init(
     store: SessionStore? = nil, sessionDirectory: URL? = nil,
-    profileDefaults: UserDefaults? = nil,
+    profileDefaults: UserDefaults? = nil, downloads: DownloadCenter? = nil,
     saveSession: ((BrowserSession) async throws -> Void)? = nil
   ) {
     let directory = sessionDirectory ?? Self.defaultSessionDirectory()
@@ -67,6 +68,7 @@ final class BrowserController {
     let defaultStore = store ?? SessionStore(directory: directory)
     self.defaultStore = defaultStore
     self.store = defaultStore
+    self.downloads = downloads ?? DownloadCenter()
     libraryStore = BrowsingLibraryStore(directory: directory)
     saveOverride = saveSession
     let saved =
@@ -112,6 +114,7 @@ final class BrowserController {
     pages.removeAll()
     pageState.removeAll()
     privateDataStore = nil
+    downloads.clear()
     session = BrowserSession()
     sessionWarning = nil
     library = BrowsingLibrary()
@@ -199,6 +202,7 @@ final class BrowserController {
     pageState[id] = nil
     if tab.isPrivate, !session.spaces.contains(where: { $0.tabs.contains(where: \.isPrivate) }) {
       privateDataStore = nil
+      downloads.clear(privateOnly: true)
     }
     if session.tabs.isEmpty || session.selectedID == id { session.open() }
     revealSelection()
@@ -323,6 +327,7 @@ final class BrowserController {
     pages.removeAll()
     pageState.removeAll()
     privateDataStore = nil
+    downloads.clear(privateOnly: true)
     session = imported
     revealSelection()
     return true
@@ -416,6 +421,14 @@ final class BrowserController {
 
   func resetZoom() { selectedPage?.webView.pageZoom = 1 }
 
+  func revokePagePermissions() {
+    guard let id = session.selectedID, let page = pages.removeValue(forKey: id) else { return }
+    page.webView.setCameraCaptureState(.none, completionHandler: nil)
+    page.webView.setMicrophoneCaptureState(.none, completionHandler: nil)
+    pageState[id] = nil
+    revealSelection()
+  }
+
   /// Drains the save queue, including snapshots submitted while waiting on a write.
   func flush() async {
     while true {
@@ -448,9 +461,27 @@ final class BrowserController {
     } else {
       dataStore = regularDataStore
     }
-    let page = PageDriver(dataStore: dataStore) { [weak self] change in
-      self?.receive(change, for: id)
-    }
+    let instance = UUID()
+    let page = PageDriver(
+      dataStore: dataStore, instanceID: instance,
+      isSelected: { [weak self] in
+        self?.ready == true && self?.session.selectedID == id
+          && self?.pages[id]?.instanceID == instance
+      },
+      onDownload: { [weak self] download, window in
+        guard let self, self.pages[id]?.instanceID == instance,
+          let tab = self.session.tab(id)
+        else {
+          download.cancel(nil)
+          return
+        }
+        self.downloads.accept(download, in: window, isPrivate: tab.isPrivate)
+      },
+      publish: { [weak self] change in
+        guard let self, self.pages[id]?.instanceID == instance else { return }
+        self.receive(change, for: id)
+      }
+    )
     pages[id] = page
     return page
   }
@@ -491,6 +522,8 @@ final class BrowserController {
     case .failed(let message):
       state.isLoading = false
       state.error = message
+    case .downloadStarted:
+      state.isLoading = false
     case .terminated:
       state = PageState(error: "This page stopped unexpectedly. Reload to recover it.")
     }

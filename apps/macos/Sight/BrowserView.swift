@@ -14,6 +14,7 @@ struct BrowserView: View {
   @State private var findText = ""
   @State private var findFeedback: String?
   @State private var findTask: Task<Void, Never>?
+  @State private var showDownloads = false
   @State private var naming: NameAction?
   @State private var name = ""
   @State private var showNamePrompt = false
@@ -508,6 +509,8 @@ struct BrowserView: View {
           }
         control("Close Tab", image: "xmark.square", id: "close-tab", action: browser.closeSelected)
           .disabled(!browser.ready)
+        control("Downloads", image: "arrow.down.circle", id: "downloads") { showDownloads.toggle() }
+          .popover(isPresented: $showDownloads) { downloadList }
       }
       Text(browser.origin)
         .font(.caption.monospaced())
@@ -518,6 +521,35 @@ struct BrowserView: View {
         .accessibilityIdentifier("committed-origin")
     }
     .padding(6)
+  }
+
+  private var downloadList: some View {
+    let items = browser.downloads.items.filter { $0.isPrivate == browser.isPrivateSelection }
+    return VStack(alignment: .leading, spacing: 8) {
+      Text("Downloads").font(.headline)
+      if items.isEmpty { Text("No downloads in this session.") }
+      ForEach(items.prefix(12)) { item in
+        VStack(alignment: .leading) {
+          Text(item.name).lineLimit(1)
+          HStack {
+            if item.state == .transferring {
+              TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                ProgressView(value: browser.downloads.progress(for: item.id))
+                  .accessibilityLabel(item.state.rawValue)
+              }
+            } else {
+              Text(item.state.rawValue).foregroundStyle(.secondary)
+            }
+            if item.state == .transferring || item.state == .choosing {
+              Button("Cancel") { browser.downloads.cancel(item.id) }
+                .accessibilityLabel("Cancel \(item.name)")
+            }
+          }
+        }
+      }
+    }
+    .padding()
+    .frame(width: 300)
   }
 
   private func control(

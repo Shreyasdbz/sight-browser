@@ -114,6 +114,8 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut("-", modifiers: .command)
       Button("Actual Size", action: browser.resetZoom)
         .keyboardShortcut("0", modifiers: .command)
+      Button("Revoke Page Permissions and Reload", action: browser.revokePagePermissions)
+        .disabled(browser.status.committedURL == nil)
     }
   }
 }
