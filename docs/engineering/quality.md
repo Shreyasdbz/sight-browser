@@ -39,7 +39,7 @@ The three Pixelmator layer exports recombined within one 8-bit channel level of 
 
 The native integration tests send multiple links before restore, check their committed order and count live WebKit pages. They also check named-profile storage, private history exclusion, blank-tab reuse and rejected URLs. On the host Mac, a targeted LaunchServices cold open produced one tab in a fresh session. A warm open used the same process. Reopening a saved two-tab session with a third link left the previous page dormant. A named profile recorded its own link and a private link stayed out of the library and both session snapshots after quit.
 
-In a disposable arm64 macOS 26.6.2 guest, HTTP and HTTPS initially resolved to Safari. Choosing **Keep Safari** in the system prompt preserved both associations. Choosing **Use Sight** on a subsequent request assigned both to Sight with one confirmation. A separate app opened loopback links with Sight stopped, running and in a selected private tab. The host account kept its existing default browser. Exact macOS 15.4 remains unqualified.
+The standalone arm64 Release build launched in a disposable macOS 26.6.2 guest. HTTP and HTTPS initially resolved to Safari. Choosing **Keep Safari** in the system prompt preserved both associations. Choosing **Use Sight** on a subsequent request assigned both to Sight with one confirmation. A separate app opened loopback links with Sight stopped, running and in a selected private tab. A guest-only TLS fixture received the HTTPS request, and Sight showed the expected title and committed HTTPS origin. The fixture trust was removed afterward. The host account kept its existing default browser. Exact macOS 15.4 remains unqualified.
 
 ## Feature 2 regression evidence
 
