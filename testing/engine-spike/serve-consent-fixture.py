@@ -3,8 +3,10 @@
 """Serve synthetic loopback sites and pack two CRX3 versions with the same disposable key."""
 
 import argparse
+import base64
 from contextlib import ExitStack
 from functools import partial
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -88,6 +90,19 @@ def main():
             subprocess.run(command, check=True)
             print((root / f"v{version}.crx").resolve(strict=True), flush=True)
         print(*urls, sep="\n", flush=True)
+        if args.tls_cert:
+            signing_key = subprocess.check_output([
+                "openssl", "pkey", "-in", str(root / "v1.pem"), "-pubout", "-outform", "der"])
+            digest = hashlib.sha256(signing_key).hexdigest()[:32]
+            extension_id = "".join(chr(ord("a") + int(digit, 16)) for digit in digest)
+            public_key = subprocess.check_output([
+                "openssl", "x509", "-in", str(args.tls_cert), "-pubkey", "-noout"])
+            spki = subprocess.check_output(
+                ["openssl", "pkey", "-pubin", "-outform", "der"], input=public_key)
+            metadata = root / "study.json"
+            metadata.write_text(json.dumps({"urls": urls, "id": extension_id,
+                "tlsPin": base64.b64encode(hashlib.sha256(spki).digest()).decode("ascii")}))
+            print(metadata, flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
