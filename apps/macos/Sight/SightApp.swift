@@ -126,7 +126,7 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut("b", modifiers: [.command, .shift])
       Button("Add Bookmark", action: browser.bookmarkSelected)
         .keyboardShortcut("d", modifiers: .command)
-        .disabled(browser.status.committedURL == nil || browser.isPrivateSelection)
+        .disabled(browser.status.committedURL == nil || browser.isPrivateSelection || browser.savingBookmarkImport)
     }
     CommandMenu("Browser") {
       Button("Copy Address") { browser.copyAddress(clean: false, to: addressPasteboard) }

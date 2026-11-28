@@ -225,6 +225,7 @@ struct BrowserView: View {
           Spacer()
           Button("Remove") { browser.removeLibraryPage(page, from: panel) }
             .accessibilityLabel("Remove \(page.title ?? page.url.absoluteString)")
+            .disabled(panel == .bookmarks && browser.savingBookmarkImport)
         }
       }
       Button("Done") { browser.libraryPanel = nil }

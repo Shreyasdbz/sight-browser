@@ -63,6 +63,7 @@ enum BookmarkHTMLFile {
       } ?? false
     var foundList = false
     var foundTerm = false
+    var exportMarker = false
     var folders: [String] = []
     var heading: String?
     var textSize = 0
@@ -96,7 +97,18 @@ enum BookmarkHTMLFile {
           heading = consume(xmlNodeGetContent(node))?.trimmingCharacters(
             in: .whitespacesAndNewlines)
           if heading?.isEmpty == true { heading = nil }
+        case "title", "h1":
+          if let label = consume(xmlNodeGetContent(node))?.trimmingCharacters(
+            in: .whitespacesAndNewlines
+          ).lowercased(),
+            label == "bookmarks" || label == "favorites"
+          {
+            exportMarker = true
+          }
         case "a" where inList && inTerm:
+          if xmlHasProp(node, "add_date") != nil || xmlHasProp(node, "last_modified") != nil {
+            exportMarker = true
+          }
           let address = consume(xmlGetProp(node, "href"))
           let title = consume(xmlNodeGetContent(node)) ?? ""
           textSize += title.utf8.count + (address?.utf8.count ?? 0) + folderBytes
@@ -112,7 +124,9 @@ enum BookmarkHTMLFile {
       }
     }
     try walk(xmlDocGetRootElement(doc), inList: netscape, inTerm: false, folderBytes: 0)
-    guard foundList || (netscape && foundTerm) else { throw ReadError.notAnExport }
+    guard (netscape && (foundList || foundTerm)) || (foundList && exportMarker) else {
+      throw ReadError.notAnExport
+    }
     return file
   }
 }

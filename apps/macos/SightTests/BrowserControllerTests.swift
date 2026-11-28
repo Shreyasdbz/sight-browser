@@ -1373,6 +1373,48 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertEqual(preview.additions.map(\.folderPath), [["Favorites"], ["Travel"], nil])
   }
 
+  func testUnmarkedBookmarkHTMLNeedsExportMetadata() throws {
+    let glossary = "<dl><dt><a href='https://terms.test/'>Term</a><dd>Its definition</dl>"
+    XCTAssertThrowsError(try BookmarkHTMLFile.parse(Data(glossary.utf8)))
+    let export = "<title>Bookmarks</title>" + glossary
+    let parsed = try BookmarkHTMLFile.parse(Data(export.utf8))
+    XCTAssertEqual(parsed.preview(in: BrowsingLibrary()).additions.count, 1)
+  }
+
+  @MainActor
+  func testFailedBookmarkImportAndUndoCanBeRetried() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    let path = directory.appendingPathComponent("library.json")
+    var file = BookmarkImport()
+    file.append(address: "https://example.test/", title: "Existing in export", folderPath: [])
+    let preview = file.preview(in: browser.library)
+    // A directory at the store path makes the next write fail deterministically.
+    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+    let failed = await browser.importBookmarks(preview, into: browser.profile)
+    XCTAssertFalse(failed)
+    XCTAssertTrue(browser.library.bookmarks.isEmpty)
+    XCTAssertFalse(browser.library.canUndoBookmarkImport)
+    try FileManager.default.removeItem(at: path)
+    let saved = await browser.importBookmarks(preview, into: browser.profile)
+    XCTAssertTrue(saved)
+    let disk = try Data(contentsOf: path)
+    try FileManager.default.removeItem(at: path)
+    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+    let failedUndo = await browser.undoBookmarkImport()
+    XCTAssertFalse(failedUndo)
+    XCTAssertEqual(browser.library.bookmarks, preview.additions)
+    XCTAssertTrue(browser.library.canUndoBookmarkImport)
+    try FileManager.default.removeItem(at: path)
+    try disk.write(to: path)
+    let undone = await browser.undoBookmarkImport()
+    XCTAssertTrue(undone)
+    let result = try await BrowsingLibraryStore(directory: directory).load()
+    XCTAssertTrue(result.bookmarks.isEmpty)
+  }
+
   @MainActor
   func testBookmarkHTMLPreviewIsOfflineProfileBoundAndUndoable() async throws {
     let directory = temporaryDirectory()
@@ -1401,19 +1443,19 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertTrue(browser.library.bookmarks.isEmpty)
     let profile = browser.profile
     browser.openPrivateTab()
-    browser.importBookmarks(preview, into: profile)
+    await browser.importBookmarks(preview, into: profile)
     XCTAssertTrue(browser.library.bookmarks.isEmpty)
     browser.closeSelected()
-    browser.importBookmarks(preview, into: .init(id: UUID(), name: "Other"))
+    await browser.importBookmarks(preview, into: .init(id: UUID(), name: "Other"))
     XCTAssertTrue(browser.library.bookmarks.isEmpty)
-    browser.importBookmarks(preview, into: profile)
+    await browser.importBookmarks(preview, into: profile)
     XCTAssertEqual(browser.library.bookmarks, preview.additions)
     XCTAssertEqual(browser.realizedPageCount, 0)
     await browser.flush()
     let reopened = BrowserController(sessionDirectory: directory)
     await reopened.start()
     XCTAssertTrue(reopened.library.canUndoBookmarkImport)
-    reopened.undoBookmarkImport()
+    await reopened.undoBookmarkImport()
     await reopened.flush()
     let saved = try await BrowsingLibraryStore(directory: directory).load()
     XCTAssertTrue(saved.bookmarks.isEmpty)

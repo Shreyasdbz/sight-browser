@@ -101,6 +101,12 @@ public struct BrowsingLibrary: Codable, Equatable, Sendable {
     self.lastImportedURLs = nil
   }
 
+  /// Adopts a durably saved bookmark change while keeping visits collected during the write.
+  public mutating func useSavedBookmarks(from saved: BrowsingLibrary) {
+    bookmarks = saved.bookmarks
+    lastImportedURLs = saved.lastImportedURLs
+  }
+
   fileprivate var isValid: Bool {
     history.count <= 1_000 && Self.valid(history) && Self.valid(bookmarks)
       && (lastImportedURLs?.isSubset(of: bookmarks.map(\.url)) ?? true)

@@ -42,3 +42,19 @@ import Testing
   #expect(!library.canUndoBookmarkImport)
   library.undoBookmarkImport()
 }
+
+@Test func savedImportRetainsVisitsThatArrivedDuringTheWrite() throws {
+  let url = try #require(URL(string: "https://example.test/"))
+  var live = BrowsingLibrary()
+  var file = BookmarkImport()
+  file.append(address: url.absoluteString, title: "Imported", folderPath: ["Reading"])
+  var saved = live
+  #expect(saved.importBookmarks(file.preview(in: live)) == 1)
+  live.visit(url, title: "Visited during write", isPrivate: false)
+  live.useSavedBookmarks(from: saved)
+  #expect(live.history.first?.title == "Visited during write")
+  #expect(live.canUndoBookmarkImport)
+  live.bookmark(url, title: "My title", isPrivate: false)
+  #expect(live.bookmarks.first?.folderPath == ["Reading"])
+  #expect(!live.canUndoBookmarkImport)
+}

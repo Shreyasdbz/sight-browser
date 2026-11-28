@@ -24,7 +24,7 @@ struct BookmarkImportControls: View {
         if selectedFile != nil { ProgressView().controlSize(.small) }
         if browser.library.canUndoBookmarkImport {
           Button("Undo Last Import") {
-            browser.undoBookmarkImport()
+            Task { await browser.undoBookmarkImport() }
             message = nil
           }
           .disabled(!browser.canImportBookmarks)
@@ -83,12 +83,15 @@ struct BookmarkImportControls: View {
             Text(verbatim: page.url.absoluteString).font(.caption).foregroundStyle(.secondary)
           }
         }
+        if let warning = browser.libraryWarning { Text(warning).font(.callout) }
         HStack {
           Spacer()
-          Button("Cancel") { review = nil }.keyboardShortcut(.cancelAction)
+          Button("Cancel") { review = nil }.keyboardShortcut(.cancelAction).disabled(
+            browser.savingBookmarkImport)
           Button("Import") {
-            browser.importBookmarks(item.preview, into: item.profile)
-            review = nil
+            Task {
+              if await browser.importBookmarks(item.preview, into: item.profile) { review = nil }
+            }
           }
           .keyboardShortcut(.defaultAction)
           .disabled(
@@ -97,6 +100,7 @@ struct BookmarkImportControls: View {
         }
       }
       .padding().frame(minWidth: 420, minHeight: 280)
+      .interactiveDismissDisabled(browser.savingBookmarkImport)
     }
   }
 }
