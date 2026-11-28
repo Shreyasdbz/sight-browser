@@ -35,6 +35,15 @@ final class BrowserController {
     subsystem: "com.sightbrowser.Sight", category: "Session")
   private let sessionDirectory: URL
   let appearance: BrowserAppearance
+  private let trackerProtection: TrackerProtection
+  private let trackerPreferences: TrackerPreferences
+  private var trackerRules: WKContentRuleList?
+  private var regularTrackerRules: WKContentRuleList?
+  private var regularTrackerUpdate: Task<Void, Never>?
+  var trackerProtectionUnavailable: Bool { ready && trackerRules == nil }
+  var trackerExceptionsUnavailable: Bool {
+    ready && !isPrivateSelection && trackerRules != nil && regularTrackerRules == nil && regularTrackerUpdate == nil
+  }
   let paletteShortcuts: PaletteShortcuts
   private(set) var palette: CommandPalette?
   let profileDefaults: UserDefaults
@@ -91,12 +100,15 @@ final class BrowserController {
     profileDefaults: UserDefaults? = nil, downloads: DownloadCenter? = nil,
     extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)? = nil,
     enableExtensions: Bool = false,
+    trackerProtection: TrackerProtection? = nil,
     saveSession: ((BrowserSession) async throws -> Void)? = nil
   ) {
     let directory = sessionDirectory ?? Self.defaultSessionDirectory()
     let defaults = profileDefaults ?? Self.defaultProfilePreferences(directory: directory)
     self.sessionDirectory = directory
     self.profileDefaults = defaults
+    self.trackerProtection = trackerProtection ?? TrackerProtection()
+    trackerPreferences = TrackerPreferences(defaults)
     paletteShortcuts = PaletteShortcuts(defaults)
     appearance = BrowserAppearance(defaults: defaults)
     let defaultStore = store ?? SessionStore(directory: directory)
@@ -125,6 +137,67 @@ final class BrowserController {
 
   var canToggleReader: Bool {
     ready && !status.isLoading && status.committedURL != nil && selectedPage?.canReadArticle == true
+  }
+
+  var trackerProtectionEnabled: Bool {
+    isPrivateSelection ? trackerPreferences.privateEnabled : trackerPreferences.regular.enabled
+  }
+  var trackerSiteHost: String? {
+    guard ready, !isPrivateSelection, !status.isLoading, status.error == nil, let page = selectedPage,
+      page.webView.url == status.committedURL, let url = status.committedURL,
+      let host = WebOrigin(url)?.host, TrackerProtection.canRepresent(host: host) else { return nil }
+    return host
+  }
+  var trackerSiteExcepted: Bool { trackerSiteHost.map(trackerPreferences.regular.exceptions.contains) ?? false }
+
+  func setTrackerProtectionEnabled(_ enabled: Bool) {
+    guard ready else { return }
+    if isPrivateSelection {
+      trackerPreferences.privateEnabled = enabled
+    } else {
+      trackerPreferences.updateRegular { $0.enabled = enabled }
+    }
+    refreshTrackerProtection()
+  }
+
+  func setTrackerSiteExcepted(_ excepted: Bool) {
+    guard let host = trackerSiteHost else { return }
+    trackerPreferences.updateRegular { policy in
+      if excepted { policy.exceptions.insert(host) } else { policy.exceptions.remove(host) }
+    }
+    updateRegularTrackerRules()
+  }
+
+  private func updateRegularTrackerRules() {
+    regularTrackerUpdate?.cancel()
+    // Restrict all regular tabs immediately while WebKit compiles a new set of host exceptions.
+    regularTrackerRules = trackerRules
+    refreshTrackerProtection()
+    let id = profile.id
+    let hosts = trackerPreferences.regular.exceptions
+    regularTrackerUpdate = Task { [weak self, trackerProtection] in
+      let rules = await trackerProtection.prepareRegular(profile: id, excepting: hosts)
+      guard let self, !Task.isCancelled, profile.id == id else { return }
+      regularTrackerRules = rules
+      regularTrackerUpdate = nil
+      refreshTrackerProtection()
+    }
+  }
+
+  private func waitForRegularTrackerRules() async {
+    while let update = regularTrackerUpdate { await update.value }
+  }
+
+  private func trackerRuleList(isPrivate: Bool) -> WKContentRuleList? {
+    if isPrivate { return trackerPreferences.privateEnabled ? trackerRules : nil }
+    // A failed exception compilation leaves the bundled protection in effect.
+    return trackerPreferences.regular.enabled ? (regularTrackerRules ?? trackerRules) : nil
+  }
+
+  private func refreshTrackerProtection() {
+    for (id, page) in pages {
+      page.setTrackerRules(trackerRuleList(isPrivate: session.tab(id)?.isPrivate == true))
+    }
   }
 
   var paletteOrigin: String? { status.committedURL.flatMap(WebOrigin.init)?.displayName }
@@ -235,6 +308,7 @@ final class BrowserController {
     allowsWrites = true
     profile = target
     paletteShortcuts.load(profile: id)
+    trackerPreferences.load(profile: id)
     regularExtensionController = extensionControllerForProfile?(id)
     if let id {
       regularDataStore = WKWebsiteDataStore(forIdentifier: id)
@@ -277,6 +351,9 @@ final class BrowserController {
       libraryWarning = "Sight could not read the browsing library. Its file will not be changed."
     }
     if session.spaces.count == 1, session.tabs.isEmpty { session.open() }
+    trackerRules = await trackerProtection.prepare()
+    updateRegularTrackerRules()
+    await waitForRegularTrackerRules()
     if enableExtensions {
       let root =
         profile.id.map {
@@ -506,6 +583,7 @@ final class BrowserController {
     pageState[id] = nil
     if tab.isPrivate, !session.spaces.contains(where: { $0.tabs.contains(where: \.isPrivate) }) {
       privateDataStore = nil
+      trackerPreferences.clearPrivate()
       paletteShortcuts.clearPrivate()
       downloads.clear(privateOnly: true)
     }
@@ -649,6 +727,7 @@ final class BrowserController {
     pageState.removeAll()
     privateDataStore = nil
     downloads.clear(privateOnly: true)
+    trackerPreferences.clearPrivate()
     paletteShortcuts.clearPrivate()
     session = candidate
     replaced = true
@@ -917,10 +996,13 @@ final class BrowserController {
       let workspace = pendingWrite
       let library = pendingLibraryWrite
       let removal = pendingDataRemoval
+      let trackerUpdate = regularTrackerUpdate
       await workspace?.value
       await library?.value
       await removal?.value
-      if pendingWrite == workspace && pendingLibraryWrite == library && pendingDataRemoval == removal { return }
+      await trackerUpdate?.value
+      if pendingWrite == workspace && pendingLibraryWrite == library && pendingDataRemoval == removal
+        && regularTrackerUpdate == nil { return }
     }
   }
 
@@ -1024,6 +1106,10 @@ final class BrowserController {
       dataStore: dataStore, instanceID: instance,
       extensionController: isPrivate ? nil : (extensions?.controller ?? regularExtensionController),
       extensionContext: extensionContext, extensionConfiguration: extensionConfiguration,
+      trackerRules: trackerRuleList(isPrivate: isPrivate),
+      awaitTrackerRules: { [weak self] in
+        if !isPrivate { await self?.waitForRegularTrackerRules() }
+      },
       isSelected: { [weak self] in
         self?.ready == true && self?.session.selectedID == id
           && self?.pages[id]?.instanceID == instance

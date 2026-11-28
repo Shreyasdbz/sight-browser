@@ -8,6 +8,55 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testTrackingProtectionSettingsKeepTheSiteChoiceAndCloseWithoutClosingItsTab() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+    visit(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+
+    app.menuBars.menuBarItems["Browser"].click()
+    app.menuItems["Tracking Protection Settings…"].click()
+    let settings = app.windows["Sight Settings"]
+    let global = settings.checkBoxes["tracker-protection"]
+    let site = settings.checkBoxes["tracker-site-exception"]
+    XCTAssertTrue(site.waitForExistence(timeout: 8))
+    XCTAssertEqual(String(describing: global.value ?? ""), "1")
+    XCTAssertEqual(site.label, "Allow trackers on 127.0.0.1")
+    XCTAssertEqual(String(describing: site.value ?? ""), "0")
+    site.click()
+    XCTAssertEqual(String(describing: site.value ?? ""), "1")
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+    assertTab("First Fixture", at: 0, in: app)
+    app.typeKey(",", modifierFlags: .command)
+    XCTAssertTrue(site.waitForExistence(timeout: 5))
+    XCTAssertEqual(String(describing: site.value ?? ""), "1")
+    site.click()
+    XCTAssertEqual(String(describing: site.value ?? ""), "0")
+
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+    app.typeKey("n", modifierFlags: [.command, .shift])
+    visit(first, in: app)
+    app.typeKey(",", modifierFlags: .command)
+    XCTAssertTrue(settings.staticTexts["tracker-private-site-scope"].waitForExistence(timeout: 5))
+    XCTAssertFalse(site.exists)
+    XCTAssertEqual(String(describing: global.value ?? ""), "1")
+    global.click()
+    XCTAssertEqual(String(describing: global.value ?? ""), "0")
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+    app.typeKey("w", modifierFlags: .command)
+    app.typeKey(",", modifierFlags: .command)
+    XCTAssertTrue(site.waitForExistence(timeout: 5))
+    XCTAssertEqual(String(describing: global.value ?? ""), "1")
+  }
+
   func testDragTabsIntoSplitAndMoveTheFocusedPaneWithoutClosingTabs() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

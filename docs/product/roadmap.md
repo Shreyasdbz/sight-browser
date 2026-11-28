@@ -80,6 +80,10 @@ The project director owns feature requests and can veto product direction. The d
 | [Disk cleanup](https://github.com/Shreyasdbz/sight-browser/issues/45) | Chart disk use by site and category with equivalent accessible text. Preview the selected data, explain sign-out effects, confirm deletion and remeasure. Verify other profiles and unselected records survive. |
 | [Memory cleanup](https://github.com/Shreyasdbz/sight-browser/issues/46) | Show measured memory and attribution limits. Let users release selected inactive tabs while preserving their place. Explain state loss before acting, protect active work, and verify reopening and measured reclamation. |
 
+## Search browsing workflows
+
+[Tracker protection (#87)](https://github.com/Shreyasdbz/sight-browser/issues/87) covers a bundled WebKit network list, per-profile controls and exact-host exceptions. Private browsing has a temporary switch shared by its tabs. A private site exception needs to pass both the destination’s first-request test and the outgoing document’s beacon test while keeping private hosts out of WebKit’s rule files. [Engineering decision and test instructions](../engineering/tracker-protection.md)
+
 ## Future desktop work
 
 [Local Markdown documents and Mermaid diagrams (#77)](https://github.com/Shreyasdbz/sight-browser/issues/77) will let a reader open a Markdown file from Finder or Sight, read it offline, and view its diagrams. The viewer needs its own scoped local-file entry point. The issue covers link and asset handling, accessible diagram alternatives and recovery when a diagram cannot render.

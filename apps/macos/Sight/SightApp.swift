@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor
 struct SightApp: App {
   @NSApplicationDelegateAdaptor(SightDelegate.self) private var delegate
+  @State private var settingsPage = SettingsPage.general
 
   var body: some Scene {
     Window("Sight", id: "sight-browser") {
@@ -18,9 +19,115 @@ struct SightApp: App {
         .onOpenURL { delegate.browser.openExternalLink($0) }
     }
     .defaultSize(width: 1000, height: 680)
-    .commands { BrowserCommands(browser: delegate.browser) }
+    .commands { BrowserCommands(browser: delegate.browser, settingsPage: $settingsPage) }
 
-    Settings { BrowserAppearanceSettings(appearance: delegate.browser.appearance, browser: delegate.browser) }
+    Settings {
+      VStack(spacing: 0) {
+        Picker("Settings section", selection: $settingsPage) {
+          Text("General").tag(SettingsPage.general)
+          Text("Privacy").tag(SettingsPage.privacy)
+        }
+        .pickerStyle(.segmented).labelsHidden().fixedSize()
+        .focusable(interactions: .edit)
+        .onKeyPress(.leftArrow) {
+          settingsPage = .general
+          return .handled
+        }
+        .onKeyPress(.rightArrow) {
+          settingsPage = .privacy
+          return .handled
+        }
+        .padding(.vertical, 12)
+        Divider()
+        switch settingsPage {
+        case .general: BrowserAppearanceSettings(appearance: delegate.browser.appearance, browser: delegate.browser)
+        case .privacy: TrackerProtectionSettings(browser: delegate.browser)
+        }
+      }
+      .frame(width: 440, height: 340)
+      .focusedSceneValue(\.sightBrowserWindow, false)
+    }
+  }
+}
+
+private enum SettingsPage { case general, privacy }
+
+private struct TrackerProtectionSettings: View {
+  let browser: BrowserController
+
+  var body: some View {
+    Form {
+      Section {
+        if browser.trackerProtectionUnavailable {
+          Label("WebKit couldn’t load the blocking rules. Tracker protection is unavailable.", systemImage: "exclamationmark.triangle")
+            .accessibilityIdentifier("tracker-protection-unavailable")
+        } else if browser.trackerExceptionsUnavailable {
+          Label(browser.trackerProtectionEnabled
+            ? "WebKit couldn’t apply site exceptions. Standard protection is still on."
+            : "WebKit couldn’t apply site exceptions. Turning protection on will use the standard rules.",
+            systemImage: "exclamationmark.triangle")
+            .accessibilityIdentifier("tracker-exceptions-unavailable")
+        }
+        Toggle("Block known third-party trackers", isOn: Binding(
+          get: { browser.trackerProtectionEnabled }, set: browser.setTrackerProtectionEnabled
+        ))
+        .accessibilityLabel("Block known third-party trackers")
+        .focusable(interactions: .edit)
+        .onKeyPress(.space) {
+          browser.setTrackerProtectionEnabled(!browser.trackerProtectionEnabled)
+          return .handled
+        }
+        .accessibilityIdentifier("tracker-protection")
+      } header: {
+        Text("WebKit tracking protection")
+      } footer: {
+        Text(browser.isPrivateSelection
+          ? "Private tabs share this setting. Closing the last private tab restores the default protection."
+          : "Applies to the \(browser.profile.name) profile. Protection is on by default.")
+      }
+
+      Section {
+        if browser.isPrivateSelection {
+          Text("Site exceptions are available in regular profiles.")
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("tracker-private-site-scope")
+        } else if let host = browser.trackerSiteHost {
+          Toggle(isOn: Binding(
+            get: { browser.trackerSiteExcepted },
+            set: { excepted in
+              guard host == browser.trackerSiteHost else { return }
+              browser.setTrackerSiteExcepted(excepted)
+            }
+          )) {
+            VStack(alignment: .leading, spacing: 3) {
+              Text("Allow trackers on this site")
+              Text(verbatim: host).font(.callout).foregroundStyle(.secondary)
+            }
+          }
+          .accessibilityLabel("Allow trackers on " + host)
+          .focusable(interactions: .edit)
+          .onKeyPress(.space) {
+            if host == browser.trackerSiteHost { browser.setTrackerSiteExcepted(!browser.trackerSiteExcepted) }
+            return .handled
+          }
+          .accessibilityIdentifier("tracker-site-exception")
+        } else {
+          Text("Open a website to change its exception.").foregroundStyle(.secondary)
+        }
+      } header: {
+        Text(browser.isPrivateSelection ? "Site exceptions" : "Current site")
+      } footer: {
+        if !browser.isPrivateSelection && browser.trackerSiteHost != nil {
+          if !browser.trackerProtectionEnabled {
+            Text("Site exceptions take effect when protection is on.")
+          } else {
+            Text("Reload the page to retry previously blocked requests.")
+          }
+        }
+      }
+    }
+    .formStyle(.grouped)
+    .disabled(!browser.ready)
   }
 }
 
@@ -47,6 +154,8 @@ private extension FocusedValues {
 @MainActor
 private struct BrowserCommands: Commands {
   let browser: BrowserController
+  @Binding var settingsPage: SettingsPage
+  @Environment(\.openSettings) private var openSettings
   @FocusedValue(\.sightBrowserWindow) private var browserWindow
   @State private var requestingDefault = false
   @State private var defaultBrowserResult: String?
@@ -150,9 +259,14 @@ private struct BrowserCommands: Commands {
         .disabled(!browser.ready || !browser.isPrivateSelection)
     }
     CommandGroup(replacing: .saveItem) {
-      Button("Close Tab", action: browser.closeSelected)
-        .keyboardShortcut("w", modifiers: .command)
-        .disabled(!browser.ready)
+      if browserWindow == false {
+        Button("Close Settings") { NSApp.keyWindow?.performClose(nil) }
+          .keyboardShortcut("w", modifiers: .command)
+      } else {
+        Button("Close Tab", action: browser.closeSelected)
+          .keyboardShortcut("w", modifiers: .command)
+          .disabled(!browser.ready)
+      }
       Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
         .keyboardShortcut("w", modifiers: [.command, .shift])
     }
@@ -201,6 +315,10 @@ private struct BrowserCommands: Commands {
         .disabled(browser.status.committedURL == nil || browser.isPrivateSelection || browser.savingBookmarkImport)
     }
     CommandMenu("Browser") {
+      Button("Tracking Protection Settings…") {
+        settingsPage = .privacy
+        openSettings()
+      }
       splitCommands
       if browser.floatingVideoTabID != nil {
         Button("Return Video to Tab") { browser.endFloatingVideo(returnToSource: true) }
