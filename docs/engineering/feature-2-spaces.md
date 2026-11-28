@@ -28,8 +28,10 @@ Three cold/warm pairs. For each pair, seed a fresh `SIGHT_TEST_SESSION_PATH` wit
 
 Drag the divider between the workspace and the page, or focus it and press Left or Right to resize in 16-point steps. Double-click the divider to return to 222 points. Sight saves the width as an app preference so switching Spaces or profiles preserves the layout. A narrow window reserves 400 points for browsing and temporarily limits the sidebar. The available range at the 640-point window minimum is 190–231 points. At wider sizes the sidebar can grow to 440 points.
 
-## Remaining visual polish
+## Sidebar row reordering
 
-- Arc-style drag-and-drop would make spatial reordering and moves easier to discover. Sight exposes these actions in menus and provides shortcuts for tab moves within a section.
+Drag a tab onto a sibling to take its position within ordinary tabs, root pins, or one pinned group. Drag a group by its label onto another group with the same parent. The destination outline identifies eligible rows. The selected tab, group membership and the positions belonging to other sections are preserved. Cmd-Shift-Left/Right moves the selected tab one position. Group Actions provides Move Group Up and Move Group Down. Use the existing menus for intentional changes of Space or parent.
+
+The drag carries row identity through a process-local transfer type. The receiving window, profile and Space must match, and the session rechecks the two rows before saving.
 
 Exact macOS 15.4 and signed distribution were outside this run. The VM figures describe the fixture workspace and leave release budgets on physical Apple silicon open.

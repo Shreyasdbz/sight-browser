@@ -79,7 +79,9 @@ final class BrowserJourneyTests: XCTestCase {
     let writing = app.descendants(matching: .any)["pinned-group-\(two)"].firstMatch
     XCTAssertLessThan(reading.frame.midY, writing.frame.midY)
     drag(writing, reading)
-    XCTAssertLessThan(writing.frame.midY, reading.frame.midY)
+    let reordered = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in writing.frame.midY < reading.frame.midY }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [reordered], timeout: 5), .completed)
     assertAddress(first, in: app)
     app.typeKey("q", modifierFlags: .command)
     XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
