@@ -81,7 +81,8 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private weak var extensionContext: WKWebExtensionContext?
   let isExtensionPage: Bool
   var isUnavailableExtensionPage: Bool { isExtensionPage && extensionContext?.isLoaded != true }
-  private var mediaConsentEpoch = 0
+  // Invalidate pending document-scoped operations on navigation, termination or permission reset.
+  private var documentGeneration = 0
   private var mediaConsentPending = false
   private(set) var paletteText: String?
   private var paletteGeneration = UUID()
@@ -91,6 +92,32 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   func invalidatePaletteText() {
     paletteGeneration = UUID()
     paletteText = nil
+  }
+
+  /// Reads WebKit’s estimate for the already loaded regular origin. Missing estimates are unknown.
+  func storageEstimate() async -> (origin: String, bytes: Int64)? {
+    guard let origin = storageEstimateOrigin else { return nil }
+    let generation = documentGeneration
+    let script = """
+      if (location.origin !== expectedOrigin || !navigator.storage?.estimate) return null;
+      const {usage} = await navigator.storage.estimate();
+      return location.origin === expectedOrigin && Number.isSafeInteger(usage) && usage >= 0
+        ? usage : null;
+      """
+    let result = try? await webView.callAsyncJavaScript(
+      script, arguments: ["expectedOrigin": origin], in: nil, contentWorld: .defaultClient)
+    guard !Task.isCancelled, generation == documentGeneration, storageEstimateOrigin == origin,
+      let value = result as? NSNumber, let bytes = Int64(exactly: value.doubleValue), bytes >= 0
+    else { return nil }
+    return (origin, bytes)
+  }
+
+  /// The origin of a settled main frame that can be queried without opening or navigating a page.
+  var storageEstimateOrigin: String? {
+    guard !isExtensionPage, webView.configuration.websiteDataStore.isPersistent,
+      case .idle = phase, requested == nil, let committedURL, webView.url == committedURL
+    else { return nil }
+    return WebOrigin(committedURL)?.displayName
   }
 
   /// Index bounded main-frame prose only. Skip editable, hidden and embedded subtrees.
@@ -386,17 +413,17 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     _ origin: WebOrigin, mainFrame: Bool, consent: () async -> Bool
   ) async -> WKPermissionDecision {
     guard mainFrame, !mediaConsentPending, canAuthorizeMedia(origin) else { return .deny }
-    let epoch = mediaConsentEpoch
+    let epoch = documentGeneration
     mediaConsentPending = true
     defer { mediaConsentPending = false }
-    guard await consent(), epoch == mediaConsentEpoch, canAuthorizeMedia(origin)
+    guard await consent(), epoch == documentGeneration, canAuthorizeMedia(origin)
     else { return .deny }
     return .grant
   }
 
   /// Stops current capture and clears WebKit's cached access without replacing the page.
   func revokeMediaPermissions() {
-    mediaConsentEpoch += 1
+    documentGeneration += 1
     webView.setCameraCaptureState(.none, completionHandler: nil)
     webView.setMicrophoneCaptureState(.none, completionHandler: nil)
   }
@@ -412,7 +439,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     paletteResponseNavigation = nil
     paletteDocumentEligible = false
     reader.dismiss()
-    mediaConsentEpoch += 1
+    documentGeneration += 1
     let matched = requested.flatMap { $0.navigation == navigation ? $0 : nil }
     let target = matched?.target ?? webView.url.flatMap(addressTarget)
     requested = nil
@@ -493,7 +520,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    mediaConsentEpoch += 1
+    documentGeneration += 1
     reader.dismiss()
     committedURL = nil
     paletteDocumentEligible = false
@@ -520,7 +547,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         let actual = (try? result.get()) as? String, URL(string: actual) == url
       else { return }
       if requested?.target?.url == url { requested = nil }
-      mediaConsentEpoch += 1
+      documentGeneration += 1
       reader.dismiss()
       committedURL = url
       retryTarget = nil

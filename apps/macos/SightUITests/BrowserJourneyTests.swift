@@ -8,6 +8,56 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testWebsiteDataPreviewsClearsInNamedProfileAndDisablesInPrivate() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    let profiles = app.descendants(matching: .any)["profile-switcher"].firstMatch
+    XCTAssertTrue(profiles.waitForExistence(timeout: 10))
+    profiles.click()
+    app.menuItems["New Profile…"].click()
+    let prompt = app.sheets.firstMatch
+    prompt.textFields["Name"].typeText("Storage fixture")
+    prompt.buttons["Create Profile"].click()
+    XCTAssertTrue(app.menuButtons["Profiles: Storage fixture"].waitForExistence(timeout: 8))
+    visit("http://127.0.0.1:8765/download-auth", in: app)
+    assertTab("Download Fixture", at: 0, in: app)
+
+    let browser = app.menuBars.menuBarItems["Browser"]
+    let manage = app.menuItems["Manage Website Data…"]
+    browser.click()
+    manage.click()
+    let sheet = app.sheets.firstMatch
+    let cookie = sheet.checkBoxes["Cookies for 127.0.0.1"]
+    XCTAssertTrue(cookie.waitForExistence(timeout: 10))
+    let review = sheet.buttons["Review Selection…"]
+    XCTAssertFalse(review.isEnabled)
+    cookie.click()
+    review.click()
+    let clear = sheet.buttons["Clear Selected Data"]
+    XCTAssertTrue(clear.waitForExistence(timeout: 5))
+    sheet.buttons["Cancel"].click()
+    XCTAssertTrue(cookie.exists)
+    XCTAssertTrue(review.isEnabled)
+    review.click()
+    clear.click()
+    XCTAssertTrue(cookie.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(sheet.staticTexts["disk-feedback"].waitForExistence(timeout: 10))
+    XCTAssertFalse(review.isEnabled)
+
+    sheet.buttons["Done"].click()
+    app.typeKey("n", modifierFlags: [.command, .shift])
+    XCTAssertTrue(app.descendants(matching: .any)["private-browsing"].firstMatch.waitForExistence(timeout: 5))
+    browser.click()
+    XCTAssertFalse(manage.isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+  }
+
   func testPaletteSearchSwitchesTabsAndLeavesAddressEditingOnCommandL() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

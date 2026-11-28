@@ -51,6 +51,7 @@ final class BrowserController {
   private(set) var library = BrowsingLibrary()
   private(set) var libraryWarning: String?
   var libraryPanel: LibraryPanel?
+  private(set) var diskCleanup: DiskCleanup?
   private(set) var findRequest = 0
   private(set) var session = BrowserSession()
   private(set) var ready = false
@@ -63,6 +64,7 @@ final class BrowserController {
   private var allowsLibraryWrites = true
   private var pendingWrite: Task<Void, Never>?
   private var pendingLibraryWrite: Task<Void, Never>?
+  private var pendingDataRemoval: Task<Void, Never>?
   private(set) var savingBookmarkImport = false
   private var deferredLibrarySave = false
   private var pages: [UUID: PageDriver] = [:]
@@ -118,7 +120,7 @@ final class BrowserController {
   }
 
   func togglePalette() {
-    guard ready, libraryPanel == nil else { return }
+    guard ready, libraryPanel == nil, diskCleanup == nil else { return }
     if palette != nil { dismissPalette(restoringFocus: true); return }
     palette = CommandPalette(browser: self)
     refreshPalette()
@@ -191,6 +193,7 @@ final class BrowserController {
     guard ready, profile.id != id, let target = profiles.first(where: { $0.id == id })
     else { return }
     dismissPalette()
+    closeDiskCleanup()
     ready = false
     extensions?.stop()
     extensions = nil
@@ -472,6 +475,7 @@ final class BrowserController {
     guard ready, allowsWrites else { return false }
     let candidate = imported.portableWorkspace()
     dismissPalette()
+    closeDiskCleanup()
     ready = false
     var replaced = false
     defer { finishWorkspaceTransition(revealRestoredSelection: replaced) }
@@ -572,8 +576,42 @@ final class BrowserController {
     if let id = session.selectedID { pageState[id, default: PageState()].isLoading = false }
   }
 
+  func openDiskCleanup() {
+    guard ready, !isPrivateSelection, diskCleanup == nil, libraryPanel == nil else { return }
+    dismissPalette()
+    diskCleanup = DiskCleanup(
+      profileName: profile.name, store: regularDataStore,
+      didStartRemoval: { [weak self] removal in self?.trackDataRemoval(removal) }
+    ) { [weak self] in
+      guard let self, ready, !isPrivateSelection else { return [] }
+      let store = regularDataStore
+      return session.spaces.flatMap { space in
+        space.tabs.compactMap { tab -> PageDriver? in
+          guard !tab.isPrivate, let page = self.pages[tab.id],
+            page.webView.configuration.websiteDataStore === store else { return nil }
+          return page
+        }
+      }
+    }
+  }
+
+  /// A profile transition or normal Quit waits for every previously confirmed WebKit batch.
+  func trackDataRemoval(_ removal: Task<Void, Never>) {
+    let previous = pendingDataRemoval
+    pendingDataRemoval = Task {
+      await previous?.value
+      await removal.value
+    }
+  }
+
+  func closeDiskCleanup() {
+    diskCleanup?.close()
+    diskCleanup = nil
+  }
+
   func showLibrary(_ panel: LibraryPanel) {
     guard ready, !isPrivateSelection else { return }
+    guard diskCleanup == nil else { return }
     dismissPalette()
     libraryPanel = panel
   }
@@ -695,13 +733,16 @@ final class BrowserController {
     while true {
       let workspace = pendingWrite
       let library = pendingLibraryWrite
+      let removal = pendingDataRemoval
       await workspace?.value
       await library?.value
-      if pendingWrite == workspace && pendingLibraryWrite == library { return }
+      await removal?.value
+      if pendingWrite == workspace && pendingLibraryWrite == library && pendingDataRemoval == removal { return }
     }
   }
 
   private func revealSelection(navigatingTo destination: URL? = nil) {
+    if isPrivateSelection { closeDiskCleanup() }
     dismissPalette()
     extensions?.syncTabs()
     guard let tab = session.selectedID.flatMap(session.tab) else {

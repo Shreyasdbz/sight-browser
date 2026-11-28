@@ -39,6 +39,15 @@ final class CommandPalette {
     case bookmark = "Add Bookmark"
     case save = "Add to Reading List"
     case readingList = "Open Reading List"
+    case websiteData = "Manage Website Data"
+
+    @MainActor func isAvailable(in browser: BrowserController) -> Bool {
+      switch self {
+      case .bookmark: browser.canSavePalettePage && !browser.savingBookmarkImport
+      case .save: browser.canSavePalettePage
+      case .readingList, .websiteData: !browser.isPrivateSelection
+      }
+    }
   }
 
   enum Choice: Hashable {
@@ -144,9 +153,7 @@ final class CommandPalette {
       }
       if !isPrivate {
         let actions = Action.allCases.filter {
-          ($0 == .readingList
-            || (browser.canSavePalettePage && ($0 != .bookmark || !browser.savingBookmarkImport)))
-            && (term.isEmpty || $0.rawValue.localizedCaseInsensitiveContains(term))
+          $0.isAvailable(in: browser) && (term.isEmpty || $0.rawValue.localizedCaseInsensitiveContains(term))
         }.map { Row(id: .action($0), title: $0.rawValue, detail: "Action", symbol: "bolt") }
         visible.append(contentsOf: actions)
       }
@@ -219,6 +226,7 @@ final class CommandPalette {
     case .action(.bookmark): browser.bookmarkSelected()
     case .action(.save): browser.saveSelectedForReading()
     case .action(.readingList): browser.showLibrary(.readingList)
+    case .action(.websiteData): browser.openDiskCleanup()
     }
   }
 }
