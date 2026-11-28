@@ -1,0 +1,52 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.91,0.93,0.97,1.0"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.105,0.115,0.19,1.0"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Blue arc",
+      "layers": [
+        {
+          "image-name": "BlueArc.png",
+          "name": "Blue arc",
+          "glass": false
+        }
+      ]
+    },
+    {
+      "name": "Inner arc",
+      "layers": [
+        {
+          "image-name": "InnerArc.png",
+          "name": "Inner arc",
+          "glass": false
+        }
+      ]
+    },
+    {
+      "name": "Gold orbit",
+      "layers": [
+        {
+          "image-name": "Solar.png",
+          "name": "Gold orbit",
+          "glass": false
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
