@@ -1360,6 +1360,82 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testExternalLinksDuringRestoreKeepOrderAndSavedTabsDormant() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SessionStore(directory: directory)
+    var restored = BrowserSession()
+    let base = URL(string: "http://127.0.0.1:8765")!
+    let saved = restored.open(url: base.appendingPathComponent("first-saved"))
+    try await store.save(restored)
+    let browser = BrowserController(store: store)
+    let first = base.appendingPathComponent("index.html")
+    let second = base.appendingPathComponent("second.html")
+    for url in [URL(fileURLWithPath: "/unsupported"), first, second] {
+      browser.openExternalLink(url)
+    }
+    XCTAssertEqual(browser.realizedPageCount, 0)
+    await browser.start()
+    let committed = await waitUntil {
+      browser.session.tabs.map(\.url) == [restored.tab(saved)?.url, first, second]
+    }
+    XCTAssertTrue(committed)
+    XCTAssertEqual(browser.status.committedURL, second)
+    XCTAssertEqual(browser.realizedPageCount, 2)
+    XCTAssertEqual(browser.session.tabs.first?.id, saved)
+    await browser.flush()
+  }
+
+  @MainActor
+  func testExternalLinksUseSelectedProfileAndPrivateStore() async throws {
+    let directory = temporaryDirectory()
+    let suite = "Sight.Tests." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer {
+      defaults.removePersistentDomain(forName: suite)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await browser.start()
+    await browser.createProfile("Research")
+    let profile = try XCTUnwrap(browser.profile.id)
+    addTeardownBlock {
+      // WebKit can retain the network process briefly after the last view closes.
+      for attempt in 0...20 {
+        do {
+          try await WKWebsiteDataStore.remove(forIdentifier: profile)
+          return
+        } catch {
+          if attempt == 20 { throw error }
+          try await Task.sleep(for: .milliseconds(200))
+        }
+      }
+    }
+    let blank = browser.session.selectedID
+    let regularURL = URL(string: "http://127.0.0.1:8765/index.html")!
+    let privateURL = URL(string: "http://127.0.0.1:8765/second.html")!
+    browser.openExternalLink(regularURL)
+    let regular = await waitUntil { browser.status.committedURL == regularURL }
+    XCTAssertTrue(regular)
+    XCTAssertEqual(browser.session.selectedID, blank)
+    XCTAssertEqual(browser.selectedPage?.webView.configuration.websiteDataStore.identifier, profile)
+    browser.openPrivateTab()
+    browser.openExternalLink(privateURL)
+    let privatePage = await waitUntil { browser.status.committedURL == privateURL }
+    XCTAssertTrue(privatePage)
+    XCTAssertEqual(browser.selectedPage?.webView.configuration.websiteDataStore.isPersistent, false)
+    XCTAssertTrue(browser.isPrivateSelection)
+    browser.openExternalLink(URL(string: "https://user:pass@example.test/")!)
+    XCTAssertEqual(browser.session.tabs.count, 2)
+    await browser.selectProfile(nil)
+    XCTAssertTrue(browser.library.history.isEmpty)
+    await browser.selectProfile(profile)
+    XCTAssertEqual(browser.session.tabs.compactMap(\.url), [regularURL])
+    XCTAssertEqual(browser.library.history.map(\.url), [regularURL])
+    await browser.selectProfile(nil)
+  }
+
+  @MainActor
   func testClipboardFollowsPrivateSelectionAndFinalRedirectAddress() async {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -35,6 +35,12 @@ The three Pixelmator layer exports recombined within one 8-bit channel level of 
 - `BrowserControllerTests` covers same-document URL persistence, identical-URL history before a new link, fragment Back during loading, and WebKit's directional Back behavior for history added without a gesture. The slow history fixture checks that Stop keeps the committed session URL and that retry preserves Forward.
 - `BrowserControllerTests.testReloadAfterStoppingACompletedFragmentTraversalWithDuplicateEntries` checks that Back reaches the most recent duplicate fragment while an iframe is loading. Stop followed by Reload must replace the document, keep the selected history entry and preserve Forward.
 
+## External web links
+
+The native integration tests send multiple links before restore, check their committed order and count live WebKit pages. They also check named-profile storage, private history exclusion, blank-tab reuse and rejected URLs. On the host Mac, a targeted LaunchServices cold open produced one tab in a fresh session. A warm open used the same process. Reopening a saved two-tab session with a third link left the previous page dormant. A named profile recorded its own link and a private link stayed out of the library and both session snapshots after quit.
+
+The standalone arm64 Release build launched in a disposable macOS 26.6.2 guest. HTTP and HTTPS initially resolved to Safari. Choosing **Keep Safari** in the system prompt preserved both associations. Choosing **Use Sight** on a subsequent request assigned both to Sight with one confirmation. A separate app opened loopback links with Sight stopped, running and in a selected private tab. A guest-only TLS fixture received the HTTPS request, and Sight showed the expected title and committed HTTPS origin. The fixture trust was removed afterward. The host account kept its existing default browser. Exact macOS 15.4 remains unqualified.
+
 ## Feature 2 regression evidence
 
 - `testSidebarResizesWithPointerAndKeyboardAndRestores` drags the native splitter to its lower bound, checks that Space, group and tab controls remain accessible, widens the rail with an arrow key, relaunches, and double-clicks to reset. `testSidebarBoundsProtectPageWidthAndPreservePreferredWidth` checks the 640-point window limit and the 440-point maximum.
