@@ -140,6 +140,8 @@ On an arm64 macOS 26.6.2 guest, typing Reminders in the palette opened AppKit’
 
 After the menu fix, **File → Share Page…** opened the same picker. VoiceOver identified its destinations. Reminders opened an editable draft with the full loopback URL, a list selector and the Cancel and Add buttons. Notes opened its own dialog requiring an Apple Account upgrade on this guest. Cancelling returned to the original page. This qualifies the system handoffs and the unavailable-Notes path. Saving into a configured Notes or Reminders account was outside the check.
 
+Disabling the Reminders sharing extension in the guest removed only that destination. Restoring it brought Reminders back. Escape from the picker and Cancel in either destination left the source page intact. On a loaded private page, File disabled the command and a Reminders query in Cmd+K offered only web search.
+
 ## Tab memory
 
 In a 640 × 420-point content area on arm64 macOS 27.2.1, the Browser menu opened an inventory of six synthetic tabs. Three could be released, two were protected and one was dormant. Tab and Space selected the three available tabs. Escape from review kept the selection. After one page acquired an unsaved edit during the next review, Cmd+Return released two tabs and kept the edited page with its text intact. The dormant fixture received zero requests. Selecting a released tab returned to its URL and Back reached the preceding page. Cmd+K also opened the tool. In private mode the inventory showed the single private tab, with no regular titles.
