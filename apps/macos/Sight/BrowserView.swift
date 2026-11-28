@@ -10,6 +10,7 @@ struct BrowserView: View {
   @Bindable var browser: BrowserController
   @State private var showAddressOverlay = false
   @State private var overlayFocusRequest = 0
+  @State private var transferredAddressSelection: NSRange?
   @State private var railRevealed = false
   @State private var keyboardRail = false
   @FocusState private var railFocused: Bool
@@ -94,7 +95,8 @@ struct BrowserView: View {
         Color.black.opacity(0.12).onTapGesture { closeAddressOverlay() }.accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 6) {
           HStack {
-            OverlayAddressField(text: addressBinding, focusRequest: overlayFocusRequest) {
+            OverlayAddressField(text: addressBinding, focusRequest: overlayFocusRequest,
+                                initialSelection: transferredAddressSelection) {
               commitAddress(highlightedAddress)
             }
             .background { suggestionKeys }
@@ -131,6 +133,11 @@ struct BrowserView: View {
         railRevealed = false
         showWorkspace = false
         let wasEditing = showAddressOverlay || addressFocused
+        if wasEditing && browser.appearance.layout == .vertical {
+          let editor = NSApp.keyWindow?.firstResponder as? NSTextView
+          transferredAddressSelection = editor?.isFieldEditor == true && editor?.string == browser.addressText
+            ? editor?.selectedRange() : NSRange(location: browser.addressText.utf16.count, length: 0)
+        }
         addressFocused = false
         showAddressOverlay = wasEditing && browser.appearance.layout == .vertical
         if wasEditing && !showAddressOverlay {
@@ -728,6 +735,7 @@ struct BrowserView: View {
   private func focusAddress() {
     if browser.appearance.layout == .vertical {
       addressFocused = false
+      transferredAddressSelection = nil
       overlayFocusRequest += 1
       showAddressOverlay = true
     } else {

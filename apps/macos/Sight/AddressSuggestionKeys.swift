@@ -54,6 +54,7 @@ struct AddressSuggestionKeys: NSViewRepresentable {
 struct OverlayAddressField: NSViewRepresentable {
   @Binding var text: String
   let focusRequest: Int
+  let initialSelection: NSRange?
   let submit: () -> Void
 
   func makeNSView(context: Context) -> Field {
@@ -77,6 +78,7 @@ struct OverlayAddressField: NSViewRepresentable {
     if field.stringValue != text { field.stringValue = text }
     if field.request != focusRequest {
       let alreadyMounted = field.request != nil
+      field.transferredSelection = alreadyMounted ? nil : initialSelection
       field.request = focusRequest
       field.scheduleFocus(selectAll: alreadyMounted)
     }
@@ -84,6 +86,7 @@ struct OverlayAddressField: NSViewRepresentable {
 
   final class Field: NSTextField, NSTextFieldDelegate {
     var request: Int?
+    var transferredSelection: NSRange?
     var edited: ((String) -> Void)?
     var submit: (() -> Void)?
 
@@ -107,7 +110,14 @@ struct OverlayAddressField: NSViewRepresentable {
         guard let self, let window, window.isKeyWindow, window.attachedSheet == nil,
           !isHiddenOrHasHiddenAncestor else { return }
         if currentEditor() == nil { window.makeFirstResponder(self) }
-        if selectAll { currentEditor()?.selectAll(nil) }
+        guard let editor = currentEditor() else { return }
+        if selectAll {
+          editor.selectAll(nil)
+        } else if let range = transferredSelection {
+          let end = editor.string.utf16.count
+          if range.location <= end && range.length <= end - range.location { editor.selectedRange = range }
+          transferredSelection = nil
+        }
       }
     }
 
