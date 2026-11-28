@@ -122,19 +122,13 @@ private struct BrowserCommands: Commands {
         .disabled(browser.selectedPage == nil)
     }
     CommandGroup(after: .toolbar) {
-      Menu("Browser Layout") {
-        ForEach(BrowserLayout.allCases) { layout in
-          Button {
-            browser.appearance.layout = layout
-          } label: {
-            if layout == browser.appearance.layout {
-              Label(layout.title, systemImage: "checkmark")
-            } else {
-              Text(layout.title)
-            }
-          }
-        }
+      Picker("Browser Layout", selection: Binding(
+        get: { browser.appearance.layout },
+        set: { browser.appearance.layout = $0 }
+      )) {
+        ForEach(BrowserLayout.allCases) { layout in Text(layout.title).tag(layout) }
       }
+      .pickerStyle(.menu)
       Button(browser.appearance.showsBookmarks ? "Hide Bookmarks Bar" : "Show Bookmarks Bar") {
         browser.appearance.showsBookmarks.toggle()
       }.keyboardShortcut("d", modifiers: [.command, .shift])

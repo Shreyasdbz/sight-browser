@@ -117,9 +117,9 @@ struct BrowserView: View {
 
   private var focusedWindow: some View {
     layoutContent
-    .defaultAppStorage(browser.profileDefaults)
-    .disabled(!browser.ready)
-    .onChange(of: browser.ready) {
+      .defaultAppStorage(browser.profileDefaults)
+      .disabled(!browser.ready)
+      .onChange(of: browser.ready) {
         if browser.ready && browser.selectedPage == nil { focusAddress() }
       }
       .onChange(of: browser.focusRequest) { focusAddress() }
@@ -137,72 +137,72 @@ struct BrowserView: View {
         showAddressOverlay = false
         addressFocused = false
         railRevealed = false
-    }
-    .onChange(of: browser.findRequest) {
+      }
+      .onChange(of: browser.findRequest) {
         if showAddressOverlay { closeAddressOverlay() }
-      showFind = true
-      findFocused = true
-    }
-    .onChange(of: browser.selectedPage?.reader.view) { closeFind() }
-    .onChange(of: browser.session.selectedID) {
+        showFind = true
+        findFocused = true
+      }
+      .onChange(of: browser.selectedPage?.reader.view) { closeFind() }
+      .onChange(of: browser.session.selectedID) {
         showWorkspace = false
         railRevealed = false
         if browser.selectedPage != nil && showAddressOverlay { closeAddressOverlay() }
-      closeFind()
-      dismissAddressSuggestions()
-    }
-    .onChange(of: addressFocused) {
-      browser.addressIsFocused = addressFocused
-      if !addressFocused { dismissAddressSuggestions() }
-    }
+        closeFind()
+        dismissAddressSuggestions()
+      }
+      .onChange(of: addressFocused) {
+        browser.addressIsFocused = addressFocused
+        if !addressFocused { dismissAddressSuggestions() }
+      }
   }
 
   var body: some View {
     focusedWindow
-    .sheet(item: $browser.libraryPanel) { panel in
-      libraryView(panel)
-    }
-    .sheet(isPresented: $showExtensions) {
-      if let extensions = browser.extensions, !browser.isPrivateSelection {
-        ExtensionManagementView(browser: browser, extensions: extensions)
+      .sheet(item: $browser.libraryPanel) { panel in
+        libraryView(panel)
       }
-    }
-    .onChange(of: browser.profile.id) {
-      showExtensions = false
+      .sheet(isPresented: $showExtensions) {
+        if let extensions = browser.extensions, !browser.isPrivateSelection {
+          ExtensionManagementView(browser: browser, extensions: extensions)
+        }
+      }
+      .onChange(of: browser.profile.id) {
+        showExtensions = false
         showAddressOverlay = false
         railRevealed = false
-      dismissAddressSuggestions()
-    }
-    .onChange(of: browser.isPrivateSelection) {
-      if browser.isPrivateSelection {
-        showExtensions = false
-        browser.libraryPanel = nil
+        dismissAddressSuggestions()
       }
-    }
-    .alert(naming?.title ?? "Name", isPresented: $showNamePrompt) {
-      TextField("Name", text: $name)
-      Button("Cancel", role: .cancel) {}
-      Button(naming?.confirmation ?? "Save Name", action: saveName)
-        .keyboardShortcut(.defaultAction)
-    }
-    .alert("Replace this workspace?", isPresented: $showImportConfirmation) {
-      Button("Cancel", role: .cancel) { pendingImport = nil }
-      Button("Replace", role: .destructive) { confirmImport() }
-    } message: {
-      Text(
-        "The imported Spaces and tabs will replace the current workspace. Export first to keep a separate copy."
-      )
-    }
-    .alert(
-      "Workspace File",
-      isPresented: Binding(
-        get: { workspaceError != nil }, set: { if !$0 { workspaceError = nil } }
-      )
-    ) {
-      Button("OK", role: .cancel) {}
-    } message: {
-      Text(workspaceError ?? "")
-    }
+      .onChange(of: browser.isPrivateSelection) {
+        if browser.isPrivateSelection {
+          showExtensions = false
+          browser.libraryPanel = nil
+        }
+      }
+      .alert(naming?.title ?? "Name", isPresented: $showNamePrompt) {
+        TextField("Name", text: $name)
+        Button("Cancel", role: .cancel) {}
+        Button(naming?.confirmation ?? "Save Name", action: saveName)
+          .keyboardShortcut(.defaultAction)
+      }
+      .alert("Replace this workspace?", isPresented: $showImportConfirmation) {
+        Button("Cancel", role: .cancel) { pendingImport = nil }
+        Button("Replace", role: .destructive) { confirmImport() }
+      } message: {
+        Text(
+          "The imported Spaces and tabs will replace the current workspace. Export first to keep a separate copy."
+        )
+      }
+      .alert(
+        "Workspace File",
+        isPresented: Binding(
+          get: { workspaceError != nil }, set: { if !$0 { workspaceError = nil } }
+        )
+      ) {
+        Button("OK", role: .cancel) {}
+      } message: {
+        Text(workspaceError ?? "")
+      }
   }
 
   private var browserContent: some View {
