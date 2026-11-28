@@ -76,7 +76,7 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut("p", modifiers: [.command, .shift])
         .disabled(!browser.ready || browser.session.selectedID == nil)
       Button("Go to Pin Home", action: browser.goToSelectedPinHome)
-        .keyboardShortcut("h", modifiers: [.command, .option])
+        .keyboardShortcut("h", modifiers: [.command, .shift])
         .disabled(
           !browser.ready || browser.session.selectedID.flatMap(browser.session.tab)?.pin == nil)
       Divider()

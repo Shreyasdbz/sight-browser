@@ -109,7 +109,7 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
     app.launch()
     assertAddress(second, in: app)
-    app.typeKey("h", modifierFlags: [.command, .option])
+    app.typeKey("h", modifierFlags: [.command, .shift])
     assertAddress(first, in: app)
     assertTab("First Fixture", at: 0, in: app)
     app.typeKey(.downArrow, modifierFlags: [.command, .option])
