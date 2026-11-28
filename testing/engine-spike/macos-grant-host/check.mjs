@@ -153,6 +153,9 @@ async function run() {
       await waitFor(() => cdp.crashed(session), 'actual renderer crash');
       await cdp.send('Page.reload', {}, session);
       await ready(session, urls[1]);
+      assert.deepEqual(await evaluate(session,
+        '[document.documentElement.dataset.sightFixture || null, document.documentElement.dataset.installProbe || null]'),
+        [null, null], 'Extension ran on the first recovered document');
       await checkMarkers('2');
     }
     async function checkDisabled() {
