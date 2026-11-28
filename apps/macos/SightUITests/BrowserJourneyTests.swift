@@ -116,7 +116,7 @@ final class BrowserJourneyTests: XCTestCase {
     assertAddress(research, in: app)
   }
 
-  func testRestoringSelectedPinRevealsNestedGroups() throws {
+  func testRestoreAndNextTabRevealSelectedPinsInNestedGroups() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -124,13 +124,15 @@ final class BrowserJourneyTests: XCTestCase {
     let parent = UUID()
     let child = UUID()
     let tab = UUID()
+    let sibling = UUID()
     let archive = """
       {"version":2,"session":{"selectedSpaceID":"\(space)","closed":[],"spaces":[
         {"id":"\(space)","name":"Research","selectedID":"\(tab)","groups":[
           {"id":"\(parent)","name":"Projects"},
           {"id":"\(child)","name":"Reading","parentID":"\(parent)"}
         ],"tabs":[
-          {"metadata":{"id":"\(tab)","url":"\(first)"},"home":"\(first)","groupID":"\(child)"}
+          {"metadata":{"id":"\(tab)","url":"\(first)"},"home":"\(first)","groupID":"\(child)"},
+          {"metadata":{"id":"\(sibling)","url":"\(second)"},"home":"\(second)","groupID":"\(child)"}
         ]}
       ]}}
       """
@@ -153,6 +155,17 @@ final class BrowserJourneyTests: XCTestCase {
     let tabActions = app.descendants(matching: .any)["selected-tab-actions"]
     XCTAssertTrue(tabActions.exists)
     XCTAssertTrue([tabActions.label, tabActions.title].contains("Selected Tab Actions"))
+
+    let siblingRow = app.buttons["tab-1"]
+    XCTAssertTrue(siblingRow.exists)
+    parentLabel.click()
+    let hidden = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "exists == false"), object: siblingRow)
+    XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
+    assertAddress(first, in: app)
+    app.typeKey(.rightArrow, modifierFlags: [.command, .option])
+    assertAddress(second, in: app)
+    assertTab("Second Fixture", at: 1, in: app)
   }
 
   func testNavigationHistoryAndBlockedSchemeKeepCommittedOrigin() {

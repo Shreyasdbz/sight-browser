@@ -17,6 +17,11 @@ struct BrowserView: View {
   @State private var showImportConfirmation = false
   @State private var workspaceError: String?
 
+  private struct SidebarSelection: Equatable {
+    let tabID: UUID?
+    let groupPath: [UUID]
+  }
+
   private enum NameAction {
     case newSpace
     case renameSpace(UUID)
@@ -175,8 +180,11 @@ struct BrowserView: View {
     .frame(width: 222)
     .background(.regularMaterial)
     .disabled(!browser.ready)
-    .onChange(of: selectedGroupPath(in: space), initial: true) { _, path in
-      expandedGroups.formUnion(path)
+    .onChange(
+      of: SidebarSelection(tabID: space.selectedID, groupPath: selectedGroupPath(in: space)),
+      initial: true
+    ) { _, selection in
+      expandedGroups.formUnion(selection.groupPath)
     }
   }
 
