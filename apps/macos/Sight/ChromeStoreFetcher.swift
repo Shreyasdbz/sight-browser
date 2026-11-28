@@ -2,7 +2,7 @@
 import Foundation
 import SightCore
 
-/// Downloads one explicitly requested package without cookies, tracking, or an updater.
+/// Downloads one explicitly requested package without cookies or tracking.
 final class ChromeStoreFetcher: NSObject, URLSessionTaskDelegate, Sendable {
   enum Failure: Error { case invalidResponse, noPackageAvailable, packageTooLarge }
 
@@ -31,7 +31,9 @@ final class ChromeStoreFetcher: NSObject, URLSessionTaskDelegate, Sendable {
       || host.hasSuffix(".gvt1.com")
   }
 
-  func fetch(_ listing: ChromeWebStoreListing) async throws -> VerifiedCRX {
+  func fetch(_ listing: ChromeWebStoreListing, developerKeyHash: Data? = nil) async throws
+    -> VerifiedCRX
+  {
     guard let request = Self.request(for: listing) else { throw Failure.invalidResponse }
     let configuration = URLSessionConfiguration.ephemeral
     configuration.httpShouldSetCookies = false
@@ -50,7 +52,7 @@ final class ChromeStoreFetcher: NSObject, URLSessionTaskDelegate, Sendable {
       guard data.count < limit else { throw Failure.packageTooLarge }
       data.append(byte)
     }
-    return try VerifiedCRX(data: data, listing: listing)
+    return try VerifiedCRX(data: data, listing: listing, developerKeyHash: developerKeyHash)
   }
 
   static func validate(_ response: URLResponse) throws {

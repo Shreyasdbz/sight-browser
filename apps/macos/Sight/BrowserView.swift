@@ -606,7 +606,8 @@ private struct ExtensionManagementView: View {
         Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
       }
       if let error = extensions.error { Text(error).foregroundStyle(.red) }
-      if extensions.busy { ProgressView().controlSize(.small) }
+      if let status = extensions.updateStatus { Text(status) }
+      if extensions.busy || extensions.isCheckingUpdate { ProgressView().controlSize(.small) }
       if let review = extensions.review {
         reviewView(review)
       } else {
@@ -617,7 +618,7 @@ private struct ExtensionManagementView: View {
           }
           .disabled(listing.isEmpty)
         }
-        .disabled(extensions.busy)
+        .disabled(extensions.busy || extensions.isCheckingUpdate)
         Text(
           "Fetching sends the extension ID to Google. The extension will not run until approved."
         )
@@ -626,7 +627,7 @@ private struct ExtensionManagementView: View {
           Button("Load Unpacked Folder…") {
             task = Task { await extensions.prepareDeveloperInstall() }
           }
-          .disabled(extensions.busy)
+          .disabled(extensions.busy || extensions.isCheckingUpdate)
         #endif
         List(extensions.items) { item in installed(item) }
           .disabled(extensions.busy)
@@ -652,8 +653,14 @@ private struct ExtensionManagementView: View {
 
   private func reviewView(_ review: ExtensionManager.Review) -> some View {
     VStack(alignment: .leading, spacing: 10) {
-      Text("Review Extension Permissions").font(.headline)
+      Text(
+        review.replacingVersion == nil ? "Review Extension Permissions" : "Review Extension Update"
+      )
+      .font(.headline)
       Text(verbatim: "\(review.item.name) — \(review.item.version)")
+      if let current = review.replacingVersion, let offered = review.offeredVersion {
+        Text(verbatim: "\(current) → \(offered)")
+      }
       if review.item.developer {
         Text("Unsigned, unpacked developer code. Load only code you control. Session only.")
       } else {
@@ -661,6 +668,15 @@ private struct ExtensionManagementView: View {
       }
       ScrollView {
         VStack(alignment: .leading, spacing: 8) {
+          if review.reenrolling {
+            Text("This installation has no verified key pin. Reinstalling resets its site grants.")
+          }
+          if review.replacingVersion != nil {
+            Text("New or changed permission declarations").font(.subheadline.bold())
+            Text(
+              verbatim: review.additions.isEmpty ? "None" : review.additions.joined(separator: "\n")
+            )
+          }
           Text("Capabilities approved by installing").font(.subheadline.bold())
           Text(
             verbatim: review.item.permissions.isEmpty
@@ -680,11 +696,17 @@ private struct ExtensionManagementView: View {
       }
       HStack {
         Button("Cancel Review", role: .cancel, action: extensions.discardReview)
-        Button(review.item.developer ? "Load Extension" : "Approve and Install") {
+        Button(approvalTitle(review)) {
           Task { await extensions.approve() }
         }
       }
     }
+  }
+
+  private func approvalTitle(_ review: ExtensionManager.Review) -> String {
+    if review.reenrolling { return "Approve and Reinstall" }
+    if review.replacingVersion != nil { return "Approve Update" }
+    return review.item.developer ? "Load Extension" : "Approve and Install"
   }
 
   private func installed(_ item: ExtensionManager.Item) -> some View {
@@ -696,6 +718,16 @@ private struct ExtensionManagementView: View {
           Task { await extensions.setEnabled(!item.enabled, for: item.id) }
         }
         Button("Remove", role: .destructive) { removing = item }
+        if !item.developer && item.enabled {
+          Button(item.keyHash == nil ? "Review Reinstall…" : "Check for Update") {
+            task = Task { await extensions.checkForUpdate(item.id) }
+          }
+          .disabled(extensions.isCheckingUpdate)
+          if item.previous != nil {
+            Button("Roll Back") { Task { await extensions.rollBack(item.id) } }
+              .disabled(extensions.isCheckingUpdate)
+          }
+        }
         if item.enabled && extensions.hasAction(item.id) {
           ExtensionActionButton(item: item, extensions: extensions, compact: false)
             .fixedSize()

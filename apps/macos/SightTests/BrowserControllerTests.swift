@@ -52,6 +52,151 @@ final class BrowserControllerTests: XCTestCase {
 
   #if DEBUG
     @MainActor
+    func testVerifiedExtensionUpdateReviewRollbackAndInterruptedCheck() async throws {
+      let id = "eoemfhdhjljebpgehmdkfhfmlajebcdi"
+      let key =
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEL5CyMKiUgo57BHpsgnlCeCrtWHPdgdzKhc0/"
+        + "wDuM3YYdbSmuedS7FYxWoQtsGgFesXTMRbNRqeQfk4vhwubu3g=="
+      let update = """
+        Q3IyNAMAAAC/AAAAGqYBClswWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQvkLIwqJSCjnsEemyCeUJ4Ku1Yc92B3MqFzT/A
+        O4zdhh1tKa551LsVjFahC2waAV6xdMxFs1Gp5B+Ti+HC5u7eEkcwRQIgLv/Rzj9ADDpZzKqFjDCy4k9DKxqm9qyky18iTaRo
+        YloCIQCR3kTTDXDY7aZNRm1FOKjIySaWJYj0bcoHJPHtdxdqEILxBBIKEE5MVzeblB9kfDpXXLCUEjhQSwMEFAAAAAgAAAAh
+        AGVYAfhjAAAAegAAAA0AAABtYW5pZmVzdC5qc29uTYvBCsIwEAV/Rd65iOgtv1F6EpHQvLZ7SBp2V6mU/rtKQTzOMLMixyID
+        ze9PqslcEC4NSsxEQFdTdB4GWfyhRINfg/Px9OFE61Wq7659FZ/o0v8dlZrFvpMhXGE+axyJ2/YGUEsBAhQDFAAAAAgAAAAh
+        AGVYAfhjAAAAegAAAA0AAAAAAAAAAAAAAIABAAAAAG1hbmlmZXN0Lmpzb25QSwUGAAAAAAEAAQA7AAAAjgAAAAAA
+        """
+      let newer = """
+        Q3IyNAMAAAC/AAAAGqYBClswWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQvkLIwqJSCjnsEemyCeUJ4Ku1Yc92B3MqFzT/A
+        O4zdhh1tKa551LsVjFahC2waAV6xdMxFs1Gp5B+Ti+HC5u7eEkcwRQIhAKWoDMduF0WxjISlF0yy+teWGrt33TTGPvSVZ/z1
+        CGAzAiADDNMsuKivs+oALpd5ERUEjL2eLhfAy84T3xJu0lTrAILxBBIKEE5MVzeblB9kfDpXXLCUEjhQSwMEFAAAAAgAAAAh
+        AHhGqRddAAAAdwAAAA0AAABtYW5pZmVzdC5qc29uTYvBCkBAFEV/RXctKbv5DVlJGjx5ixnTvEck/46ULM/pnAPOeh5JtF0p
+        Cs8epkjhrSMYVGGwSsnImy6RkOJrUGT5zQNJHzno68rd60TK/e8IFB3LMwlMDbWdoDkvUEsBAhQDFAAAAAgAAAAhAHhGqRdd
+        AAAAdwAAAA0AAAAAAAAAAAAAAIABAAAAAG1hbmlmZXN0Lmpzb25QSwUGAAAAAAEAAQA7AAAAiAAAAAAA
+        """
+      let updateBytes = try XCTUnwrap(
+        Data(base64Encoded: update, options: .ignoreUnknownCharacters))
+      let newerBytes = try XCTUnwrap(Data(base64Encoded: newer, options: .ignoreUnknownCharacters))
+      let directory = temporaryDirectory()
+      let suite = directory.lastPathComponent
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let install = directory.appendingPathComponent("Extensions").appendingPathComponent(id)
+      let resources = install.appendingPathComponent("Resources")
+      let record = install.appendingPathComponent("install.json")
+      try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+      try Data(
+        """
+        {"manifest_version":3,"name":"Update fixture","version":"1.0",
+         "description":"Synthetic fixture","key":"\(key)"}
+        """.utf8
+      ).write(to: resources.appendingPathComponent("manifest.json"))
+      let legacy = ExtensionManager.Item(
+        id: id, name: "Update fixture", version: "1.0", permissions: [], requestedHosts: [],
+        developer: false)
+      try JSONEncoder().encode(legacy).write(to: record)
+
+      let browser = BrowserController(
+        sessionDirectory: directory, profileDefaults: defaults, enableExtensions: true)
+      await browser.start()
+      let manager = try XCTUnwrap(browser.extensions)
+      let stored = try JSONDecoder().decode(
+        ExtensionManager.Item.self, from: Data(contentsOf: record))
+      let pin = try XCTUnwrap(stored.keyHash)
+      XCTAssertEqual(pin, VerifiedCRX.developerKeyHash(manifestKey: key, extensionID: id))
+      XCTAssertEqual(manager.controller.extensionContexts.first?.webExtension.displayVersion, "1.0")
+
+      await manager.checkForUpdate(id) { listing, expected in
+        XCTAssertEqual(expected, pin)
+        return try VerifiedCRX(data: updateBytes, listing: listing, developerKeyHash: expected)
+      }
+      XCTAssertEqual(manager.review?.additions, ["Required capability: storage"])
+      XCTAssertEqual(manager.items.first?.version, "1.0")
+      manager.discardReview()
+      XCTAssertEqual(manager.items.first?.version, "1.0")
+
+      await manager.checkForUpdate(id) { listing, pin in
+        await manager.setEnabled(false, for: id)
+        XCTAssertTrue(Task.isCancelled)
+        return try VerifiedCRX(data: updateBytes, listing: listing, developerKeyHash: pin)
+      }
+      XCTAssertNil(manager.review)
+      XCTAssertEqual(manager.items.first?.enabled, false)
+      await manager.setEnabled(true, for: id)
+
+      await manager.checkForUpdate(id) { listing, pin in
+        try VerifiedCRX(data: updateBytes, listing: listing, developerKeyHash: pin)
+      }
+      let before = try Data(contentsOf: record)
+      try FileManager.default.removeItem(at: record)
+      try FileManager.default.createDirectory(at: record, withIntermediateDirectories: false)
+      await manager.approve()
+      XCTAssertEqual(manager.items.first?.version, "1.0")
+      XCTAssertEqual(manager.controller.extensionContexts.first?.webExtension.displayVersion, "1.0")
+      try FileManager.default.removeItem(at: record)
+      try before.write(to: record)
+
+      await manager.checkForUpdate(id) { listing, pin in
+        try VerifiedCRX(data: updateBytes, listing: listing, developerKeyHash: pin)
+      }
+      await manager.approve()
+      XCTAssertEqual(manager.items.first?.version, "2.0")
+      XCTAssertEqual(manager.items.first?.previous?.version, "1.0")
+      await manager.checkForUpdate(id) { listing, pin in
+        try VerifiedCRX(data: updateBytes, listing: listing, developerKeyHash: pin)
+      }
+      XCTAssertNil(manager.review)
+      XCTAssertEqual(manager.updateStatus, "This extension is already up to date.")
+      await manager.checkForUpdate(id) { listing, pin in
+        try VerifiedCRX(data: newerBytes, listing: listing, developerKeyHash: pin)
+      }
+      await manager.approve()
+      XCTAssertEqual(manager.items.first?.version, "3.0")
+      XCTAssertEqual(manager.items.first?.previous?.version, "2.0")
+      XCTAssertFalse(FileManager.default.fileExists(atPath: resources.path))
+
+      await manager.checkForUpdate(id) { listing, pin in
+        try VerifiedCRX(data: updateBytes, listing: listing, developerKeyHash: pin)
+      }
+      XCTAssertNil(manager.review)
+      XCTAssertEqual(manager.items.first?.version, "3.0")
+      let interrupted = install.appendingPathComponent(".package-\(UUID().uuidString)")
+      try FileManager.default.createDirectory(at: interrupted, withIntermediateDirectories: false)
+      await browser.createProfile("Other profile")
+      XCTAssertTrue(browser.extensions?.items.isEmpty == true)
+      await browser.selectProfile(nil)
+      let restored = try XCTUnwrap(browser.extensions)
+      XCTAssertFalse(FileManager.default.fileExists(atPath: interrupted.path))
+      XCTAssertEqual(restored.items.first?.version, "3.0")
+      await restored.rollBack(id)
+      XCTAssertEqual(restored.items.first?.version, "2.0")
+      XCTAssertNil(restored.items.first?.previous)
+      let reverted = try XCTUnwrap(restored.controller.extensionContexts.first)
+      XCTAssertEqual(reverted.webExtension.displayVersion, "2.0")
+      XCTAssertTrue(reverted.grantedPermissions.isEmpty)
+
+      await browser.createProfile("Re-enrollment fixture")
+      var unpinned = try JSONDecoder().decode(
+        ExtensionManager.Item.self, from: Data(contentsOf: record))
+      unpinned.keyHash = nil
+      try JSONEncoder().encode(unpinned).write(to: record, options: .atomic)
+      await browser.selectProfile(nil)
+      let legacyManager = try XCTUnwrap(browser.extensions)
+      XCTAssertNil(legacyManager.items.first?.keyHash)
+      await legacyManager.checkForUpdate(id) { listing, expected in
+        XCTAssertNil(expected)
+        return try VerifiedCRX(data: updateBytes, listing: listing, developerKeyHash: expected)
+      }
+      XCTAssertEqual(legacyManager.review?.reenrolling, true)
+      XCTAssertNil(legacyManager.items.first?.keyHash)
+      await legacyManager.approve()
+      XCTAssertEqual(legacyManager.items.first?.keyHash, pin)
+      XCTAssertNil(legacyManager.items.first?.previous)
+    }
+
+    @MainActor
     func testSafariCompatibleUserAgentMatchesAcrossPagesPopupAndWorker() async throws {
       let directory = temporaryDirectory()
       let suite = directory.lastPathComponent

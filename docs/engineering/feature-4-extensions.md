@@ -1,6 +1,21 @@
 # Feature 4 extension verification
 
-Regular profiles use separate WebKit extension controllers and package storage. Open **Manage Extensions**, paste a Chrome Web Store listing URL, and choose **Fetch for Review**. This fetches a CRX3 from Google's public endpoint and verifies the package and requested ID before review. Approve the required capabilities to load it. Use **Allow Access to This Site** or the **Granted Sites** list to manage each extension's scheme-and-host grants; after revocation, reload to clear previously injected page changes. Private tabs have no WebExtension controller. **Load Unpacked Folder** is debug-only and does not restore an installation across profile switches or restarts. Background updates are deferred to [#34](https://github.com/Shreyasdbz/sight-browser/issues/34); see [ADR 0003](../adr/0003-extensions.md) for the Store decision and risks.
+Regular profiles use separate WebKit extension controllers and package storage. Open **Manage Extensions**, paste a Chrome Web Store listing URL, and choose **Fetch for Review**. This fetches a CRX3 from Google's public endpoint and verifies the package and requested ID before review. Approve the required capabilities to load it. Use **Allow Access to This Site** or the **Granted Sites** list to manage each extension's scheme-and-host grants; after revocation, reload to clear previously injected page changes. Private tabs have no WebExtension controller. **Load Unpacked Folder** is debug-only and does not restore an installation across profile switches or restarts. See [ADR 0003](../adr/0003-extensions.md) for the Store decision and risks.
+
+## Verified update checks
+
+In an enabled Store extension's management row, **Check for Update** requests and verifies the latest offered CRX3. Where an older install lacks a matching manifest key, **Review Reinstall…** asks the user to approve establishing the full pin; approval resets site grants. Review the versions and new permissions before accepting an update. **Roll Back** consumes the sole retained package without restoring revoked grants or reversing vendor data migrations. There is no background polling.
+
+On macOS 15.4 and current supported macOS, run the signed-fixture regression, then the full suite with the loopback server below:
+
+```sh
+xcodebuild -project apps/macos/Sight.xcodeproj -scheme Sight \
+  -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+  -only-testing:SightTests/BrowserControllerTests/testVerifiedExtensionUpdateReviewRollbackAndInterruptedCheck \
+  CODE_SIGNING_ALLOWED=NO test
+```
+
+In a disposable regular profile with a known-good older Store build, record the actual package manifest versions and independently check popup and options behavior before an update, after approval, after relaunch, and after rollback. Verify equal-version checks, review cancellation, re-enrollment with and without a matching stored key, and that broadened hosts stay off until granted. During a slow update, revoke access, disable, remove, switch profiles, and enter private browsing in separate trials; verify no stale approval or install appears. Confirm one rollback package after two approvals and no leftover staging after relaunch. For a forced termination before the active record commits, verify the old version still loads after restart. Do not claim that an extension's own storage migration can be undone. Record results under [#34](https://github.com/Shreyasdbz/sight-browser/issues/34); these checks are not yet run for the updater.
 
 ## First-party runtime fixture
 
