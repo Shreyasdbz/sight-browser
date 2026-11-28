@@ -67,7 +67,7 @@ Epic: [**Chrome extensions (#11)**](https://github.com/Shreyasdbz/sight-browser/
 
 ## Desktop layout, search and cleanup
 
-The project director owns feature requests and can veto product direction. The delivery owner sets the working order, maintains the board and records evidence at each exit gate. Revisit the order when a user requirement changes or a platform trial invalidates an assumption.
+The project director owns feature requests and can veto product direction. The delivery owner sets the working order, maintains the board, reviews and fixes pull requests, and merges them when their checks pass. The owner records outstanding release qualifications at each exit gate. Revisit the order when a user requirement changes or a platform trial invalidates an assumption.
 
 **Current extension work.** Finish the [verified updater](https://github.com/Shreyasdbz/sight-browser/pull/38) against its native release checks. The [arm64 Chromium trial](https://github.com/Shreyasdbz/sight-browser/pull/49) qualified CEF for an isolated native-host experiment. Its sample installed three Store extensions, exposed newly visited sites after package approval, and failed to connect Apple Passwords to the Mac helper. Prove [default-deny site access](https://github.com/Shreyasdbz/sight-browser/issues/48) before bringing a Chromium runtime into the app. Keep [Apple Passwords pairing](https://github.com/Shreyasdbz/sight-browser/issues/39) and the [engine selector](https://github.com/Shreyasdbz/sight-browser/issues/41) open until their own gates pass. Built-in private browsing opens with **Cmd+Shift+N**. Keep [Feature 3’s private-tab checks](../engineering/feature-3-daily-driver.md#apple-silicon-verification) as regression gates.
 

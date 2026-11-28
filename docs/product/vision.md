@@ -4,7 +4,7 @@
 
 Desktop is the implementation priority: macOS 15.4+ on Apple silicon only. Defer native Apple account, signing and mobile implementation until separately approved; design portable data and tests now. The later iPhone app should be developed in lockstep with desktop once started: same workspace semantics, portable data and shared acceptance fixtures. No Intel Mac, Windows or Linux product in this plan.
 
-Sight ships opinionated defaults and gives people explicit choices over layout, keyboard shortcuts and engine. Vertical tabs are the intended default. All three layouts operate on the same workspace, and users can change how they reach it without reorganizing their tabs. Extensions use documented, permissioned interfaces. The [desktop roadmap](roadmap.md#desktop-layout-search-and-cleanup) records the interaction details.
+Sight’s desktop roadmap gives people a choice of layout, keyboard shortcuts and engine. The planned default pairs vertical tabs with a horizontal address bar. Switching among the three layouts should preserve the workspace, including tab order and selection. Extensions use documented, permissioned interfaces. The [desktop roadmap](roadmap.md#desktop-layout-search-and-cleanup) records the interaction details.
 
 ## Target feature set
 
