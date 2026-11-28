@@ -281,3 +281,191 @@ func archiveRejectsUnopenableTabAddresses(_ version: Int, _ isClosed: Bool) thro
     #expect(throws: SessionStoreError.corruptSnapshot) { try WorkspaceArchive.decode(bytes) }
   }
 }
+
+@Test
+func extensionPageArchivesRequireProfileValidationAndExcludePrivateTabs() async throws {
+  let available = try #require(URL(string: "webkit-extension://current.profile/options.html"))
+  let unavailable = try #require(URL(string: "webkit-extension://other.profile/options.html"))
+  let privateURL = try #require(URL(string: "webkit-extension://private.profile/options.html"))
+  var session = BrowserSession()
+  let valid = session.open(url: available)
+  session.update(valid, url: available, title: "Kept")
+  let closed = session.open(url: unavailable)
+  session.update(closed, url: unavailable, title: "Discarded")
+  session.close(closed)
+  let created = session.createSpace("Other")
+  let other = try #require(created)
+  session.selectSpace(other)
+  let invalid = session.open(url: unavailable)
+  let privateTab = session.open(url: privateURL, isPrivate: true)
+  var checked = session
+  #expect(checked.discardUnavailableExtensionPages { $0 == available })
+  #expect(checked.tab(privateTab)?.url == nil)
+
+  let bytes = try WorkspaceArchive.encodeSnapshot(session)
+  var restored = try WorkspaceArchive.decodeSnapshot(bytes)
+  #expect(restored.tab(privateTab) == nil)
+  #expect(restored.tab(invalid)?.url == unavailable)
+  #expect(restored.discardUnavailableExtensionPages { $0 == available })
+  #expect(!restored.discardUnavailableExtensionPages { $0 == available })
+  #expect(restored.tab(valid)?.url == available)
+  #expect(restored.tab(valid)?.title == "Kept")
+  #expect(restored.tab(invalid)?.url == nil)
+  #expect(restored.reopenLast() == closed)
+  #expect(restored.tab(closed)?.url == nil)
+  #expect(restored.tab(closed)?.title == nil)
+
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = SessionStore(directory: directory)
+  try await store.save(session)
+  guard case .restored(let unchecked) = try await store.load(allowExtensionPages: true),
+    case .restored(let sanitized) = try await store.load()
+  else {
+    Issue.record("Expected the snapshot to load with or without extension pages")
+    return
+  }
+  #expect(unchecked.tab(valid)?.url == available)
+  #expect(sanitized.tab(valid)?.url == nil)
+  #expect(sanitized.tab(invalid)?.url == nil)
+  try await store.save(sanitized)
+}
+
+@Test(arguments: [false, true])
+func portableWorkspacesOmitExtensionPages(closedOnly: Bool) throws {
+  let extensionURL = try #require(URL(string: "webkit-extension://current.profile/options.html"))
+  let webURL = try #require(URL(string: "https://example.test"))
+  var session = BrowserSession()
+  let webClosed = session.open(url: webURL)
+  session.close(webClosed)
+  let extensionClosed = session.open(url: extensionURL)
+  session.update(extensionClosed, url: extensionURL, title: "Extension undo")
+  session.close(extensionClosed)
+  let open = session.open(url: closedOnly ? webURL : extensionURL)
+  session.update(open, url: closedOnly ? webURL : extensionURL, title: "Selected page")
+
+  let exported = try WorkspaceArchive.encode(session)
+  let raw = String(decoding: exported, as: UTF8.self)
+  #expect(!raw.contains("webkit-extension"))
+  #expect(!raw.contains(extensionClosed.uuidString))
+  #expect(!raw.contains("Extension undo"))
+  let imported = try WorkspaceArchive.decode(exported)
+  let olderExport = try WorkspaceArchive.encodeSnapshot(session)
+  #expect(try WorkspaceArchive.decode(olderExport) == imported)
+  #expect(try WorkspaceArchive.decodeSnapshot(olderExport) == session)
+  #expect(imported.selectedID == open)
+  #expect(imported.tab(open)?.url == (closedOnly ? webURL : nil))
+  #expect(imported.tab(open)?.title == (closedOnly ? "Selected page" : nil))
+  var reopened = imported
+  let reopenedID = reopened.reopenLast()
+  #expect(reopenedID == webClosed)
+  #expect(reopened.tab(webClosed)?.url == webURL)
+  #expect(!reopened.canReopen)
+}
+
+@Test
+func portableImportOmitsExtensionPagesFromV1() throws {
+  let open = UUID()
+  let closed = UUID()
+  let bytes = try JSONSerialization.data(withJSONObject: [
+    "version": 1,
+    "session": [
+      "tabs": [["id": open.uuidString, "url": "webkit-extension:/options", "title": "Options"]],
+      "selectedID": open.uuidString,
+      "closed": [
+        [
+          "tab": ["id": closed.uuidString, "url": "webkit-extension://host:443/other"],
+          "originalIndex": 0,
+        ]
+      ],
+    ],
+  ])
+  let imported = try WorkspaceArchive.decode(bytes)
+  #expect(imported.selectedID == open)
+  #expect(imported.tab(open)?.url == nil)
+  #expect(imported.tab(open)?.title == nil)
+  #expect(!imported.canReopen)
+}
+
+@Test
+func portableImportOmitsExtensionPinHomeButPreservesWebPage() throws {
+  let space = UUID()
+  let tab = UUID()
+  let webURL = "https://example.test"
+  let bytes = try JSONSerialization.data(withJSONObject: [
+    "version": 2,
+    "session": [
+      "spaces": [
+        [
+          "id": space.uuidString, "name": "Personal", "groups": [], "selectedID": tab.uuidString,
+          "tabs": [
+            [
+              "metadata": ["id": tab.uuidString, "url": webURL, "title": "Web page"],
+              "home": "webkit-extension://current.profile/options",
+            ]
+          ],
+        ]
+      ],
+      "selectedSpaceID": space.uuidString, "closed": [],
+    ],
+  ])
+  let imported = try WorkspaceArchive.decode(bytes)
+  #expect(imported.tab(tab)?.pin == nil)
+  #expect(imported.tab(tab)?.url == URL(string: webURL))
+  #expect(imported.tab(tab)?.title == "Web page")
+}
+
+@Test(arguments: [false, true])
+func uninstallDiscardsOnlyMatchingExtensionFromPrimaryAndRecovery(backupOnly: Bool) async throws {
+  let removed = try #require(URL(string: "webkit-extension://removed.profile/options.html"))
+  let kept = try #require(URL(string: "webkit-extension://kept.profile/options.html"))
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = SessionStore(directory: directory)
+  var session = BrowserSession()
+  let closed = session.open(url: removed)
+  session.update(closed, url: removed, title: "Closed Options")
+  session.close(closed)
+  let open = session.open(url: removed)
+  session.update(open, url: removed, title: "Open Options")
+  let other = session.open(url: kept)
+  try await store.save(session)
+  if backupOnly {
+    session.discardUninstalledExtensionPages(host: "removed.profile")
+    try await store.save(session)
+  }
+  try await store.save(session, uninstallingExtensionHost: "removed.profile")
+
+  let primary = try await store.load(allowExtensionPages: true)
+  try FileManager.default.removeItem(at: directory.appendingPathComponent("session.json"))
+  let recovery = try await store.load(allowExtensionPages: true)
+  guard case .restored(let restored) = primary, case .recovered(let recovered) = recovery else {
+    Issue.record("Expected both the primary and the recovery snapshot")
+    return
+  }
+  #expect(restored == recovered)
+  #expect(restored.tab(open)?.url == nil)
+  #expect(restored.tab(open)?.title == nil)
+  #expect(restored.tab(other)?.url == kept)
+  var reopened = recovered
+  let reopenedID = reopened.reopenLast()
+  #expect(reopenedID == closed)
+  #expect(reopened.tab(closed)?.url == nil)
+  #expect(reopened.tab(closed)?.title == nil)
+}
+
+@Test(arguments: [
+  "webkit-extension:/options.html",
+  "webkit-extension://credentials@current.profile/options.html",
+  "webkit-extension://current.profile:443/options.html",
+  "file:///options.html",
+])
+func extensionArchiveOptInRejectsMalformedAddresses(_ address: String) throws {
+  var session = BrowserSession()
+  let url = try #require(URL(string: address))
+  session.open(url: url)
+  let bytes = try WorkspaceArchive.encodeSnapshot(session)
+  #expect(throws: SessionStoreError.corruptSnapshot) {
+    try WorkspaceArchive.decodeSnapshot(bytes)
+  }
+}

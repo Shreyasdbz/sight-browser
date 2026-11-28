@@ -44,3 +44,15 @@ This policy applies as each feature lands. For each change test the nearest publ
 - Review regressions cover recovery after a library write error, preserving history deletions over passive tab restoration, WebKit blob/data download links, and revoking media consent without losing Back/Forward navigation.
 - Repeated authenticated attachment clicks stay on the source page without a page-load error. Save, duplicate destination, cancellation, and write failures report their outcome through Downloads.
 - A delayed attachment response in a background tab clears the tab's loading state without starting a download or replacing the committed page.
+
+## Feature 4 regression coverage
+
+- SightCore tests canonicalize the seven documented Store listing IDs and reject lookalike domains, credentials, nonstandard paths, and malformed IDs. Synthetic CRX3 fixtures exercise RSA and ECDSA verification, archive tampering, signer/ID mismatch, malformed envelopes, and rejection of unsafe archive paths and links.
+- `verifiedCRXRequiresPinnedPublisherForLegacyDeveloperKeys` checks that a legacy RSA developer proof needs a valid pinned ECDSA publisher proof. It rejects absent, unpinned and corrupted publisher proofs. Grammarly's live package exposed this compatibility case.
+- The arm64 Xcode build exercises the CryptoKit path for CRX3 SHA-256 and ECDSA, while the Linux job uses the corresponding Swift Crypto APIs. Both paths use Swift Crypto's RSA implementation.
+- `testChromeStoreRequestUsesCurrentPackageSelectionVersion` checks the CRX3 request, including the package-selection version and Sight user agent. The live Store returned HTTP 204 for both password managers under the previous version.
+- A native XCTest uses a first-party MV3 fixture to check default denial, explicit site grants, revocation on fresh navigation, unload, and exclusion from unconfigured profiles and private tabs. Its native run and the vendor matrix are tracked in the [Feature 4 verification guide](feature-4-extensions.md).
+- A native XCTest for the production manager covers review cancellation and approval, default host denial, enable/disable/remove, and profile-local unpacked installs. The native tests and interactive management UI have not been verified on Linux.
+- Review regressions cover exact scheme and host grants, a Store response with no available package, Unicode listing slugs, tab identity across Spaces, pin-home activation, and profile-local extension tab and options requests.
+- Extension options fixtures cover WebKit tab URL/title metadata, close/reopen, failed startup load and disable without losing saved addresses, and cleanup on uninstall. The background tab check awaits the JavaScript `tabs.create` result before asserting profile, selection, and tab count. Only a loaded extension in the same profile can open a saved page. Portable archive tests cover rejection, uninstall cleanup in primary and recovery snapshots, and private exclusion.
+- Workspace interchange tests verify that exports and imports omit profile-bound extension URLs: open slots become blank, closed extension entries are dropped, and local snapshots retain both.

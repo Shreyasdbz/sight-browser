@@ -274,6 +274,64 @@ public struct BrowserSession: Equatable, Sendable {
     return item.tab.id
   }
 
+  /// Clears URLs and titles for an uninstalled extension's profile-bound host.
+  @discardableResult
+  public mutating func discardUninstalledExtensionPages(host: String) -> Bool {
+    let host = host.lowercased()
+    return discardExtensionPages { _, url in url.host?.lowercased() == host }
+  }
+
+  /// Clears unavailable extension URLs and titles from open and recently closed tabs.
+  /// The caller checks availability against the current profile's enabled extensions.
+  @discardableResult
+  public mutating func discardUnavailableExtensionPages(_ isAvailable: (URL) -> Bool) -> Bool {
+    discardExtensionPages { tab, url in tab.isPrivate || !isAvailable(url) }
+  }
+
+  /// Preserves open tab slots but excludes profile-bound extension pages from interchange.
+  public func portableWorkspace() -> BrowserSession {
+    var workspace = self
+    workspace.closed.removeAll { Self.isExtensionPage($0.tab.url) }
+    workspace.discardExtensionPages { _, _ in true }
+    return workspace
+  }
+
+  private static func isExtensionPage(_ url: URL?) -> Bool {
+    url?.scheme?.lowercased() == "webkit-extension"
+  }
+
+  private mutating func discardExtensionPages(
+    where shouldDiscard: (BrowserTab, URL) -> Bool
+  ) -> Bool {
+    func cleared(_ tab: BrowserTab) -> BrowserTab? {
+      guard let url = tab.url, Self.isExtensionPage(url),
+        shouldDiscard(tab, url)
+      else { return nil }
+      var tab = tab
+      tab.url = nil
+      tab.title = nil
+      return tab
+    }
+    var changed = false
+    for space in spaces.indices {
+      for index in spaces[space].tabs.indices {
+        if let tab = cleared(spaces[space].tabs[index]) {
+          spaces[space].tabs[index] = tab
+          changed = true
+        }
+      }
+    }
+    for index in closed.indices {
+      let entry = closed[index]
+      if let tab = cleared(entry.tab) {
+        closed[index] = ClosedTab(
+          tab: tab, originalIndex: entry.originalIndex, spaceID: entry.spaceID)
+        changed = true
+      }
+    }
+    return changed
+  }
+
   private typealias Location = (space: Int, tab: Int)
 
   private func locate(_ id: UUID) -> Location? {
@@ -320,8 +378,9 @@ extension BrowserSession {
         groupID = tab.pin?.groupID
       }
 
-      func restore(groupIDs: Set<UUID>) throws -> BrowserTab {
-        var tab = try metadata.restore()
+      func restore(groupIDs: Set<UUID>, allowExtensionPages: Bool) throws -> BrowserTab {
+        var tab = try metadata.restore(allowExtensionPages: allowExtensionPages)
+        if !allowExtensionPages, BrowserSession.isExtensionPage(home) { return tab }
         if let home {
           guard AddressIntent.allowsNavigation(to: home),
             groupID.map(groupIDs.contains) ?? true
@@ -357,7 +416,7 @@ extension BrowserSession {
           ?? tabs.first?.metadata.id
       }
 
-      func restore() throws -> BrowserSpace {
+      func restore(allowExtensionPages: Bool) throws -> BrowserSpace {
         let groupIDs = Set(groups.map(\.id))
         guard groupIDs.count == groups.count, BrowserSession.cleanName(name) == name,
           selectedID.map({ id in tabs.contains { $0.metadata.id == id } }) ?? tabs.isEmpty
@@ -383,7 +442,10 @@ extension BrowserSession {
           validated.formUnion(path)
         }
         return BrowserSpace(
-          id: id, name: name, tabs: try tabs.map { try $0.restore(groupIDs: groupIDs) },
+          id: id, name: name,
+          tabs: try tabs.map {
+            try $0.restore(groupIDs: groupIDs, allowExtensionPages: allowExtensionPages)
+          },
           groups: groups.map { PinnedGroup(id: $0.id, name: $0.name, parentID: $0.parentID) },
           selectedID: selectedID)
       }
@@ -408,7 +470,7 @@ extension BrowserSession {
       }
     }
 
-    func restore() throws -> BrowserSession {
+    func restore(allowExtensionPages: Bool) throws -> BrowserSession {
       let spaceIDs = Set(spaces.map(\.id))
       let tabIDs = spaces.flatMap { $0.tabs.map(\.metadata.id) } + closed.map(\.tab.id)
       let groupIDs = spaces.flatMap { $0.groups.map(\.id) }
@@ -418,10 +480,14 @@ extension BrowserSession {
         closed.allSatisfy({ spaceIDs.contains($0.spaceID) && $0.originalIndex >= 0 })
       else { throw SessionStoreError.corruptSnapshot }
       var session = BrowserSession()
-      session.spaces = try spaces.map { try $0.restore() }
+      session.spaces = try spaces.map { try $0.restore(allowExtensionPages: allowExtensionPages) }
       session.selectedSpaceID = selectedSpaceID
-      session.closed = try closed.map {
-        ClosedTab(tab: try $0.tab.restore(), originalIndex: $0.originalIndex, spaceID: $0.spaceID)
+      session.closed = try closed.filter {
+        allowExtensionPages || !BrowserSession.isExtensionPage($0.tab.url)
+      }.map {
+        ClosedTab(
+          tab: try $0.tab.restore(allowExtensionPages: allowExtensionPages),
+          originalIndex: $0.originalIndex, spaceID: $0.spaceID)
       }
       return session
     }
@@ -439,8 +505,15 @@ extension BrowserSession {
         title = tab.title
       }
 
-      func restore() throws -> BrowserTab {
-        if let url, !AddressIntent.allowsNavigation(to: url) {
+      func restore(allowExtensionPages: Bool) throws -> BrowserTab {
+        if !allowExtensionPages, BrowserSession.isExtensionPage(url) {
+          return BrowserTab(id: id, url: nil, title: nil, isPrivate: false)
+        }
+        if let url, !AddressIntent.allowsNavigation(to: url),
+          !(BrowserSession.isExtensionPage(url)
+            && url.host?.isEmpty == false && url.user == nil && url.password == nil
+            && url.port == nil)
+        {
           throw SessionStoreError.corruptSnapshot
         }
         return BrowserTab(id: id, url: url, title: title, isPrivate: false)
@@ -456,7 +529,7 @@ extension BrowserSession {
     let selectedID: UUID?
     let closed: [RecentlyClosed]
 
-    func restore() throws -> BrowserSession {
+    func restore(allowExtensionPages: Bool) throws -> BrowserSession {
       let ids = tabs.map(\.id) + closed.map(\.tab.id)
       let selectionIsValid = selectedID.map { id in tabs.contains { $0.id == id } } ?? tabs.isEmpty
       guard Set(ids).count == ids.count, selectionIsValid,
@@ -466,11 +539,16 @@ extension BrowserSession {
         throw SessionStoreError.corruptSnapshot
       }
       var session = BrowserSession()
-      session.spaces[0].tabs = try tabs.map { try $0.restore() }
+      session.spaces[0].tabs = try tabs.map {
+        try $0.restore(allowExtensionPages: allowExtensionPages)
+      }
       session.spaces[0].selectedID = selectedID
-      session.closed = try closed.map {
+      session.closed = try closed.filter {
+        allowExtensionPages || !BrowserSession.isExtensionPage($0.tab.url)
+      }.map {
         ClosedTab(
-          tab: try $0.tab.restore(), originalIndex: $0.originalIndex, spaceID: Self.defaultID)
+          tab: try $0.tab.restore(allowExtensionPages: allowExtensionPages),
+          originalIndex: $0.originalIndex, spaceID: Self.defaultID)
       }
       return session
     }

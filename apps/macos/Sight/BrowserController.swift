@@ -25,6 +25,7 @@ final class BrowserController {
     var committedURL: URL?
     var isLoading = false
     var error: String?
+    var extensionPageUnavailable = false
   }
 
   private static let signposter = OSSignposter(
@@ -35,8 +36,12 @@ final class BrowserController {
   private var store: SessionStore
   private var libraryStore: BrowsingLibraryStore
   private let saveOverride: ((BrowserSession) async throws -> Void)?
+  private let enableExtensions: Bool
+  private let extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)?
   private var regularDataStore: WKWebsiteDataStore = .default()
+  private var regularExtensionController: WKWebExtensionController?
   let downloads: DownloadCenter
+  private(set) var extensions: ExtensionManager?
   private(set) var profiles: [Profile]
   private(set) var profile = Profile(id: nil, name: "Default")
   private(set) var library = BrowsingLibrary()
@@ -60,6 +65,8 @@ final class BrowserController {
   init(
     store: SessionStore? = nil, sessionDirectory: URL? = nil,
     profileDefaults: UserDefaults? = nil, downloads: DownloadCenter? = nil,
+    extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)? = nil,
+    enableExtensions: Bool = false,
     saveSession: ((BrowserSession) async throws -> Void)? = nil
   ) {
     let directory = sessionDirectory ?? Self.defaultSessionDirectory()
@@ -72,6 +79,9 @@ final class BrowserController {
     self.downloads = downloads ?? DownloadCenter()
     libraryStore = BrowsingLibraryStore(directory: directory)
     saveOverride = saveSession
+    self.extensionControllerForProfile = extensionControllerForProfile
+    self.enableExtensions = enableExtensions
+    regularExtensionController = extensionControllerForProfile?(nil)
     let saved =
       defaults.data(forKey: "local-profiles").flatMap {
         try? JSONDecoder().decode([Profile].self, from: $0)
@@ -109,6 +119,8 @@ final class BrowserController {
     guard ready, profile.id != id, let target = profiles.first(where: { $0.id == id })
     else { return }
     ready = false
+    extensions?.stop()
+    extensions = nil
     await flush()
     pendingWrite = nil
     pendingLibraryWrite = nil
@@ -124,6 +136,7 @@ final class BrowserController {
     libraryPanel = nil
     allowsWrites = true
     profile = target
+    regularExtensionController = extensionControllerForProfile?(id)
     if let id {
       regularDataStore = WKWebsiteDataStore(forIdentifier: id)
       let directory = sessionDirectory.appendingPathComponent("Profiles", isDirectory: true)
@@ -144,7 +157,7 @@ final class BrowserController {
     let interval = Self.signposter.beginInterval("RestoreWindow")
     defer { Self.signposter.endInterval("RestoreWindow", interval) }
     do {
-      switch try await store.load() {
+      switch try await store.load(allowExtensionPages: true) {
       case .empty: break
       case .restored(let saved): session = saved
       case .recovered(let saved):
@@ -165,6 +178,17 @@ final class BrowserController {
       libraryWarning = "Sight could not read the browsing library. Its file will not be changed."
     }
     if session.spaces.count == 1, session.tabs.isEmpty { session.open() }
+    if enableExtensions {
+      let root =
+        profile.id.map {
+          sessionDirectory.appendingPathComponent("Profiles").appendingPathComponent($0.uuidString)
+        } ?? sessionDirectory
+      let manager = ExtensionManager(
+        directory: root.appendingPathComponent("Extensions", isDirectory: true),
+        profileID: profile.id, dataStore: regularDataStore, browser: self)
+      extensions = manager
+      await manager.restore()
+    }
     ready = true
     revealSelection()
   }
@@ -278,11 +302,10 @@ final class BrowserController {
   }
 
   func goToPinHome(_ id: UUID) {
-    guard let home = session.tab(id)?.pin?.home else { return }
+    guard ready, let home = session.tab(id)?.pin?.home else { return }
     session.select(id)
     addressIsFocused = false
-    addressText = session.tab(id)?.url?.absoluteString ?? ""
-    realize(id).open(home)
+    revealSelection(navigatingTo: home)
     save()
   }
 
@@ -317,10 +340,11 @@ final class BrowserController {
   /// Replaces the live workspace only after the imported snapshot is saved.
   func importWorkspace(_ imported: BrowserSession) async -> Bool {
     guard ready, allowsWrites else { return false }
+    let candidate = imported.portableWorkspace()
     ready = false
     defer { ready = true }
     await flush()
-    let write = Task { try await writeSession(imported) }
+    let write = Task { try await writeSession(candidate) }
     pendingWrite = Task { _ = await write.result }
     do {
       try await write.value
@@ -331,7 +355,7 @@ final class BrowserController {
     pageState.removeAll()
     privateDataStore = nil
     downloads.clear(privateOnly: true)
-    session = imported
+    session = candidate
     revealSelection()
     return true
   }
@@ -343,6 +367,10 @@ final class BrowserController {
     switch AddressIntent(text: addressText) {
     case .navigate(let url), .search(let url):
       let id = session.selectedID ?? session.open()
+      if pages[id]?.isExtensionPage == true {
+        pages[id] = nil
+        pageState[id] = nil
+      }
       realize(id).open(url)
       return true
     case .blocked:
@@ -360,7 +388,7 @@ final class BrowserController {
     guard let id = session.selectedID else { return }
     if selectedPage?.reload() == true { return }
     if let url = session.tabs.first(where: { $0.id == id })?.url {
-      realize(id).open(url)
+      openStoredPage(url, for: id, restoring: false)
     }
   }
 
@@ -439,21 +467,66 @@ final class BrowserController {
     }
   }
 
-  private func revealSelection() {
+  private func revealSelection(navigatingTo destination: URL? = nil) {
+    extensions?.syncTabs()
     guard let tab = session.selectedID.flatMap(session.tab) else {
       addressText = ""
       return
     }
-    addressText = tab.url?.absoluteString ?? ""
-    if pages[tab.id] == nil, let url = tab.url { realize(tab.id).open(url, restoring: true) }
+    addressText = (pageState[tab.id]?.committedURL ?? tab.url)?.absoluteString ?? ""
+    if let destination {
+      realize(tab.id).open(destination)
+    } else if pages[tab.id] == nil, let url = tab.url {
+      openStoredPage(url, for: tab.id, restoring: true)
+    }
   }
 
-  private func realize(_ id: UUID) -> PageDriver {
+  private func openStoredPage(_ url: URL, for id: UUID, restoring: Bool) {
+    if AddressIntent.allowsNavigation(to: url) {
+      realize(id).open(url, restoring: restoring)
+    } else if session.tab(id)?.isPrivate == false,
+      let context = extensions?.pageContext(for: url),
+      let configuration = context.webViewConfiguration
+    {
+      realize(id, extensionContext: context, extensionConfiguration: configuration)
+        .open(url, restoring: restoring)
+    } else if url.scheme?.lowercased() == "webkit-extension" {
+      pageState[id] = PageState(extensionPageUnavailable: true)
+    }
+  }
+
+  private func isExtensionPageAvailable(_ url: URL) -> Bool {
+    extensions?.pageContext(for: url) != nil
+  }
+
+  func refreshExtensionPages() {
+    let selectedWasUnavailable =
+      status.extensionPageUnavailable
+      || selectedPage?.isUnavailableExtensionPage == true
+    for id in pages.keys.filter({ pages[$0]?.isUnavailableExtensionPage == true }) {
+      pages[id] = nil
+      pageState[id] = nil
+    }
+    pageState = pageState.filter { !$0.value.extensionPageUnavailable }
+    if ready, selectedWasUnavailable { revealSelection() }
+  }
+
+  func discardUninstalledExtensionPages(host: String) {
+    session.discardUninstalledExtensionPages(host: host)
+    refreshExtensionPages()
+    save(uninstallingExtensionHost: host)
+  }
+
+  private func realize(
+    _ id: UUID, extensionContext: WKWebExtensionContext? = nil,
+    extensionConfiguration: WKWebViewConfiguration? = nil
+  ) -> PageDriver {
     if let existing = pages[id] { return existing }
     let interval = Self.signposter.beginInterval("RealizePage")
     defer { Self.signposter.endInterval("RealizePage", interval) }
     let dataStore: WKWebsiteDataStore
-    if session.tab(id)?.isPrivate == true {
+    let isPrivate = session.tab(id)?.isPrivate == true
+    if isPrivate {
       let ephemeral = privateDataStore ?? .nonPersistent()
       privateDataStore = ephemeral
       dataStore = ephemeral
@@ -463,6 +536,8 @@ final class BrowserController {
     let instance = UUID()
     let page = PageDriver(
       dataStore: dataStore, instanceID: instance,
+      extensionController: isPrivate ? nil : (extensions?.controller ?? regularExtensionController),
+      extensionContext: extensionContext, extensionConfiguration: extensionConfiguration,
       isSelected: { [weak self] in
         self?.ready == true && self?.session.selectedID == id
           && self?.pages[id]?.instanceID == instance
@@ -482,7 +557,30 @@ final class BrowserController {
       }
     )
     pages[id] = page
+    extensions?.syncTabs()
     return page
+  }
+
+  func extensionPage(_ id: UUID) -> WKWebView? {
+    guard session.tab(id)?.isPrivate == false else { return nil }
+    return pages[id]?.webView
+  }
+
+  func openExtensionTab(
+    url: URL?, active: Bool, context: WKWebExtensionContext?
+  ) -> UUID? {
+    guard ready, !isPrivateSelection else { return nil }
+    let configuration = context?.webViewConfiguration
+    guard context == nil || configuration != nil else { return nil }
+    let previous = session.selectedID
+    let id = session.open()
+    if !active, let previous { session.select(previous) }
+    revealSelection()
+    if let url {
+      realize(id, extensionContext: context, extensionConfiguration: configuration).open(url)
+    }
+    save()
+    return id
   }
 
   private func receive(_ change: PageDriver.Change, for id: UUID) {
@@ -495,10 +593,13 @@ final class BrowserController {
       .sameDocument(let url, let title):
       state.committedURL = url
       if case .finished = change { state.isLoading = false }
-      session.update(id, url: url, title: title)
       if session.selectedID == id, !addressIsFocused { addressText = url.absoluteString }
+      let isWebPage = AddressIntent.allowsNavigation(to: url)
+      guard isWebPage || (!tab.isPrivate && isExtensionPageAvailable(url)) else { break }
+      session.update(id, url: url, title: title)
       if !tab.isPrivate {
         save()
+        guard isWebPage else { break }
         switch change {
         case .committed(_, _, restoring: false), .sameDocument:
           library.visit(url, title: title, isPrivate: false)
@@ -509,13 +610,14 @@ final class BrowserController {
         }
       }
     case .titleChanged(let url, let title):
-      guard state.committedURL == url,
-        tab.title != title
+      let isWebPage = AddressIntent.allowsNavigation(to: url)
+      guard state.committedURL == url, tab.title != title,
+        isWebPage || (!tab.isPrivate && isExtensionPageAvailable(url))
       else { return }
       session.update(id, url: url, title: title)
       if !tab.isPrivate {
         save()
-        updateVisitTitle(title, url: url)
+        if isWebPage { updateVisitTitle(title, url: url) }
       }
       return
     case .failed(let message):
@@ -529,7 +631,7 @@ final class BrowserController {
     pageState[id] = state
   }
 
-  private func save() {
+  private func save(uninstallingExtensionHost host: String? = nil) {
     guard allowsWrites else { return }
     let snapshot = session
     let previous = pendingWrite
@@ -541,7 +643,7 @@ final class BrowserController {
         if let saveOverride {
           try await saveOverride(snapshot)
         } else {
-          try await store.save(snapshot)
+          try await store.save(snapshot, uninstallingExtensionHost: host)
         }
       } catch {
         self?.sessionWarning =

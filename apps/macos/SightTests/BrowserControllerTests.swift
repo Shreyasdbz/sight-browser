@@ -7,6 +7,446 @@ import XCTest
 @testable import Sight
 
 final class BrowserControllerTests: XCTestCase {
+  func testStoreFetcherDistinguishesNoPackageFromInvalidResponses() throws {
+    let url = try XCTUnwrap(URL(string: "https://clients2.google.com/service/update2/crx"))
+    for status in [200, 204, 503] {
+      let response = try XCTUnwrap(
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+      switch status {
+      case 200:
+        XCTAssertNoThrow(try ChromeStoreFetcher.validate(response))
+      case 204:
+        XCTAssertThrowsError(try ChromeStoreFetcher.validate(response)) {
+          XCTAssertEqual($0 as? ChromeStoreFetcher.Failure, .noPackageAvailable)
+        }
+      default:
+        XCTAssertThrowsError(try ChromeStoreFetcher.validate(response)) {
+          XCTAssertEqual($0 as? ChromeStoreFetcher.Failure, .invalidResponse)
+        }
+      }
+    }
+  }
+
+  func testChromeStoreRequestUsesCurrentPackageSelectionVersion() throws {
+    let id = "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
+    let url = try XCTUnwrap(URL(string: "https://chromewebstore.google.com/detail/\(id)"))
+    let listing = try XCTUnwrap(ChromeWebStoreListing(url: url))
+    let request = try XCTUnwrap(ChromeStoreFetcher.request(for: listing))
+    let endpoint = try XCTUnwrap(request.url)
+    let components = try XCTUnwrap(URLComponents(url: endpoint, resolvingAgainstBaseURL: false))
+    let query = try XCTUnwrap(components.queryItems)
+
+    XCTAssertEqual(components.scheme, "https")
+    XCTAssertEqual(components.host, "clients2.google.com")
+    XCTAssertEqual(components.path, "/service/update2/crx")
+    XCTAssertEqual(
+      query,
+      [
+        .init(name: "response", value: "redirect"),
+        .init(name: "acceptformat", value: "crx3"),
+        .init(name: "prodversion", value: "159.0.8154.34"),
+        .init(name: "x", value: "id=\(id)&uc"),
+      ])
+    XCTAssertEqual(request.allHTTPHeaderFields, ["User-Agent": "Sight"])
+  }
+
+  #if DEBUG
+    @MainActor
+    func testExtensionOptionsAndTabRequestsStayInRegularProfile() async throws {
+      let directory = temporaryDirectory()
+      let suite = directory.lastPathComponent
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let fixture = directory.appendingPathComponent("Fixture", isDirectory: true)
+      try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
+      let manifest = """
+        {
+          "manifest_version": 3,
+          "name": "Sight options fixture",
+          "version": "1.0",
+          "options_ui": { "page": "options.html", "open_in_tab": true }
+        }
+        """
+      try Data(manifest.utf8).write(to: fixture.appendingPathComponent("manifest.json"))
+      try Data("<title>Fixture Options</title>".utf8)
+        .write(to: fixture.appendingPathComponent("options.html"))
+      let browser = BrowserController(
+        sessionDirectory: directory, profileDefaults: defaults, enableExtensions: true)
+      await browser.start()
+      await browser.createProfile("Options test")
+      let profile = try XCTUnwrap(browser.profile.id)
+      let manager = try XCTUnwrap(browser.extensions)
+      await manager.prepareDeveloperInstall(from: fixture)
+      await manager.approve()
+      let context = try XCTUnwrap(manager.controller.extensionContexts.first)
+      let optionsURL = try XCTUnwrap(context.optionsPageURL)
+      let originalCount = browser.session.tabs.count
+      manager.webExtensionController(manager.controller, openOptionsPageFor: context) {
+        XCTAssertNil($0)
+      }
+      let loaded = await waitUntil {
+        browser.status.committedURL == optionsURL && !browser.status.isLoading
+      }
+      XCTAssertTrue(loaded)
+      XCTAssertEqual(browser.session.tabs.count, originalCount + 1)
+      XCTAssertFalse(browser.isPrivateSelection)
+      let optionsTab = try XCTUnwrap(manager.activeTab(for: context))
+      XCTAssertEqual(optionsTab.url?(for: context), optionsURL)
+      XCTAssertEqual(optionsTab.title?(for: context), "Fixture Options")
+      let optionsID = try XCTUnwrap(browser.session.selectedID)
+      let page = try XCTUnwrap(browser.selectedPage?.webView)
+      let fixtureURL = "http://127.0.0.1:8765/index.html"
+      let createdTabID = try await page.callAsyncJavaScript(
+        "return (await browser.tabs.create({url: target, active: false})).id;",
+        arguments: ["target": fixtureURL], contentWorld: .page)
+      _ = try XCTUnwrap(createdTabID as? NSNumber)
+      XCTAssertEqual(browser.profile.id, profile)
+      XCTAssertEqual(browser.session.selectedID, optionsID)
+      XCTAssertEqual(browser.session.tabs.count, originalCount + 2)
+      XCTAssertTrue(browser.session.tabs.allSatisfy { !$0.isPrivate })
+
+      browser.closeTab(optionsID)
+      browser.reopenTab()
+      let reopened = await waitUntil {
+        browser.status.committedURL == optionsURL && !browser.status.isLoading
+      }
+      XCTAssertTrue(reopened)
+      XCTAssertEqual(browser.session.selectedID, optionsID)
+      let localWorkspace = browser.session
+      let workspace = try WorkspaceArchive.encode(browser.session)
+      let imported = try WorkspaceArchive.decode(workspace)
+      let importedHere = await browser.importWorkspace(imported)
+      XCTAssertTrue(importedHere)
+      XCTAssertEqual(browser.session.selectedID, optionsID)
+      XCTAssertNil(browser.session.tab(optionsID)?.url)
+      XCTAssertNil(browser.session.tab(optionsID)?.title)
+      XCTAssertNil(browser.selectedPage)
+
+      browser.openPrivateTab()
+      let count = browser.session.tabs.count
+      manager.webExtensionController(manager.controller, openOptionsPageFor: context) {
+        XCTAssertNotNil($0)
+      }
+      XCTAssertEqual(browser.session.tabs.count, count)
+
+      await browser.selectProfile(nil)
+      let importedElsewhere = await browser.importWorkspace(localWorkspace)
+      XCTAssertTrue(importedElsewhere)
+      XCTAssertEqual(browser.session, imported)
+    }
+
+    @MainActor
+    func testExtensionOptionsSurviveLoadFailureAndDisableUntilUninstalled() async throws {
+      let directory = temporaryDirectory()
+      let suite = directory.lastPathComponent
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let id = "abcdefghijklmnopabcdefghijklmnop"
+      let install = directory.appendingPathComponent("Extensions").appendingPathComponent(id)
+      let resources = install.appendingPathComponent("Resources")
+      try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+      let name = "Saved options fixture"
+      let manifest = """
+        {
+          "manifest_version": 3,
+          "name": "\(name)",
+          "version": "1.0",
+          "options_ui": { "page": "options.html", "open_in_tab": true }
+        }
+        """
+      let manifestFile = resources.appendingPathComponent("manifest.json")
+      try Data(manifest.utf8).write(to: manifestFile)
+      try Data("<title>Saved Options</title>".utf8)
+        .write(to: resources.appendingPathComponent("options.html"))
+      let record = install.appendingPathComponent("install.json")
+      let item = ExtensionManager.Item(
+        id: id, name: name, version: "1.0", permissions: [], requestedHosts: [], developer: false)
+      try JSONEncoder().encode(item).write(to: record)
+
+      let store = SessionStore(directory: directory)
+      let browser = BrowserController(
+        store: store, sessionDirectory: directory, profileDefaults: defaults,
+        enableExtensions: true)
+      await browser.start()
+      let manager = try XCTUnwrap(browser.extensions)
+      let context = try XCTUnwrap(manager.controller.extensionContexts.first)
+      let url = try XCTUnwrap(context.optionsPageURL)
+      var saved = BrowserSession()
+      let closed = saved.open(url: url)
+      saved.update(closed, url: url, title: "Closed Options")
+      saved.close(closed)
+      let open = saved.open(url: url)
+      saved.update(open, url: url, title: "Saved Options")
+      await browser.flush()
+      try await store.save(saved)
+      await browser.createProfile("Other profile")
+
+      let mismatched = manifest.replacingOccurrences(of: "\"1.0\"", with: "\"2.0\"")
+      try Data(mismatched.utf8).write(to: manifestFile)
+      let otherProfile = browser.profile.id
+      await browser.selectProfile(nil)
+      let failedManager = try XCTUnwrap(browser.extensions)
+      XCTAssertTrue(failedManager.items.first?.enabled == true)
+      XCTAssertTrue(failedManager.controller.extensionContexts.isEmpty)
+      XCTAssertTrue(browser.status.extensionPageUnavailable)
+      XCTAssertNil(browser.selectedPage)
+      XCTAssertEqual(browser.session.tab(open)?.url, url)
+      XCTAssertEqual(browser.session.tab(open)?.title, "Saved Options")
+      await browser.flush()
+      let diskAfterFailure = try await store.load(allowExtensionPages: true)
+      XCTAssertEqual(diskAfterFailure, .restored(saved))
+
+      await browser.selectProfile(otherProfile)
+      try Data(manifest.utf8).write(to: manifestFile)
+      await browser.selectProfile(nil)
+      let restored = await waitUntil {
+        browser.status.committedURL == url && !browser.status.isLoading
+      }
+      XCTAssertTrue(restored)
+      XCTAssertEqual(browser.session.selectedID, open)
+      XCTAssertTrue(browser.library.history.isEmpty)
+
+      let restoredManager = try XCTUnwrap(browser.extensions)
+      await restoredManager.setEnabled(false, for: id)
+      XCTAssertEqual(browser.session.tab(open)?.url, url)
+      XCTAssertNil(browser.selectedPage)
+      XCTAssertTrue(browser.status.extensionPageUnavailable)
+
+      await browser.selectProfile(otherProfile)
+      await browser.selectProfile(nil)
+      XCTAssertTrue(browser.status.extensionPageUnavailable)
+      browser.reopenTab()
+      XCTAssertEqual(browser.session.selectedID, closed)
+      XCTAssertEqual(browser.session.tab(closed)?.url, url)
+      XCTAssertEqual(browser.session.tab(closed)?.title, "Closed Options")
+      XCTAssertTrue(browser.status.extensionPageUnavailable)
+      let disabledManager = try XCTUnwrap(browser.extensions)
+      await disabledManager.setEnabled(true, for: id)
+      let reopened = await waitUntil {
+        browser.status.committedURL == url && !browser.status.isLoading
+      }
+      XCTAssertTrue(reopened)
+      XCTAssertFalse(browser.status.extensionPageUnavailable)
+
+      browser.closeTab(closed)
+      await disabledManager.remove(id)
+      XCTAssertNil(browser.session.tab(open)?.url)
+      XCTAssertNil(browser.session.tab(open)?.title)
+      await browser.flush()
+      guard case .restored(var written) = try await store.load(allowExtensionPages: true) else {
+        return XCTFail("Expected the workspace saved after uninstall")
+      }
+      XCTAssertNil(written.tab(open)?.url)
+      XCTAssertEqual(written.reopenLast(), closed)
+      XCTAssertNil(written.tab(closed)?.url)
+      XCTAssertNil(written.tab(closed)?.title)
+
+      browser.reopenTab()
+      XCTAssertNil(browser.session.tab(closed)?.url)
+      XCTAssertNil(browser.selectedPage)
+      XCTAssertFalse(browser.status.extensionPageUnavailable)
+    }
+
+    @MainActor
+    func testExtensionManagerRequiresReviewAndKeepsUnpackedInstallProfileLocal() async throws {
+      let directory = temporaryDirectory()
+      let suite = directory.lastPathComponent
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let fixture = directory.appendingPathComponent("Fixture", isDirectory: true)
+      try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
+      let manifest = """
+        {
+          "manifest_version": 3,
+          "name": "Sight review fixture",
+          "version": "1.0",
+          "permissions": ["storage"],
+          "host_permissions": ["<all_urls>"],
+          "action": { "default_title": "Fixture" }
+        }
+        """
+      try Data(manifest.utf8).write(to: fixture.appendingPathComponent("manifest.json"))
+      let browser = BrowserController(
+        sessionDirectory: directory, profileDefaults: defaults, enableExtensions: true)
+      await browser.start()
+      let manager = try XCTUnwrap(browser.extensions)
+      let site = try XCTUnwrap(URL(string: "https://example.com/"))
+
+      await manager.prepareDeveloperInstall(from: fixture)
+      let review = try XCTUnwrap(manager.review)
+      XCTAssertEqual(review.item.permissions, ["storage"])
+      XCTAssertTrue(manager.controller.extensionContexts.isEmpty)
+      manager.discardReview()
+      await manager.approve()
+      XCTAssertTrue(manager.items.isEmpty)
+
+      await manager.prepareDeveloperInstall(from: fixture)
+      await manager.approve()
+      let item = try XCTUnwrap(manager.items.first)
+      let context = try XCTUnwrap(manager.controller.extensionContexts.first)
+      XCTAssertFalse(context.hasAccess(to: site))
+      XCTAssertTrue(manager.hasAction(item.id))
+
+      let fixtureSite = try XCTUnwrap(URL(string: "http://localhost:8765/index.html"))
+      let otherScheme = try XCTUnwrap(URL(string: "https://localhost:8765/"))
+      let subdomain = try XCTUnwrap(URL(string: "http://child.localhost:8765/"))
+      browser.addressText = fixtureSite.absoluteString
+      XCTAssertTrue(browser.submitAddress())
+      let loaded = await waitUntil {
+        browser.status.committedURL == fixtureSite && !browser.status.isLoading
+      }
+      XCTAssertTrue(loaded)
+      manager.setSite(true, for: item.id, url: fixtureSite)
+      XCTAssertTrue(context.hasAccess(to: fixtureSite))
+      XCTAssertFalse(context.hasAccess(to: otherScheme))
+      XCTAssertFalse(context.hasAccess(to: subdomain))
+      manager.setSite(false, for: item.id, url: fixtureSite)
+      XCTAssertFalse(context.hasAccess(to: fixtureSite))
+
+      let originalSpace = browser.session.selectedSpaceID
+      let originalTab = try XCTUnwrap(manager.activeTab(for: context))
+      browser.createSpace("Other Space")
+      browser.openRegularTab()
+      XCTAssertEqual(manager.tabs(for: context).count, 2)
+      XCTAssertTrue(manager.tabs(for: context).contains { $0 === originalTab })
+      browser.selectSpace(originalSpace)
+      XCTAssertTrue(manager.activeTab(for: context) === originalTab)
+
+      let pin = try XCTUnwrap(browser.session.selectedID)
+      XCTAssertNotNil(browser.selectedPage)
+      browser.togglePin(pin)
+      browser.openRegularTab()
+      XCTAssertFalse(manager.activeTab(for: context) === originalTab)
+      browser.goToPinHome(pin)
+      XCTAssertEqual(browser.session.selectedID, pin)
+      XCTAssertTrue(manager.activeTab(for: context) === originalTab)
+
+      await manager.setEnabled(false, for: item.id)
+      XCTAssertTrue(manager.controller.extensionContexts.isEmpty)
+      await manager.setEnabled(true, for: item.id)
+      XCTAssertEqual(manager.controller.extensionContexts.count, 1)
+      await manager.remove(item.id)
+      XCTAssertTrue(manager.items.isEmpty)
+      XCTAssertTrue(manager.controller.extensionContexts.isEmpty)
+
+      await manager.prepareDeveloperInstall(from: fixture)
+      await manager.approve()
+      browser.openPrivateTab()
+      await manager.prepareDeveloperInstall(from: fixture)
+      XCTAssertNil(manager.review)
+      await browser.createProfile("Fixture")
+      let other = try XCTUnwrap(browser.extensions)
+      XCTAssertFalse(other.controller === manager.controller)
+      XCTAssertTrue(other.items.isEmpty)
+      XCTAssertTrue(manager.controller.extensionContexts.isEmpty)
+      await browser.selectProfile(nil)
+      XCTAssertTrue(browser.extensions?.items.isEmpty == true)
+    }
+  #endif
+
+  @MainActor
+  func testExtensionFixtureGrantsAndRevokesAccessWithoutSharingWithPrivateOrNamedProfiles()
+    async throws
+  {
+    let directory = temporaryDirectory()
+    let profileSuite = directory.lastPathComponent
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: profileSuite))
+    defer {
+      defaults.removePersistentDomain(forName: profileSuite)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let fixture = directory.appendingPathComponent("Extension", isDirectory: true)
+    try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
+    let manifest = """
+      {
+        "manifest_version": 3,
+        "name": "Sight permission fixture",
+        "version": "1.0",
+        "host_permissions": ["http://127.0.0.1/*"],
+        "content_scripts": [{
+          "matches": ["http://127.0.0.1/*"],
+          "js": ["marker.js"],
+          "run_at": "document_end"
+        }]
+      }
+      """
+    try Data(manifest.utf8).write(to: fixture.appendingPathComponent("manifest.json"))
+    let marker = "document.documentElement.dataset.sightFixture = 'loaded';"
+    try Data(marker.utf8).write(to: fixture.appendingPathComponent("marker.js"))
+    let webExtension = try await WKWebExtension(resourceBaseURL: fixture)
+    let context = WKWebExtensionContext(for: webExtension)
+    context.hasAccessToPrivateData = false
+    let extensions = WKWebExtensionController(configuration: .nonPersistent())
+    try extensions.load(context)
+
+    let browser = BrowserController(
+      sessionDirectory: directory, profileDefaults: defaults,
+      extensionControllerForProfile: { $0 == nil ? extensions : nil })
+    await browser.start()
+    let address = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    let otherHost = try XCTUnwrap(URL(string: "http://localhost:8765/index.html"))
+
+    func navigate(_ url: URL) async throws -> WKWebView {
+      browser.addressText = url.absoluteString
+      XCTAssertTrue(browser.submitAddress())
+      let loaded = await waitUntil {
+        browser.status.committedURL == url && !browser.status.isLoading
+      }
+      XCTAssertTrue(loaded, "Expected the fixture page to finish")
+      return try XCTUnwrap(browser.selectedPage?.webView)
+    }
+    func isMarked(_ webView: WKWebView) async throws -> Bool {
+      try await webView.evaluateJavaScript(
+        "document.documentElement.dataset.sightFixture === 'loaded'") as? Bool == true
+    }
+
+    XCTAssertFalse(context.hasAccess(to: address))
+    let denied = try await navigate(address)
+    XCTAssertTrue(denied.configuration.webExtensionController === extensions)
+    let markedBeforeGrant = try await isMarked(denied)
+    XCTAssertFalse(markedBeforeGrant)
+
+    context.setPermissionStatus(.grantedExplicitly, for: address)
+    XCTAssertTrue(context.hasAccess(to: address))
+    XCTAssertFalse(context.hasAccess(to: otherHost))
+    browser.openRegularTab()
+    let granted = try await navigate(address)
+    let markedAfterGrant = try await isMarked(granted)
+    XCTAssertTrue(markedAfterGrant)
+
+    browser.openPrivateTab()
+    let privatePage = try await navigate(address)
+    XCTAssertNil(privatePage.configuration.webExtensionController)
+    let markedInPrivate = try await isMarked(privatePage)
+    XCTAssertFalse(markedInPrivate)
+
+    await browser.createProfile("Fixture")
+    let otherProfile = try await navigate(address)
+    XCTAssertNil(otherProfile.configuration.webExtensionController)
+    let markedInOtherProfile = try await isMarked(otherProfile)
+    XCTAssertFalse(markedInOtherProfile)
+
+    context.setPermissionStatus(.deniedExplicitly, for: address)
+    XCTAssertFalse(context.hasAccess(to: address))
+    await browser.selectProfile(nil)
+    browser.openRegularTab()
+    let revoked = try await navigate(address)
+    let markedAfterRevocation = try await isMarked(revoked)
+    XCTAssertFalse(markedAfterRevocation)
+    try extensions.unload(context)
+    XCTAssertTrue(extensions.extensionContexts.isEmpty)
+    await browser.flush()
+  }
+
   @MainActor
   func testRestoringATabDoesNotRecreateDeletedHistoryButVisitingDoes() async throws {
     let directory = temporaryDirectory()

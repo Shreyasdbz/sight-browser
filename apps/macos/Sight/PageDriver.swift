@@ -58,6 +58,9 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private let publish: (Change) -> Void
   private let isSelected: () -> Bool
   private let onDownload: (WKDownload, NSWindow?) -> Void
+  private weak var extensionContext: WKWebExtensionContext?
+  let isExtensionPage: Bool
+  var isUnavailableExtensionPage: Bool { isExtensionPage && extensionContext?.isLoaded != true }
   private var mediaConsentEpoch = 0
   private var mediaConsentPending = false
   private(set) var committedURL: URL?
@@ -75,6 +78,9 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   init(
     dataStore: WKWebsiteDataStore, instanceID: UUID = UUID(),
+    extensionController: WKWebExtensionController? = nil,
+    extensionContext: WKWebExtensionContext? = nil,
+    extensionConfiguration: WKWebViewConfiguration? = nil,
     isSelected: @escaping () -> Bool = { false },
     onDownload: @escaping (WKDownload, NSWindow?) -> Void = { download, _ in download.cancel(nil) },
     publish: @escaping (Change) -> Void
@@ -83,8 +89,13 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     self.instanceID = instanceID
     self.isSelected = isSelected
     self.onDownload = onDownload
-    let configuration = WKWebViewConfiguration()
-    configuration.websiteDataStore = dataStore
+    self.extensionContext = extensionContext
+    isExtensionPage = extensionConfiguration != nil
+    let configuration = extensionConfiguration ?? WKWebViewConfiguration()
+    if extensionConfiguration == nil {
+      configuration.websiteDataStore = dataStore
+      configuration.webExtensionController = extensionController
+    }
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     webView = WKWebView(frame: .zero, configuration: configuration)
     super.init()
@@ -99,7 +110,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   func open(_ url: URL, restoring: Bool = false) {
-    guard AddressIntent.allowsNavigation(to: url) else {
+    guard allowsPageURL(url) else {
       publish(.failed("Only HTTP and HTTPS pages can be opened."))
       return
     }
@@ -185,6 +196,9 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         isWebAddress || scheme == "blob" || scheme == "data"
       else { return .cancel }
       return .download
+    }
+    if isExtensionPage, navigationAction.targetFrame?.isMainFrame != false {
+      return allowsPageURL(url) ? .allow : .cancel
     }
     if isWebAddress { return .allow }
     if navigationAction.targetFrame?.isMainFrame == false,
@@ -329,7 +343,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     guard case .provisional(let attempt) = phase, navigation == attempt.navigation,
-      let url = webView.url, AddressIntent.allowsNavigation(to: url)
+      let url = webView.url, allowsPageURL(url)
     else { return }
     phase = .committed(navigation)
     committedURL = url
@@ -403,7 +417,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private func publishSameDocumentURL() {
     guard !isMainFrameProvisional, let previous = committedURL, let url = webView.url,
       previous != url,
-      AddressIntent.allowsNavigation(to: url)
+      allowsPageURL(url)
     else { return }
     webView.evaluateJavaScript("globalThis.location.href", in: nil, in: .defaultClient) {
       [weak self] result in
@@ -431,7 +445,15 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   private func addressTarget(_ url: URL) -> Target? {
-    AddressIntent.allowsNavigation(to: url) ? .address(url) : nil
+    allowsPageURL(url) ? .address(url) : nil
+  }
+
+  private func allowsPageURL(_ url: URL) -> Bool {
+    guard isExtensionPage else { return AddressIntent.allowsNavigation(to: url) }
+    guard let extensionContext, extensionContext.isLoaded else { return false }
+    let base = extensionContext.baseURL
+    return url.scheme == base.scheme && url.host == base.host && url.port == base.port
+      && url.user == nil && url.password == nil
   }
 
   private func publishFailure() {
