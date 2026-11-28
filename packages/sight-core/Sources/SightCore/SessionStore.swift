@@ -95,7 +95,8 @@ public enum WorkspaceArchive {
     return try encoder.encode(Envelope(version: 2, session: BrowserSession.Snapshot(session)))
   }
 
-  /// Validates an archive or upgrades v1 into the default Space. Does not mutate any files.
+  /// Validates an archive, including tab URLs against the browser's navigation policy.
+  /// Upgrades v1 into the default Space without mutating any files.
   public static func decode(_ bytes: Data) throws -> BrowserSession {
     let decoder = JSONDecoder()
     guard let header = try? decoder.decode(Header.self, from: bytes) else {

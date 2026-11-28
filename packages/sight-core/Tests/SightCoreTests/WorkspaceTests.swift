@@ -252,3 +252,32 @@ func workspaceRejectsInvalidOrganization(_ defect: String) throws {
   ])
   #expect(throws: SessionStoreError.corruptSnapshot) { try WorkspaceArchive.decode(bytes) }
 }
+
+@Test(arguments: [1, 2], [false, true])
+func archiveRejectsUnopenableTabAddresses(_ version: Int, _ isClosed: Bool) throws {
+  let space = UUID().uuidString
+  let tab = UUID().uuidString
+  for address in ["file:///workspace-example.txt", "https://example:placeholder@example.test"] {
+    let metadata = ["id": tab, "url": address]
+    var entry: [String: Any] = [
+      "id": space, "name": "Personal", "groups": [],
+      "tabs": isClosed ? [] : [["metadata": metadata]],
+    ]
+    var legacy: [String: Any] = [
+      "tabs": isClosed ? [] : [metadata],
+      "closed": isClosed ? [["tab": metadata, "originalIndex": 0]] : [],
+    ]
+    if !isClosed {
+      entry["selectedID"] = tab
+      legacy["selectedID"] = tab
+    }
+    let workspace: [String: Any] = [
+      "spaces": [entry], "selectedSpaceID": space,
+      "closed": isClosed ? [["tab": metadata, "originalIndex": 0, "spaceID": space]] : [],
+    ]
+    let bytes = try JSONSerialization.data(withJSONObject: [
+      "version": version, "session": version == 1 ? legacy : workspace,
+    ])
+    #expect(throws: SessionStoreError.corruptSnapshot) { try WorkspaceArchive.decode(bytes) }
+  }
+}

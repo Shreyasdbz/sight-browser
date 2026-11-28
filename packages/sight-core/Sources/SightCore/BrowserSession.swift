@@ -319,7 +319,7 @@ extension BrowserSession {
       }
 
       func restore(groupIDs: Set<UUID>) throws -> BrowserTab {
-        var tab = metadata.browserTab
+        var tab = try metadata.restore()
         if let home {
           guard AddressIntent.allowsNavigation(to: home),
             groupID.map(groupIDs.contains) ?? true
@@ -418,8 +418,8 @@ extension BrowserSession {
       var session = BrowserSession()
       session.spaces = try spaces.map { try $0.restore() }
       session.selectedSpaceID = selectedSpaceID
-      session.closed = closed.map {
-        ClosedTab(tab: $0.tab.browserTab, originalIndex: $0.originalIndex, spaceID: $0.spaceID)
+      session.closed = try closed.map {
+        ClosedTab(tab: try $0.tab.restore(), originalIndex: $0.originalIndex, spaceID: $0.spaceID)
       }
       return session
     }
@@ -437,7 +437,12 @@ extension BrowserSession {
         title = tab.title
       }
 
-      var browserTab: BrowserTab { BrowserTab(id: id, url: url, title: title, isPrivate: false) }
+      func restore() throws -> BrowserTab {
+        if let url, !AddressIntent.allowsNavigation(to: url) {
+          throw SessionStoreError.corruptSnapshot
+        }
+        return BrowserTab(id: id, url: url, title: title, isPrivate: false)
+      }
     }
 
     struct RecentlyClosed: Codable {
@@ -459,10 +464,11 @@ extension BrowserSession {
         throw SessionStoreError.corruptSnapshot
       }
       var session = BrowserSession()
-      session.spaces[0].tabs = tabs.map(\.browserTab)
+      session.spaces[0].tabs = try tabs.map { try $0.restore() }
       session.spaces[0].selectedID = selectedID
-      session.closed = closed.map {
-        ClosedTab(tab: $0.tab.browserTab, originalIndex: $0.originalIndex, spaceID: Self.defaultID)
+      session.closed = try closed.map {
+        ClosedTab(
+          tab: try $0.tab.restore(), originalIndex: $0.originalIndex, spaceID: Self.defaultID)
       }
       return session
     }
