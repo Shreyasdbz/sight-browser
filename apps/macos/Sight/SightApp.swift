@@ -12,13 +12,14 @@ struct SightApp: App {
     Window("Sight", id: "sight-browser") {
       BrowserView(browser: delegate.browser)
         .frame(minWidth: 640, minHeight: 420)
+        .focusedSceneValue(\.sightBrowserWindow, true)
         .task { await delegate.browser.start() }
         .onOpenURL { delegate.browser.openExternalLink($0) }
     }
     .defaultSize(width: 1000, height: 680)
     .commands { BrowserCommands(browser: delegate.browser) }
 
-    Settings { BrowserAppearanceSettings(appearance: delegate.browser.appearance) }
+    Settings { BrowserAppearanceSettings(appearance: delegate.browser.appearance, browser: delegate.browser) }
   }
 }
 
@@ -37,9 +38,14 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
   }
 }
 
+private extension FocusedValues {
+  @Entry var sightBrowserWindow: Bool?
+}
+
 @MainActor
 private struct BrowserCommands: Commands {
   let browser: BrowserController
+  @FocusedValue(\.sightBrowserWindow) private var browserWindow
   @State private var requestingDefault = false
   @State private var defaultBrowserResult: String?
 
@@ -141,6 +147,7 @@ private struct BrowserCommands: Commands {
     CommandMenu("Library") {
       Button("History") { browser.showLibrary(.history) }
         .keyboardShortcut("y", modifiers: .command)
+      Button("Reading List") { browser.showLibrary(.readingList) }
       Button("Bookmarks") { browser.showLibrary(.bookmarks) }
         .keyboardShortcut("b", modifiers: [.command, .shift])
       Button("Add Bookmark", action: browser.bookmarkSelected)
@@ -148,6 +155,12 @@ private struct BrowserCommands: Commands {
         .disabled(browser.status.committedURL == nil || browser.isPrivateSelection || browser.savingBookmarkImport)
     }
     CommandMenu("Browser") {
+      Button("Command Palette…") {
+        guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
+        browser.togglePalette()
+      }
+        .keyboardShortcut(browser.siteUsesPaletteKey ? nil : KeyboardShortcut("k", modifiers: .command))
+        .disabled(browserWindow != true || !browser.ready || browser.libraryPanel != nil)
       Button("Copy Address") { browser.copyAddress(clean: false, to: addressPasteboard) }
         .keyboardShortcut("c", modifiers: [.command, .shift])
         .disabled(browser.addressForCopy == nil)

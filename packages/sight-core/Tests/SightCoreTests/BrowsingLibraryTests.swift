@@ -95,3 +95,33 @@ import Testing
   #expect(
     library.addressSuggestions(for: "example").map(\.url) == library.history.prefix(5).map(\.url))
 }
+
+@Test func readingListOpensLegacyLibraryAndSurvivesSaveAndRelaunch() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  let file = directory.appendingPathComponent("library.json")
+  try Data(
+    #"{"version":1,"library":{"history":[],"bookmarks":[{"url":"https://one.test","title":"Bookmark"}]}}"#
+      .utf8
+  ).write(to: file)
+  let store = BrowsingLibraryStore(directory: directory)
+  var library = try await store.load()
+  #expect(library.readingList.isEmpty)
+  let one = try #require(library.bookmarks.first?.url)
+  let two = try #require(URL(string: "https://two.test"))
+  library.saveForReading(one, title: "Read first", isPrivate: true)
+  library.saveForReading(try #require(URL(string: "file:///fixture")), title: nil, isPrivate: false)
+  #expect(library.readingList.isEmpty)
+  library.saveForReading(one, title: "Read first", isPrivate: false)
+  library.saveForReading(two, title: nil, isPrivate: false)
+  library.saveForReading(one, title: "Read again", isPrivate: false)
+  try await store.save(library)
+  var reopened = try await BrowsingLibraryStore(directory: directory).load()
+  #expect(reopened.readingList.map(\.url) == [one, two])
+  #expect(reopened.readingList.first?.title == "Read again")
+  reopened.removeFromReadingList(one)
+  #expect(reopened.bookmarks.first?.title == "Bookmark")
+  #expect(reopened.history.isEmpty)
+  #expect(reopened.readingList.map(\.url) == [two])
+}

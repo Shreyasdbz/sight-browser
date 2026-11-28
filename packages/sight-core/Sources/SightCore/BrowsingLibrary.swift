@@ -20,6 +20,24 @@ public struct BrowsingLibrary: Codable, Equatable, Sendable {
   /// Explicit bookmarks in most-recent-first order.
   public private(set) var bookmarks: [Page] = []
 
+  // Optional storage also decodes version-one archives written before Reading List.
+  private var savedForReading: [Page]?
+  /// Regular-profile pages explicitly saved for later, newest first.
+  public var readingList: [Page] { savedForReading ?? [] }
+
+  /// Saves a web page for later in this profile, promoting a previously saved address.
+  public mutating func saveForReading(_ url: URL, title: String?, isPrivate: Bool) {
+    guard !isPrivate, AddressIntent.allowsNavigation(to: url) else { return }
+    var pages = readingList.filter { $0.url != url }
+    pages.insert(Page(url: url, title: title), at: 0)
+    savedForReading = pages
+  }
+
+  /// Removes a saved reading entry without changing history or bookmarks.
+  public mutating func removeFromReadingList(_ url: URL) {
+    savedForReading?.removeAll { $0.url == url }
+  }
+
   private var lastImportedURLs: Set<URL>?
 
   /// Whether the latest import still has bookmarks that can be removed.
@@ -109,6 +127,7 @@ public struct BrowsingLibrary: Codable, Equatable, Sendable {
 
   fileprivate var isValid: Bool {
     history.count <= 1_000 && Self.valid(history) && Self.valid(bookmarks)
+      && Self.valid(readingList)
       && (lastImportedURLs?.isSubset(of: bookmarks.map(\.url)) ?? true)
   }
 

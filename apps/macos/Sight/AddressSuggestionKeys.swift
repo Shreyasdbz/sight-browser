@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A field editor consumes arrow keys before SwiftUI's onKeyPress. Intercept only
 /// suggestion commands while this field has matches, leaving IME input and chords alone.
-struct AddressSuggestionKeys: NSViewRepresentable {
+struct AddressSuggestionKeys: View {
   enum Command {
     case next
     case previous
@@ -12,12 +12,35 @@ struct AddressSuggestionKeys: NSViewRepresentable {
   }
   let perform: (Command) -> Bool
 
-  func makeNSView(context: Context) -> Observer { Observer() }
+  var body: some View {
+    WindowKeyMonitor { event, window in
+      guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+        !editor.hasMarkedText(),
+        event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+      else { return false }
+      switch event.specialKey {
+      case .downArrow: return perform(.next)
+      case .upArrow: return perform(.previous)
+      default:
+        switch event.charactersIgnoringModifiers {
+        case "\u{1b}": return perform(.dismiss)
+        case "\r", "\u{3}": return perform(.accept)
+        default: return false
+        }
+      }
+    }
+  }
+}
 
-  func updateNSView(_ view: Observer, context: Context) { view.perform = perform }
+/// Give the owning browser window first refusal before a WebKit page or field editor consumes a key.
+struct WindowKeyMonitor: NSViewRepresentable {
+  let consume: (NSEvent, NSWindow) -> Bool
+
+  func makeNSView(context: Context) -> Observer { Observer() }
+  func updateNSView(_ view: Observer, context: Context) { view.consume = consume }
 
   final class Observer: NSView {
-    var perform: ((Command) -> Bool)?
+    var consume: ((NSEvent, NSWindow) -> Bool)?
     private var monitor: Any?
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -27,23 +50,9 @@ struct AddressSuggestionKeys: NSViewRepresentable {
       guard let newWindow else { return }
       monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
         [weak self, weak newWindow] event in
-        guard let self, let newWindow, event.window === newWindow,
-          let editor = newWindow.firstResponder as? NSTextView, editor.isFieldEditor,
-          !editor.hasMarkedText(),
-          event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
-        else { return event }
-        let command: Command
-        switch event.specialKey {
-        case .downArrow: command = .next
-        case .upArrow: command = .previous
-        default:
-          switch event.charactersIgnoringModifiers {
-          case "\u{1b}": command = .dismiss
-          case "\r", "\u{3}": command = .accept
-          default: return event
-          }
-        }
-        return self.perform?(command) == true ? nil : event
+        guard let newWindow, event.window === newWindow, newWindow.isKeyWindow,
+          newWindow.attachedSheet == nil else { return event }
+        return self?.consume?(event, newWindow) == true ? nil : event
       }
     }
   }
@@ -55,6 +64,8 @@ struct OverlayAddressField: NSViewRepresentable {
   @Binding var text: String
   let focusRequest: Int
   let initialSelection: NSRange?
+  var label = "Address or search"
+  var identifier = "address"
   let submit: () -> Void
 
   func makeNSView(context: Context) -> Field {
@@ -62,9 +73,9 @@ struct OverlayAddressField: NSViewRepresentable {
     field.delegate = field
     field.target = field
     field.action = #selector(Field.accept)
-    field.placeholderString = "Address or search"
-    field.setAccessibilityLabel("Address or search")
-    field.setAccessibilityIdentifier("address")
+    field.placeholderString = label
+    field.setAccessibilityLabel(label)
+    field.setAccessibilityIdentifier(identifier)
     field.bezelStyle = .roundedBezel
     field.cell?.sendsActionOnEndEditing = false
     field.lineBreakMode = .byTruncatingTail

@@ -17,6 +17,7 @@ final class BrowserController {
   enum LibraryPanel: String, Identifiable {
     case history = "History"
     case bookmarks = "Bookmarks"
+    case readingList = "Reading List"
 
     var id: Self { self }
   }
@@ -32,6 +33,8 @@ final class BrowserController {
     subsystem: "com.sightbrowser.Sight", category: "Session")
   private let sessionDirectory: URL
   let appearance: BrowserAppearance
+  let paletteShortcuts: PaletteShortcuts
+  private(set) var palette: CommandPalette?
   let profileDefaults: UserDefaults
   private let defaultStore: SessionStore
   private var store: SessionStore
@@ -78,6 +81,7 @@ final class BrowserController {
     let defaults = profileDefaults ?? Self.defaultProfilePreferences(directory: directory)
     self.sessionDirectory = directory
     self.profileDefaults = defaults
+    paletteShortcuts = PaletteShortcuts(defaults)
     appearance = BrowserAppearance(defaults: defaults)
     let defaultStore = store ?? SessionStore(directory: directory)
     self.defaultStore = defaultStore
@@ -102,6 +106,44 @@ final class BrowserController {
 
   var canToggleReader: Bool {
     ready && !status.isLoading && status.committedURL != nil && selectedPage?.canReadArticle == true
+  }
+
+  var paletteOrigin: String? { status.committedURL.flatMap(WebOrigin.init)?.displayName }
+  var paletteExceptions: Set<String> {
+    isPrivateSelection ? paletteShortcuts.temporary : paletteShortcuts.regular
+  }
+  var siteUsesPaletteKey: Bool { paletteOrigin.map(paletteExceptions.contains) ?? false }
+  var canSavePalettePage: Bool {
+    ready && allowsLibraryWrites && !isPrivateSelection && !status.isLoading && status.error == nil && paletteOrigin != nil
+  }
+
+  func togglePalette() {
+    guard ready, libraryPanel == nil else { return }
+    if palette != nil { dismissPalette(restoringFocus: true); return }
+    palette = CommandPalette(browser: self)
+    refreshPalette()
+  }
+
+  func dismissPalette(restoringFocus: Bool = false) {
+    guard let palette else { return }
+    palette.stop()
+    self.palette = nil
+    if restoringFocus {
+      if let view = selectedPage?.displayedView { view.window?.makeFirstResponder(view) }
+      else { focusRequest += 1 }
+    }
+  }
+
+  private func refreshPalette() {
+    guard let palette else { return }
+    palette.rebuild(session: session, library: isPrivateSelection ? BrowsingLibrary() : library,
+                    text: isPrivateSelection ? [:] : pages.compactMapValues(\.paletteText))
+  }
+
+  func saveSelectedForReading() {
+    guard canSavePalettePage, let url = status.committedURL else { return }
+    library.saveForReading(url, title: session.selectedID.flatMap(session.tab)?.title, isPrivate: false)
+    saveLibrary()
   }
 
   func toggleReader() {
@@ -148,6 +190,7 @@ final class BrowserController {
   func selectProfile(_ id: UUID?) async {
     guard ready, profile.id != id, let target = profiles.first(where: { $0.id == id })
     else { return }
+    dismissPalette()
     ready = false
     extensions?.stop()
     extensions = nil
@@ -166,6 +209,7 @@ final class BrowserController {
     libraryPanel = nil
     allowsWrites = true
     profile = target
+    paletteShortcuts.load(profile: id)
     regularExtensionController = extensionControllerForProfile?(id)
     if let id {
       regularDataStore = WKWebsiteDataStore(forIdentifier: id)
@@ -290,7 +334,7 @@ final class BrowserController {
     }
   }
 
-  func focusAddress() { focusRequest += 1 }
+  func focusAddress() { dismissPalette(); focusRequest += 1 }
 
   func closeSelected() {
     guard let id = session.selectedID else { return }
@@ -304,6 +348,7 @@ final class BrowserController {
     pageState[id] = nil
     if tab.isPrivate, !session.spaces.contains(where: { $0.tabs.contains(where: \.isPrivate) }) {
       privateDataStore = nil
+      paletteShortcuts.clearPrivate()
       downloads.clear(privateOnly: true)
     }
     if session.tabs.isEmpty || session.selectedID == id { session.open() }
@@ -426,6 +471,7 @@ final class BrowserController {
   func importWorkspace(_ imported: BrowserSession) async -> Bool {
     guard ready, allowsWrites else { return false }
     let candidate = imported.portableWorkspace()
+    dismissPalette()
     ready = false
     var replaced = false
     defer { finishWorkspaceTransition(revealRestoredSelection: replaced) }
@@ -441,6 +487,7 @@ final class BrowserController {
     pageState.removeAll()
     privateDataStore = nil
     downloads.clear(privateOnly: true)
+    paletteShortcuts.clearPrivate()
     session = candidate
     replaced = true
     return true
@@ -527,6 +574,7 @@ final class BrowserController {
 
   func showLibrary(_ panel: LibraryPanel) {
     guard ready, !isPrivateSelection else { return }
+    dismissPalette()
     libraryPanel = panel
   }
 
@@ -604,6 +652,7 @@ final class BrowserController {
   func removeLibraryPage(_ entry: BrowsingLibrary.Page, from panel: LibraryPanel) {
     guard ready, !isPrivateSelection else { return }
     switch panel {
+    case .readingList: library.removeFromReadingList(entry.url)
     case .history: library.removeVisit(entry.url)
     case .bookmarks:
       guard !savingBookmarkImport else { return }
@@ -613,6 +662,7 @@ final class BrowserController {
   }
 
   func requestFind() {
+    dismissPalette()
     if selectedPage != nil { findRequest += 1 }
   }
 
@@ -652,6 +702,7 @@ final class BrowserController {
   }
 
   private func revealSelection(navigatingTo destination: URL? = nil) {
+    dismissPalette()
     extensions?.syncTabs()
     guard let tab = session.selectedID.flatMap(session.tab) else {
       addressText = ""
@@ -771,6 +822,12 @@ final class BrowserController {
     guard ready, pages[id] != nil, let tab = session.tab(id) else { return }
     var state = pageState[id, default: PageState()]
     switch change {
+    case .started, .committed, .sameDocument, .failed, .terminated:
+      pages[id]?.invalidatePaletteText()
+      if id == session.selectedID { dismissPalette() }
+    default: break
+    }
+    switch change {
     case .started:
       state = PageState(committedURL: state.committedURL, isLoading: true)
     case .committed(let url, let title, _), .finished(let url, let title),
@@ -803,6 +860,7 @@ final class BrowserController {
         save()
         if isWebPage { updateVisitTitle(title, url: url) }
       }
+      refreshPalette()
       return
     case .failed(let message):
       state.isLoading = false
@@ -813,6 +871,14 @@ final class BrowserController {
       state = PageState(error: "This page stopped unexpectedly. Reload to recover it.")
     }
     pageState[id] = state
+    switch change {
+    case .finished(let url, _), .sameDocument(let url, _):
+      if !tab.isPrivate, state.error == nil, WebOrigin(url) != nil {
+        pages[id]?.capturePaletteText(for: url) { [weak self] in self?.refreshPalette() }
+      }
+    default: break
+    }
+    refreshPalette()
   }
 
   private func save(uninstallingExtensionHost host: String? = nil) {

@@ -8,6 +8,76 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testPaletteSearchSwitchesTabsAndLeavesAddressEditingOnCommandL() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+    visit(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+    app.typeKey("t", modifierFlags: .command)
+    visit(second, in: app)
+    assertTab("Second Fixture", at: 1, in: app)
+    app.typeKey("k", modifierFlags: .command)
+    let query = app.textFields["palette-query"]
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    app.typeText("First Fixture")
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(query.waitForNonExistence(timeout: 5))
+    assertAddress(first, in: app)
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    app.typeText("Add to Reading List")
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(query.waitForNonExistence(timeout: 5))
+    app.menuBars.menuBarItems["Library"].click()
+    app.menuItems["Reading List"].click()
+    XCTAssertTrue(app.sheets.staticTexts["First Fixture"].waitForExistence(timeout: 5))
+    app.typeKey(.escape, modifierFlags: [])
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    app.typeKey("l", modifierFlags: .command)
+    XCTAssertTrue(query.waitForNonExistence(timeout: 5))
+    assertAddress(first, in: app)
+  }
+
+  func testFocusedPageReceivesCommandKOnlyWhenItsOriginIsExcluded() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+    let origin = "http://127.0.0.1:8765"
+    let path = "/palette-shortcut.html"
+    let query = app.textFields["palette-query"]
+    func pressInPage() {
+      let button = app.webViews.buttons["Focus page"]
+      XCTAssertTrue(button.waitForExistence(timeout: 5))
+      button.click()
+      app.typeKey("k", modifierFlags: .command)
+    }
+    visit(origin + path, in: app)
+    pressInPage()
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    app.typeKey(.escape, modifierFlags: [])
+    app.typeKey(",", modifierFlags: .command)
+    let toggle = app.checkBoxes["Let " + origin + " use ⌘K"]
+    XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+    toggle.click()
+    app.windows.containing(.checkBox, identifier: "Let " + origin + " use ⌘K").firstMatch.buttons[XCUIIdentifierCloseWindow].click()
+    pressInPage()
+    assertTab("Page shortcut 1", at: 0, in: app)
+    XCTAssertFalse(query.exists)
+    visit("http://localhost:8765" + path, in: app)
+    pressInPage()
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+  }
+
   func testLayoutSwitchesKeepTheTabAndFullVerticalAddressIsExplicit() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
