@@ -12,6 +12,7 @@ struct BrowserView: View {
   @State private var naming: NameAction?
   @State private var name = ""
   @State private var showNamePrompt = false
+  @State private var expandedGroups: Set<UUID> = []
   @State private var pendingImport: BrowserSession?
   @State private var showImportConfirmation = false
   @State private var workspaceError: String?
@@ -107,7 +108,15 @@ struct BrowserView: View {
       HStack {
         Menu {
           ForEach(browser.session.spaces) { entry in
-            Button(entry.name) { browser.selectSpace(entry.id) }
+            Button {
+              browser.selectSpace(entry.id)
+            } label: {
+              if entry.id == space.id {
+                Label(entry.name, systemImage: "checkmark")
+              } else {
+                Text(entry.name)
+              }
+            }
           }
           Divider()
           Button("Rename Space") { prompt(.renameSpace(space.id), currentName: space.name) }
@@ -146,18 +155,40 @@ struct BrowserView: View {
           }
         }
       }
-      Menu {
-        Button("Export Workspace…", action: exportWorkspace)
-        Button("Import Workspace…", action: chooseWorkspace)
-      } label: {
-        Label("Workspace", systemImage: "ellipsis.circle")
+      HStack {
+        Menu {
+          Button("Export Workspace…", action: exportWorkspace)
+          Button("Import Workspace…", action: chooseWorkspace)
+        } label: {
+          Label("Workspace", systemImage: "ellipsis.circle")
+        }
+        .accessibilityIdentifier("workspace-files")
+        Spacer()
+        if let selected = space.tabs.first(where: { $0.id == space.selectedID }) {
+          actionsMenu("Selected Tab Actions", id: "selected-tab-actions") {
+            tabActions(selected, in: space)
+          }
+        }
       }
-      .accessibilityIdentifier("workspace-files")
     }
     .padding(10)
     .frame(width: 222)
     .background(.regularMaterial)
     .disabled(!browser.ready)
+    .onChange(of: selectedGroupPath(in: space), initial: true) { _, path in
+      expandedGroups.formUnion(path)
+    }
+  }
+
+  private func selectedGroupPath(in space: BrowserSpace) -> [UUID] {
+    let selected = space.tabs.first { $0.id == space.selectedID }
+    var path: [UUID] = []
+    var groupID = selected?.pin?.groupID
+    while let id = groupID {
+      path.append(id)
+      groupID = space.groups.first { $0.id == id }?.parentID
+    }
+    return path
   }
 
   private func pinnedTabs(in groupID: UUID?, space: BrowserSpace) -> some View {
@@ -166,30 +197,50 @@ struct BrowserView: View {
     }
   }
 
-  private func groupRow(_ group: PinnedGroup, in space: BrowserSpace) -> AnyView {
-    AnyView(
-      DisclosureGroup {
-        pinnedTabs(in: group.id, space: space)
-        ForEach(space.groups.filter { $0.parentID == group.id }) { child in
-          groupRow(child, in: space)
-        }
-      } label: {
-        Label(group.name, systemImage: "folder")
-          .accessibilityIdentifier("pinned-group-\(group.id)")
-          .contextMenu {
-            Button("Rename Group") { prompt(.renameGroup(group.id), currentName: group.name) }
-            Button("New Subgroup") { prompt(.newGroup(group.id)) }
-            Button("Move Group Up") { browser.moveGroup(group.id, by: -1) }
-            Button("Move Group Down") { browser.moveGroup(group.id, by: 1) }
-            Menu("Move Group Under") {
-              Button("Pinned Root") { browser.reparentGroup(group.id, under: nil) }
-              ForEach(space.groups.filter { $0.id != group.id }) { parent in
-                Button(parent.name) { browser.reparentGroup(group.id, under: parent.id) }
-              }
-            }
-          }
+  private func groupRow(_ group: PinnedGroup, in space: BrowserSpace, depth: Int = 0) -> AnyView {
+    let isExpanded = Binding(
+      get: { expandedGroups.contains(group.id) },
+      set: { expanded in
+        if expanded { expandedGroups.insert(group.id) } else { expandedGroups.remove(group.id) }
       }
     )
+    return AnyView(
+      DisclosureGroup(isExpanded: isExpanded) {
+        VStack(alignment: .leading, spacing: 6) {
+          pinnedTabs(in: group.id, space: space)
+          ForEach(space.groups.filter { $0.parentID == group.id }) { child in
+            groupRow(child, in: space, depth: depth + 1)
+          }
+        }
+        .padding(.leading, depth < 4 ? 14 : 0)
+      } label: {
+        Label(group.name, systemImage: "folder")
+          .lineLimit(1)
+          .padding(.trailing, 30)
+          .accessibilityIdentifier("pinned-group-\(group.id)")
+          .contextMenu { groupActions(group, in: space) }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .overlay(alignment: .topTrailing) {
+        actionsMenu("\(group.name) Group Actions", id: "pinned-group-actions-\(group.id)") {
+          groupActions(group, in: space)
+        }
+      }
+    )
+  }
+
+  @ViewBuilder
+  private func groupActions(_ group: PinnedGroup, in space: BrowserSpace) -> some View {
+    Button("Rename Group") { prompt(.renameGroup(group.id), currentName: group.name) }
+    Button("New Subgroup") { prompt(.newGroup(group.id)) }
+    Button("Move Group Up") { browser.moveGroup(group.id, by: -1) }
+    Button("Move Group Down") { browser.moveGroup(group.id, by: 1) }
+    Menu("Move Group Under") {
+      Button("Pinned Root") { browser.reparentGroup(group.id, under: nil) }
+      ForEach(space.groups.filter { $0.id != group.id }) { parent in
+        Button(parent.name) { browser.reparentGroup(group.id, under: parent.id) }
+      }
+    }
   }
 
   private func tabButton(_ tab: BrowserTab, in space: BrowserSpace) -> some View {
@@ -212,30 +263,47 @@ struct BrowserView: View {
     .accessibilityLabel(title)
     .accessibilityIdentifier("tab-\(index)")
     .accessibilityAddTraits(selected ? .isSelected : [])
-    .contextMenu {
-      Button(tab.pin == nil ? "Pin Tab" : "Unpin Tab") { browser.togglePin(tab.id) }
-        .disabled(tab.pin == nil && (tab.url == nil || tab.isPrivate))
-      if tab.pin != nil {
-        Button("Go to Pin Home") {
-          addressFocused = false
-          browser.goToPinHome(tab.id)
-        }
-        Menu("Move Pin to Group") {
-          Button("Pinned Root") { browser.groupTab(tab.id, in: nil) }
-          ForEach(space.groups) { group in
-            Button(group.name) { browser.groupTab(tab.id, in: group.id) }
-          }
+    .contextMenu { tabActions(tab, in: space) }
+  }
+
+  @ViewBuilder
+  private func tabActions(_ tab: BrowserTab, in space: BrowserSpace) -> some View {
+    Button(tab.pin == nil ? "Pin Tab" : "Unpin Tab") { browser.togglePin(tab.id) }
+      .disabled(tab.pin == nil && (tab.url == nil || tab.isPrivate))
+    if tab.pin != nil {
+      Button("Go to Pin Home") {
+        addressFocused = false
+        browser.goToPinHome(tab.id)
+      }
+      Menu("Move Pin to Group") {
+        Button("Pinned Root") { browser.groupTab(tab.id, in: nil) }
+        ForEach(space.groups) { group in
+          Button(group.name) { browser.groupTab(tab.id, in: group.id) }
         }
       }
-      if browser.session.spaces.count > 1 {
-        Menu("Move Tab to Space") {
-          ForEach(browser.session.spaces.filter { $0.id != space.id }) { target in
-            Button(target.name) { browser.moveTab(tab.id, toSpace: target.id) }
-          }
-        }
-      }
-      Button("Close Tab") { browser.closeTab(tab.id) }
     }
+    if browser.session.spaces.count > 1 {
+      Menu("Move Tab to Space") {
+        ForEach(browser.session.spaces.filter { $0.id != space.id }) { target in
+          Button(target.name) { browser.moveTab(tab.id, toSpace: target.id) }
+        }
+      }
+    }
+    Button("Close Tab") { browser.closeTab(tab.id) }
+  }
+
+  private func actionsMenu<Content: View>(
+    _ label: String, id: String, @ViewBuilder content: () -> Content
+  ) -> some View {
+    Menu(content: content) {
+      Label(label, systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+    }
+    .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help(label)
+    .accessibilityLabel(label)
+    .accessibilityIdentifier(id)
   }
 
   private func prompt(_ action: NameAction, currentName: String = "") {
@@ -248,7 +316,9 @@ struct BrowserView: View {
     switch naming {
     case .newSpace: browser.createSpace(name)
     case .renameSpace(let id): browser.renameSpace(id, to: name)
-    case .newGroup(let parent): browser.createGroup(name, parentID: parent)
+    case .newGroup(let parent):
+      browser.createGroup(name, parentID: parent)
+      if let parent { expandedGroups.insert(parent) }
     case .renameGroup(let id): browser.renameGroup(id, to: name)
     case nil: break
     }

@@ -116,6 +116,45 @@ final class BrowserJourneyTests: XCTestCase {
     assertAddress(research, in: app)
   }
 
+  func testRestoringSelectedPinRevealsNestedGroups() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let space = UUID()
+    let parent = UUID()
+    let child = UUID()
+    let tab = UUID()
+    let archive = """
+      {"version":2,"session":{"selectedSpaceID":"\(space)","closed":[],"spaces":[
+        {"id":"\(space)","name":"Research","selectedID":"\(tab)","groups":[
+          {"id":"\(parent)","name":"Projects"},
+          {"id":"\(child)","name":"Reading","parentID":"\(parent)"}
+        ],"tabs":[
+          {"metadata":{"id":"\(tab)","url":"\(first)"},"home":"\(first)","groupID":"\(child)"}
+        ]}
+      ]}}
+      """
+    try Data(archive.utf8).write(to: directory.appendingPathComponent("session.json"))
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { app.terminate() }
+
+    assertTab("First Fixture", at: 0, in: app)
+    let parentActions = app.descendants(matching: .any)["pinned-group-actions-\(parent)"]
+    let childActions = app.descendants(matching: .any)["pinned-group-actions-\(child)"]
+    XCTAssertTrue(parentActions.exists)
+    XCTAssertTrue(childActions.exists)
+    let parentLabel = app.disclosureTriangles["pinned-group-\(parent)"]
+    let childLabel = app.disclosureTriangles["pinned-group-\(child)"]
+    XCTAssertTrue(parentLabel.exists)
+    XCTAssertTrue(childLabel.exists)
+    XCTAssertGreaterThan(childLabel.frame.minX, parentLabel.frame.minX)
+    let tabActions = app.descendants(matching: .any)["selected-tab-actions"]
+    XCTAssertTrue(tabActions.exists)
+    XCTAssertTrue([tabActions.label, tabActions.title].contains("Selected Tab Actions"))
+  }
+
   func testNavigationHistoryAndBlockedSchemeKeepCommittedOrigin() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
