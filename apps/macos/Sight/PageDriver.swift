@@ -60,6 +60,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private let onDownload: (WKDownload, NSWindow?) -> Void
   private weak var extensionContext: WKWebExtensionContext?
   let isExtensionPage: Bool
+  var isUnavailableExtensionPage: Bool { isExtensionPage && extensionContext?.isLoaded != true }
   private var mediaConsentEpoch = 0
   private var mediaConsentPending = false
   private(set) var committedURL: URL?

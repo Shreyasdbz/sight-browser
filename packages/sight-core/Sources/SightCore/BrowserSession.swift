@@ -274,13 +274,26 @@ public struct BrowserSession: Equatable, Sendable {
     return item.tab.id
   }
 
+  /// Clears URLs and titles for an uninstalled extension's profile-bound host.
+  @discardableResult
+  public mutating func discardUninstalledExtensionPages(host: String) -> Bool {
+    let host = host.lowercased()
+    return discardExtensionPages { _, url in url.host?.lowercased() == host }
+  }
+
   /// Clears unavailable extension URLs and titles from open and recently closed tabs.
   /// The caller checks availability against the current profile's enabled extensions.
   @discardableResult
   public mutating func discardUnavailableExtensionPages(_ isAvailable: (URL) -> Bool) -> Bool {
+    discardExtensionPages { tab, url in tab.isPrivate || !isAvailable(url) }
+  }
+
+  private mutating func discardExtensionPages(
+    where shouldDiscard: (BrowserTab, URL) -> Bool
+  ) -> Bool {
     func cleared(_ tab: BrowserTab) -> BrowserTab? {
       guard let url = tab.url, url.scheme?.lowercased() == "webkit-extension",
-        tab.isPrivate || !isAvailable(url)
+        shouldDiscard(tab, url)
       else { return nil }
       var tab = tab
       tab.url = nil

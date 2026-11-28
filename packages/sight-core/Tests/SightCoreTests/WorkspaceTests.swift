@@ -332,6 +332,45 @@ func extensionPageArchivesRequireProfileValidationAndExcludePrivateTabs() async 
   try await store.save(sanitized)
 }
 
+@Test(arguments: [false, true])
+func uninstallDiscardsOnlyMatchingExtensionFromPrimaryAndRecovery(backupOnly: Bool) async throws {
+  let removed = try #require(URL(string: "webkit-extension://removed.profile/options.html"))
+  let kept = try #require(URL(string: "webkit-extension://kept.profile/options.html"))
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = SessionStore(directory: directory)
+  var session = BrowserSession()
+  let closed = session.open(url: removed)
+  session.update(closed, url: removed, title: "Closed Options")
+  session.close(closed)
+  let open = session.open(url: removed)
+  session.update(open, url: removed, title: "Open Options")
+  let other = session.open(url: kept)
+  try await store.save(session)
+  if backupOnly {
+    session.discardUninstalledExtensionPages(host: "removed.profile")
+    try await store.save(session)
+  }
+  try await store.save(session, uninstallingExtensionHost: "removed.profile")
+
+  let primary = try await store.load(allowExtensionPages: true)
+  try FileManager.default.removeItem(at: directory.appendingPathComponent("session.json"))
+  let recovery = try await store.load(allowExtensionPages: true)
+  guard case .restored(let restored) = primary, case .recovered(let recovered) = recovery else {
+    Issue.record("Expected both the primary and the recovery snapshot")
+    return
+  }
+  #expect(restored == recovered)
+  #expect(restored.tab(open)?.url == nil)
+  #expect(restored.tab(open)?.title == nil)
+  #expect(restored.tab(other)?.url == kept)
+  var reopened = recovered
+  let reopenedID = reopened.reopenLast()
+  #expect(reopenedID == closed)
+  #expect(reopened.tab(closed)?.url == nil)
+  #expect(reopened.tab(closed)?.title == nil)
+}
+
 @Test(arguments: [
   "webkit-extension:/options.html",
   "webkit-extension://credentials@current.profile/options.html",

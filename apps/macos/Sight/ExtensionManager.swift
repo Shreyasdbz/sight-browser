@@ -233,7 +233,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
         contexts[id] = nil
       }
       items[index] = item
-      if !enabled { browser?.discardUnavailableExtensionPages() }
+      browser?.refreshExtensionPages()
     } catch {
       if running { self.error = "Sight could not change this extension’s enabled state." }
     }
@@ -266,9 +266,11 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
           await controller.removeData(ofTypes: types, from: [record])
         }
       }
+      guard running else { return }
       if !item.developer { try files.removeItem(at: installedFolder(item)) }
       items.remove(at: index)
       developerExtensions[id] = nil
+      browser?.discardUninstalledExtensionPages(host: extensionPageHost(for: id))
     } catch {
       self.error = "Sight disabled the extension but could not remove its files."
     }
@@ -515,7 +517,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     else { throw Failure.unsupportedManifest }
     let context = WKWebExtensionContext(for: webExtension)
     context.uniqueIdentifier = item.id
-    let host = "\(item.id.lowercased()).\(profileNamespace.uuidString.lowercased())"
+    let host = extensionPageHost(for: item.id)
     guard let baseURL = URL(string: "webkit-extension://\(host)/") else {
       throw Failure.unsupportedManifest
     }
@@ -527,6 +529,10 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
         item.permissions.map { (WKWebExtension.Permission(rawValue: $0), Date.distantFuture) })
     try controller.load(context)
     contexts[item.id] = context
+  }
+
+  private func extensionPageHost(for id: String) -> String {
+    "\(id.lowercased()).\(profileNamespace.uuidString.lowercased())"
   }
 }
 

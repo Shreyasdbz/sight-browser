@@ -115,7 +115,7 @@ final class BrowserControllerTests: XCTestCase {
     }
 
     @MainActor
-    func testExtensionOptionsRestoreOnlyWhileInstalledAndEnabled() async throws {
+    func testExtensionOptionsSurviveLoadFailureAndDisableUntilUninstalled() async throws {
       let directory = temporaryDirectory()
       let suite = directory.lastPathComponent
       let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -136,11 +136,12 @@ final class BrowserControllerTests: XCTestCase {
           "options_ui": { "page": "options.html", "open_in_tab": true }
         }
         """
-      try Data(manifest.utf8).write(to: resources.appendingPathComponent("manifest.json"))
+      let manifestFile = resources.appendingPathComponent("manifest.json")
+      try Data(manifest.utf8).write(to: manifestFile)
       try Data("<title>Saved Options</title>".utf8)
         .write(to: resources.appendingPathComponent("options.html"))
       let record = install.appendingPathComponent("install.json")
-      var item = ExtensionManager.Item(
+      let item = ExtensionManager.Item(
         id: id, name: name, version: "1.0", permissions: [], requestedHosts: [], developer: false)
       try JSONEncoder().encode(item).write(to: record)
 
@@ -154,11 +155,31 @@ final class BrowserControllerTests: XCTestCase {
       let url = try XCTUnwrap(context.optionsPageURL)
       var saved = BrowserSession()
       let closed = saved.open(url: url)
+      saved.update(closed, url: url, title: "Closed Options")
       saved.close(closed)
       let open = saved.open(url: url)
+      saved.update(open, url: url, title: "Saved Options")
       await browser.flush()
       try await store.save(saved)
       await browser.createProfile("Other profile")
+
+      let mismatched = manifest.replacingOccurrences(of: "\"1.0\"", with: "\"2.0\"")
+      try Data(mismatched.utf8).write(to: manifestFile)
+      let otherProfile = browser.profile.id
+      await browser.selectProfile(nil)
+      let failedManager = try XCTUnwrap(browser.extensions)
+      XCTAssertTrue(failedManager.items.first?.enabled == true)
+      XCTAssertTrue(failedManager.controller.extensionContexts.isEmpty)
+      XCTAssertTrue(browser.status.extensionPageUnavailable)
+      XCTAssertNil(browser.selectedPage)
+      XCTAssertEqual(browser.session.tab(open)?.url, url)
+      XCTAssertEqual(browser.session.tab(open)?.title, "Saved Options")
+      await browser.flush()
+      let diskAfterFailure = try await store.load(allowExtensionPages: true)
+      XCTAssertEqual(diskAfterFailure, .restored(saved))
+
+      await browser.selectProfile(otherProfile)
+      try Data(manifest.utf8).write(to: manifestFile)
       await browser.selectProfile(nil)
       let restored = await waitUntil {
         browser.status.committedURL == url && !browser.status.isLoading
@@ -169,21 +190,43 @@ final class BrowserControllerTests: XCTestCase {
 
       let restoredManager = try XCTUnwrap(browser.extensions)
       await restoredManager.setEnabled(false, for: id)
-      XCTAssertNil(browser.session.tab(open)?.url)
+      XCTAssertEqual(browser.session.tab(open)?.url, url)
       XCTAssertNil(browser.selectedPage)
+      XCTAssertTrue(browser.status.extensionPageUnavailable)
+
+      await browser.selectProfile(otherProfile)
+      await browser.selectProfile(nil)
+      XCTAssertTrue(browser.status.extensionPageUnavailable)
       browser.reopenTab()
       XCTAssertEqual(browser.session.selectedID, closed)
-      XCTAssertNil(browser.session.tab(closed)?.url)
+      XCTAssertEqual(browser.session.tab(closed)?.url, url)
+      XCTAssertEqual(browser.session.tab(closed)?.title, "Closed Options")
+      XCTAssertTrue(browser.status.extensionPageUnavailable)
+      let disabledManager = try XCTUnwrap(browser.extensions)
+      await disabledManager.setEnabled(true, for: id)
+      let reopened = await waitUntil {
+        browser.status.committedURL == url && !browser.status.isLoading
+      }
+      XCTAssertTrue(reopened)
+      XCTAssertFalse(browser.status.extensionPageUnavailable)
 
-      await browser.createProfile("Disabled restore")
-      item.enabled = false
-      try JSONEncoder().encode(item).write(to: record)
-      try await store.save(saved)
-      await browser.selectProfile(nil)
+      browser.closeTab(closed)
+      await disabledManager.remove(id)
       XCTAssertNil(browser.session.tab(open)?.url)
+      XCTAssertNil(browser.session.tab(open)?.title)
+      await browser.flush()
+      guard case .restored(var written) = try await store.load(allowExtensionPages: true) else {
+        return XCTFail("Expected the workspace saved after uninstall")
+      }
+      XCTAssertNil(written.tab(open)?.url)
+      XCTAssertEqual(written.reopenLast(), closed)
+      XCTAssertNil(written.tab(closed)?.url)
+      XCTAssertNil(written.tab(closed)?.title)
+
       browser.reopenTab()
       XCTAssertNil(browser.session.tab(closed)?.url)
       XCTAssertNil(browser.selectedPage)
+      XCTAssertFalse(browser.status.extensionPageUnavailable)
     }
 
     @MainActor

@@ -125,6 +125,14 @@ struct BrowserView: View {
       if let page = browser.selectedPage {
         PageHost(page: page.webView)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if browser.status.extensionPageUnavailable {
+        ContentUnavailableView(
+          "Extension Page Unavailable", systemImage: "puzzlepiece.extension",
+          description: Text(
+            "Its address is saved. You can reopen the page when the extension loads in this profile."
+          )
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         ContentUnavailableView(
           browser.ready ? "New Tab" : "Opening Sight", systemImage: "globe",

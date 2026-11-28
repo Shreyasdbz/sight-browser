@@ -25,6 +25,7 @@ final class BrowserController {
     var committedURL: URL?
     var isLoading = false
     var error: String?
+    var extensionPageUnavailable = false
   }
 
   private static let signposter = OSSignposter(
@@ -188,7 +189,6 @@ final class BrowserController {
       extensions = manager
       await manager.restore()
     }
-    discardUnavailableExtensionPages()
     ready = true
     revealSelection()
   }
@@ -493,6 +493,8 @@ final class BrowserController {
     {
       realize(id, extensionContext: context, extensionConfiguration: configuration)
         .open(url, restoring: restoring)
+    } else if url.scheme?.lowercased() == "webkit-extension" {
+      pageState[id] = PageState(extensionPageUnavailable: true)
     }
   }
 
@@ -500,20 +502,22 @@ final class BrowserController {
     extensions?.pageContext(for: url) != nil
   }
 
-  func discardUnavailableExtensionPages() {
-    let unavailable = pages.keys.filter { id in
-      guard let url = session.tab(id)?.url, url.scheme?.lowercased() == "webkit-extension" else {
-        return false
-      }
-      return !isExtensionPageAvailable(url)
-    }
-    guard session.discardUnavailableExtensionPages(isExtensionPageAvailable) else { return }
-    for id in unavailable {
+  func refreshExtensionPages() {
+    let selectedWasUnavailable =
+      status.extensionPageUnavailable
+      || selectedPage?.isUnavailableExtensionPage == true
+    for id in pages.keys.filter({ pages[$0]?.isUnavailableExtensionPage == true }) {
       pages[id] = nil
       pageState[id] = nil
     }
-    if ready { revealSelection() }
-    save()
+    pageState = pageState.filter { !$0.value.extensionPageUnavailable }
+    if ready, selectedWasUnavailable { revealSelection() }
+  }
+
+  func discardUninstalledExtensionPages(host: String) {
+    session.discardUninstalledExtensionPages(host: host)
+    refreshExtensionPages()
+    save(uninstallingExtensionHost: host)
   }
 
   private func realize(
@@ -630,7 +634,7 @@ final class BrowserController {
     pageState[id] = state
   }
 
-  private func save() {
+  private func save(uninstallingExtensionHost host: String? = nil) {
     guard allowsWrites else { return }
     let snapshot = session
     let previous = pendingWrite
@@ -642,7 +646,7 @@ final class BrowserController {
         if let saveOverride {
           try await saveOverride(snapshot)
         } else {
-          try await store.save(snapshot)
+          try await store.save(snapshot, uninstallingExtensionHost: host)
         }
       } catch {
         self?.sessionWarning =

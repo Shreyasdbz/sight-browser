@@ -39,7 +39,7 @@ public actor SessionStore {
 
   /// Loads the primary, falling back to the last valid snapshot only for a missing or corrupt file.
   /// Throws for unsupported schemas or I/O failures so callers do not replace the original.
-  /// Opt in to extension URLs only if the caller can check the profile's enabled extensions.
+  /// Opt in to retaining extension URLs only if the caller checks availability before opening them.
   public func load(allowExtensionPages: Bool = false) throws -> SessionLoad {
     func decode(_ data: Data) throws -> BrowserSession {
       var session = try WorkspaceArchive.decode(data, allowExtensionPages: true)
@@ -61,16 +61,25 @@ public actor SessionStore {
 
   /// Saves only non-private metadata and keeps the preceding primary as a recovery snapshot.
   /// If saving fails, the primary remains unchanged. A corrupt or unsupported primary is protected.
-  public func save(_ session: BrowserSession) throws {
+  /// On explicit uninstall, removes the given profile-bound extension host from both snapshots.
+  public func save(_ session: BrowserSession, uninstallingExtensionHost host: String? = nil) throws
+  {
+    var session = session
+    if let host { session.discardUninstalledExtensionPages(host: host) }
     let bytes = try WorkspaceArchive.encode(session)
     let existing = try read(primary)
-    if existing == bytes { return }
-    if let existing {
-      _ = try WorkspaceArchive.decode(existing, allowExtensionPages: true)
-      try write(existing, backup)
-    } else if let previous = try read(backup) {
-      _ = try WorkspaceArchive.decode(previous, allowExtensionPages: true)
+    let changed = existing != bytes
+    if !changed, host == nil { return }
+    let precedingPrimary = changed ? existing : nil
+    if let recovery = try precedingPrimary ?? read(backup) {
+      var previous = try WorkspaceArchive.decode(recovery, allowExtensionPages: true)
+      if let host, previous.discardUninstalledExtensionPages(host: host) {
+        try write(WorkspaceArchive.encode(previous), backup)
+      } else if precedingPrimary != nil {
+        try write(recovery, backup)
+      }
     }
+    guard changed else { return }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try write(bytes, primary)
   }
