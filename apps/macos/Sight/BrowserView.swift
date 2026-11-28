@@ -1334,8 +1334,17 @@ private struct PageHost: NSViewRepresentable {
         [weak self] event in
         guard let self, let window, window === event.window, window.attachedSheet == nil else { return event }
         if event.type == .keyDown {
-          guard event.keyCode == 48, event.modifierFlags.intersection([.command, .control, .option]).isEmpty
-          else { return event }
+          guard event.modifierFlags.intersection([.command, .control]).isEmpty else { return event }
+          if event.keyCode != 48 {
+            // Accessibility can focus a WebKit field without a mouse event.
+            // A text edit belongs to its owning pane; browser shortcuts keep their selected target.
+            if event.specialKey == nil || event.keyCode == 51 || event.keyCode == 117,
+              let responder = window.firstResponder as? NSView, responder.isDescendant(of: self) {
+              activate?()
+            }
+            return event
+          }
+          guard !event.modifierFlags.contains(.option) else { return event }
           let previous = window.firstResponder
           DispatchQueue.main.async { [weak self, weak window, weak previous] in
             guard let self, let window, self.window === window,

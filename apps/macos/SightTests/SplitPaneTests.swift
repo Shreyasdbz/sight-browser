@@ -133,6 +133,22 @@ final class SplitPaneTests: XCTestCase {
     let rightValue = try await rightView.evaluateJavaScript("splitFixture.value") as? String
     XCTAssertEqual(rightValue, "r")
 
+    // Accessibility can move the native responder to a page without delivering a mouse click.
+    XCTAssertEqual(browser.session.selectedID, left)
+    XCTAssertTrue(window.makeFirstResponder(rightView))
+    _ = try await rightView.evaluateJavaScript("splitFixture.focus(); splitFixture.setSelectionRange(1, 1); true")
+    let edit = try XCTUnwrap(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber, context: nil, characters: "z", charactersIgnoringModifiers: "z",
+      isARepeat: false, keyCode: 6))
+    NSApp.postEvent(edit, atStart: false)
+    try await waitFor {
+      let value = try await rightView.evaluateJavaScript("splitFixture.value") as? String
+      return value == "rz" && browser.session.selectedID == right
+    }
+    XCTAssertEqual(browser.addressText, rightURL.absoluteString)
+    browser.focusSplitPaneFromMenu(left)
+
     func choose(_ id: UUID, query: String, target: WKWebView) async throws {
       browser.togglePalette()
       let palette = try XCTUnwrap(browser.palette)
