@@ -49,9 +49,13 @@ final class BrowserJourneyTests: XCTestCase {
         guard let data = try? Data(contentsOf: primary),
           let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
           let session = root["session"] as? [String: Any],
-          let tabs = session["tabs"] as? [[String: Any]]
+          let spaces = session["spaces"] as? [[String: Any]],
+          let activeID = session["selectedSpaceID"] as? String,
+          let space = spaces.first(where: { $0["id"] as? String == activeID }),
+          let tabs = space["tabs"] as? [[String: Any]],
+          let last = tabs.last?["metadata"] as? [String: Any]
         else { return false }
-        return session["selectedID"] as? String == tabs.last?["id"] as? String
+        return space["selectedID"] as? String == last["id"] as? String
       }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 10), .completed)
     let running = try XCTUnwrap(
@@ -70,6 +74,45 @@ final class BrowserJourneyTests: XCTestCase {
     assertAddress(first, in: app)
     assertTab("Second Fixture", at: 0, in: app)
     assertTab("First Fixture", at: 1, in: app)
+  }
+
+  func testKeyboardSwitchesSpacesAndPinnedHomeSurvivesRelaunch() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    visit(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+    app.typeKey("p", modifierFlags: [.command, .shift])
+    visit(second, in: app)
+    assertTab("Second Fixture", at: 0, in: app)
+
+    let newSpace = app.buttons["new-space"]
+    XCTAssertTrue(newSpace.waitForExistence(timeout: 5))
+    newSpace.click()
+    let nameField = app.textFields["Name"]
+    XCTAssertTrue(nameField.waitForExistence(timeout: 5))
+    nameField.click()
+    nameField.typeText("Research")
+    app.buttons["Save"].click()
+    let research = first + "?space=research"
+    visit(research, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+
+    app.typeKey(.upArrow, modifierFlags: [.command, .option])
+    assertAddress(second, in: app)
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    app.launch()
+    assertAddress(second, in: app)
+    app.typeKey("h", modifierFlags: [.command, .option])
+    assertAddress(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+    app.typeKey(.downArrow, modifierFlags: [.command, .option])
+    assertAddress(research, in: app)
   }
 
   func testNavigationHistoryAndBlockedSchemeKeepCommittedOrigin() {

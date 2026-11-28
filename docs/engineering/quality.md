@@ -28,3 +28,8 @@ This policy applies as each feature lands. For each change test the nearest publ
 - `BrowserJourneyTests.testKeyboardTabsAndRecoveryAfterWindowCloseForcedExitAndQuit` checks the selected address and order after each relaunch, including a separate clean Cmd-Q cycle.
 - `BrowserControllerTests` covers same-document URL persistence, identical-URL history before a new link, fragment Back during loading, and WebKit's directional Back behavior for history added without a gesture. The slow history fixture checks that Stop keeps the committed session URL and that retry preserves Forward.
 - `BrowserControllerTests.testReloadAfterStoppingACompletedFragmentTraversalWithDuplicateEntries` checks that Back reaches the most recent duplicate fragment while an iframe is loading. Stop followed by Reload must replace the document, keep the selected history entry and preserve Forward.
+
+## Feature 2 regression evidence
+
+- `WorkspaceTests` covers v1 migration and recovery, round-trip offline interchange, per-Space selection, close/undo, pin-home preservation, private-tab exclusion, and rejection of invalid group and Space references.
+- `BrowserControllerTests` checks lazy restore across Spaces, closing a pin without deleting it, and protecting the current session when import cannot be saved. `BrowserJourneyTests` checks keyboard Space switching and pin-home navigation after relaunch. The [exit issue](https://github.com/Shreyasdbz/sight-browser/issues/20) tracks interactive visual, keyboard, and VoiceOver checks.

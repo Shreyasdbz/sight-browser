@@ -2,17 +2,75 @@
 import AppKit
 import SightCore
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 /// Native browser chrome and a single AppKit mount point for the selected page.
 struct BrowserView: View {
   @Bindable var browser: BrowserController
   @FocusState private var addressFocused: Bool
+  @State private var naming: NameAction?
+  @State private var name = ""
+  @State private var showNamePrompt = false
+  @State private var pendingImport: BrowserSession?
+  @State private var showImportConfirmation = false
+  @State private var workspaceError: String?
+
+  private enum NameAction {
+    case newSpace
+    case renameSpace(UUID)
+    case newGroup(UUID?)
+    case renameGroup(UUID)
+
+    var title: String {
+      switch self {
+      case .newSpace: "New Space"
+      case .renameSpace: "Rename Space"
+      case .newGroup: "New Pinned Group"
+      case .renameGroup: "Rename Pinned Group"
+      }
+    }
+  }
 
   var body: some View {
-    VStack(spacing: 0) {
-      tabStrip
+    HStack(spacing: 0) {
+      sidebar
       Divider()
+      browserContent
+    }
+    .disabled(!browser.ready)
+    .onChange(of: browser.ready) {
+      if browser.ready && browser.selectedPage == nil { addressFocused = true }
+    }
+    .onChange(of: browser.focusRequest) { addressFocused = true }
+    .onChange(of: addressFocused) { browser.addressIsFocused = addressFocused }
+    .alert(naming?.title ?? "Name", isPresented: $showNamePrompt) {
+      TextField("Name", text: $name)
+      Button("Cancel", role: .cancel) {}
+      Button("Save", action: saveName)
+    }
+    .alert("Replace this workspace?", isPresented: $showImportConfirmation) {
+      Button("Cancel", role: .cancel) { pendingImport = nil }
+      Button("Replace", role: .destructive) { confirmImport() }
+    } message: {
+      Text(
+        "The imported Spaces and tabs will replace the current workspace. Export first to keep a separate copy."
+      )
+    }
+    .alert(
+      "Workspace File",
+      isPresented: Binding(
+        get: { workspaceError != nil }, set: { if !$0 { workspaceError = nil } }
+      )
+    ) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(workspaceError ?? "")
+    }
+  }
+
+  private var browserContent: some View {
+    VStack(spacing: 0) {
       navigationBar
       if let warning = browser.sessionWarning {
         Text(warning).padding(6).accessibilityIdentifier("session-warning")
@@ -32,37 +90,112 @@ struct BrowserView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
-    .onChange(of: browser.ready) {
-      if browser.ready && browser.selectedPage == nil { addressFocused = true }
-    }
-    .onChange(of: browser.focusRequest) { addressFocused = true }
-    .onChange(of: addressFocused) { browser.addressIsFocused = addressFocused }
   }
 
-  private var tabStrip: some View {
-    HStack(spacing: 6) {
-      ScrollView(.horizontal) {
-        HStack(spacing: 4) {
-          ForEach(Array(browser.session.tabs.enumerated()), id: \.element.id) { index, tab in
-            tabButton(tab, index: index)
+  private var sidebar: some View {
+    let space = browser.session.selectedSpace
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Menu {
+          ForEach(browser.session.spaces) { entry in
+            Button(entry.name) { browser.selectSpace(entry.id) }
+          }
+          Divider()
+          Button("Rename Space") { prompt(.renameSpace(space.id), currentName: space.name) }
+          Button("Move Space Earlier") { browser.moveSpace(space.id, by: -1) }
+          Button("Move Space Later") { browser.moveSpace(space.id, by: 1) }
+        } label: {
+          Label(space.name, systemImage: "square.stack").lineLimit(1)
+        }
+        .accessibilityLabel("Spaces: \(space.name)")
+        .accessibilityIdentifier("space-switcher")
+        control("New Space", image: "plus.circle", id: "new-space") { prompt(.newSpace) }
+      }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 6) {
+          HStack {
+            Text("Pinned").font(.caption).foregroundStyle(.secondary)
+              .accessibilityAddTraits(.isHeader)
+            Spacer()
+            control("New Pinned Group", image: "folder.badge.plus", id: "new-pinned-group") {
+              prompt(.newGroup(nil))
+            }
+          }
+          pinnedTabs(in: nil, space: space)
+          ForEach(space.groups.filter { $0.parentID == nil }) { group in
+            groupRow(group, in: space)
+          }
+          Divider()
+          HStack {
+            Text("Tabs").font(.caption).foregroundStyle(.secondary)
+              .accessibilityAddTraits(.isHeader)
+            Spacer()
+            control("New Tab", image: "plus", id: "new-tab", action: browser.openTab)
+          }
+          ForEach(space.tabs.filter { $0.pin == nil }) { tab in
+            tabButton(tab, in: space)
           }
         }
       }
-      .scrollIndicators(.hidden)
-      control("New Tab", image: "plus", id: "new-tab", action: browser.openTab)
+      Menu {
+        Button("Export Workspace…", action: exportWorkspace)
+        Button("Import Workspace…", action: chooseWorkspace)
+      } label: {
+        Label("Workspace", systemImage: "ellipsis.circle")
+      }
+      .accessibilityIdentifier("workspace-files")
     }
-    .padding(6)
+    .padding(10)
+    .frame(width: 222)
+    .background(.regularMaterial)
     .disabled(!browser.ready)
   }
 
-  private func tabButton(_ tab: BrowserTab, index: Int) -> some View {
-    let title = tab.title.flatMap { $0.isEmpty ? nil : $0 } ?? tab.url?.host ?? "New Tab"
+  private func pinnedTabs(in groupID: UUID?, space: BrowserSpace) -> some View {
+    ForEach(space.tabs.filter { $0.pin != nil && $0.pin?.groupID == groupID }) { tab in
+      tabButton(tab, in: space)
+    }
+  }
+
+  private func groupRow(_ group: PinnedGroup, in space: BrowserSpace) -> AnyView {
+    AnyView(
+      DisclosureGroup {
+        pinnedTabs(in: group.id, space: space)
+        ForEach(space.groups.filter { $0.parentID == group.id }) { child in
+          groupRow(child, in: space)
+        }
+      } label: {
+        Label(group.name, systemImage: "folder")
+          .accessibilityIdentifier("pinned-group-\(group.id)")
+          .contextMenu {
+            Button("Rename Group") { prompt(.renameGroup(group.id), currentName: group.name) }
+            Button("New Subgroup") { prompt(.newGroup(group.id)) }
+            Button("Move Group Up") { browser.moveGroup(group.id, by: -1) }
+            Button("Move Group Down") { browser.moveGroup(group.id, by: 1) }
+            Menu("Move Group Under") {
+              Button("Pinned Root") { browser.reparentGroup(group.id, under: nil) }
+              ForEach(space.groups.filter { $0.id != group.id }) { parent in
+                Button(parent.name) { browser.reparentGroup(group.id, under: parent.id) }
+              }
+            }
+          }
+      }
+    )
+  }
+
+  private func tabButton(_ tab: BrowserTab, in space: BrowserSpace) -> some View {
+    let title =
+      tab.title.flatMap { $0.isEmpty ? nil : $0 }
+      ?? tab.pin?.home.host ?? tab.url?.host ?? "New Tab"
+    let index = space.tabs.firstIndex { $0.id == tab.id } ?? 0
     let selected = browser.session.selectedID == tab.id
     return Button {
       browser.selectTab(tab.id)
       if browser.selectedPage != nil { addressFocused = false }
     } label: {
-      Text(title).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 4)
+      Label(title, systemImage: tab.pin == nil ? "globe" : "pin")
+        .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
           selected ? Color.accentColor.opacity(0.22) : Color.clear, in: .rect(cornerRadius: 5))
     }
@@ -70,7 +203,85 @@ struct BrowserView: View {
     .accessibilityLabel(title)
     .accessibilityIdentifier("tab-\(index)")
     .accessibilityAddTraits(selected ? .isSelected : [])
-    .contextMenu { Button("Close Tab") { browser.closeTab(tab.id) } }
+    .contextMenu {
+      Button(tab.pin == nil ? "Pin Tab" : "Unpin Tab") { browser.togglePin(tab.id) }
+        .disabled(tab.pin == nil && (tab.url == nil || tab.isPrivate))
+      if tab.pin != nil {
+        Button("Go to Pin Home") {
+          addressFocused = false
+          browser.goToPinHome(tab.id)
+        }
+        Menu("Move Pin to Group") {
+          Button("Pinned Root") { browser.groupTab(tab.id, in: nil) }
+          ForEach(space.groups) { group in
+            Button(group.name) { browser.groupTab(tab.id, in: group.id) }
+          }
+        }
+      }
+      if browser.session.spaces.count > 1 {
+        Menu("Move Tab to Space") {
+          ForEach(browser.session.spaces.filter { $0.id != space.id }) { target in
+            Button(target.name) { browser.moveTab(tab.id, toSpace: target.id) }
+          }
+        }
+      }
+      Button("Close Tab") { browser.closeTab(tab.id) }
+    }
+  }
+
+  private func prompt(_ action: NameAction, currentName: String = "") {
+    naming = action
+    name = currentName
+    showNamePrompt = true
+  }
+
+  private func saveName() {
+    switch naming {
+    case .newSpace: browser.createSpace(name)
+    case .renameSpace(let id): browser.renameSpace(id, to: name)
+    case .newGroup(let parent): browser.createGroup(name, parentID: parent)
+    case .renameGroup(let id): browser.renameGroup(id, to: name)
+    case nil: break
+    }
+  }
+
+  private func exportWorkspace() {
+    let panel = NSSavePanel()
+    panel.title = "Export Workspace"
+    panel.message = "This file contains browsing metadata, including saved page addresses."
+    panel.allowedContentTypes = [.json]
+    panel.nameFieldStringValue = "Sight Workspace.json"
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    do {
+      try WorkspaceArchive.encode(browser.session).write(to: url, options: .atomic)
+    } catch {
+      workspaceError = "Sight could not export the workspace."
+    }
+  }
+
+  private func chooseWorkspace() {
+    let panel = NSOpenPanel()
+    panel.title = "Import Workspace"
+    panel.allowedContentTypes = [.json]
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    do {
+      pendingImport = try WorkspaceArchive.decode(Data(contentsOf: url))
+      showImportConfirmation = true
+    } catch {
+      workspaceError = "Sight could not read this workspace. The current workspace has not changed."
+    }
+  }
+
+  private func confirmImport() {
+    guard let imported = pendingImport else { return }
+    pendingImport = nil
+    Task { @MainActor in
+      let replaced = await browser.importWorkspace(imported)
+      if !replaced {
+        workspaceError =
+          "Sight could not save the imported workspace. The current workspace has not changed."
+      }
+    }
   }
 
   private var navigationBar: some View {

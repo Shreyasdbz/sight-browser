@@ -71,7 +71,7 @@ final class BrowserController {
       sessionWarning =
         "Sight could not read the saved session. The original files will not be changed."
     }
-    if session.tabs.isEmpty { session.open() }
+    if session.spaces.count == 1, session.tabs.isEmpty { session.open() }
     ready = true
     revealSelection()
   }
@@ -86,7 +86,7 @@ final class BrowserController {
   }
 
   func selectTab(_ id: UUID) {
-    guard ready else { return }
+    guard ready, session.tab(id) != nil else { return }
     session.select(id)
     revealSelection()
     save()
@@ -100,16 +100,17 @@ final class BrowserController {
   }
 
   func closeTab(_ id: UUID) {
+    guard ready, session.tab(id) != nil else { return }
     session.close(id)
     pages[id] = nil
     pageState[id] = nil
-    if session.tabs.isEmpty { session.open() }
+    if session.tabs.isEmpty || session.selectedID == id { session.open() }
     revealSelection()
     save()
   }
 
   func reopenTab() {
-    guard session.reopenLast() != nil else { return }
+    guard ready, session.reopenLast() != nil else { return }
     revealSelection()
     save()
   }
@@ -121,21 +122,127 @@ final class BrowserController {
   }
 
   func moveSelected(_ delta: Int) {
-    guard let id = session.selectedID, let index = selectedIndex else { return }
+    guard ready, let id = session.selectedID, let index = selectedIndex else { return }
     session.move(id, to: index + delta)
     save()
+  }
+
+  func selectSpace(_ id: UUID) {
+    guard ready, id != session.selectedSpaceID else { return }
+    session.selectSpace(id)
+    revealSelection()
+    save()
+  }
+
+  func stepSpace(_ delta: Int) {
+    let spaces = session.spaces
+    guard let index = spaces.firstIndex(where: { $0.id == session.selectedSpaceID })
+    else { return }
+    selectSpace(spaces[(index + delta + spaces.count) % spaces.count].id)
+  }
+
+  func createSpace(_ name: String) {
+    guard ready, let id = session.createSpace(name) else { return }
+    selectSpace(id)
+  }
+
+  func renameSpace(_ id: UUID, to name: String) {
+    session.renameSpace(id, to: name)
+    save()
+  }
+
+  func moveSpace(_ id: UUID, by offset: Int) {
+    guard let index = session.spaces.firstIndex(where: { $0.id == id }) else { return }
+    session.moveSpace(id, to: index + offset)
+    save()
+  }
+
+  func moveTab(_ id: UUID, toSpace spaceID: UUID) {
+    session.moveTab(id, toSpace: spaceID)
+    revealSelection()
+    save()
+  }
+
+  func togglePin(_ id: UUID) {
+    guard let tab = session.tab(id) else { return }
+    if tab.pin == nil { session.pinTab(id) } else { session.unpinTab(id) }
+    save()
+  }
+
+  func toggleSelectedPin() {
+    if let id = session.selectedID { togglePin(id) }
+  }
+
+  func goToPinHome(_ id: UUID) {
+    guard let home = session.tab(id)?.pin?.home else { return }
+    session.select(id)
+    addressIsFocused = false
+    addressText = session.tab(id)?.url?.absoluteString ?? ""
+    realize(id).open(home)
+    save()
+  }
+
+  func goToSelectedPinHome() {
+    if let id = session.selectedID { goToPinHome(id) }
+  }
+
+  func createGroup(_ name: String, parentID: UUID?) {
+    if session.createGroup(name, parentID: parentID) != nil { save() }
+  }
+
+  func renameGroup(_ id: UUID, to name: String) {
+    session.renameGroup(id, to: name)
+    save()
+  }
+
+  func moveGroup(_ id: UUID, by offset: Int) {
+    session.moveGroup(id, by: offset)
+    save()
+  }
+
+  func reparentGroup(_ id: UUID, under parentID: UUID?) {
+    session.reparentGroup(id, under: parentID)
+    save()
+  }
+
+  func groupTab(_ id: UUID, in groupID: UUID?) {
+    session.groupTab(id, in: groupID)
+    save()
+  }
+
+  /// Replaces the live workspace only after the imported snapshot is saved.
+  func importWorkspace(_ imported: BrowserSession) async -> Bool {
+    guard ready, allowsWrites else { return false }
+    ready = false
+    defer { ready = true }
+    await flush()
+    let write = Task { try await saveSession(imported) }
+    pendingWrite = Task { _ = await write.result }
+    do {
+      try await write.value
+    } catch {
+      return false
+    }
+    pages.removeAll()
+    pageState.removeAll()
+    session = imported
+    revealSelection()
+    return true
   }
 
   /// Only a committed field submission may start a search or navigation.
   @discardableResult
   func submitAddress() -> Bool {
-    guard let id = session.selectedID else { return false }
+    guard ready else { return false }
     switch AddressIntent(text: addressText) {
     case .navigate(let url), .search(let url):
+      let id = session.selectedID ?? session.open()
       realize(id).open(url)
       return true
     case .blocked:
-      pageState[id, default: PageState()].error = "Enter a web address or a search."
+      if let id = session.selectedID {
+        pageState[id, default: PageState()].error = "Enter a web address or a search."
+      }
       return false
     }
   }
@@ -165,7 +272,10 @@ final class BrowserController {
   }
 
   private func revealSelection() {
-    guard let tab = session.tabs.first(where: { $0.id == session.selectedID }) else { return }
+    guard let tab = session.selectedID.flatMap(session.tab) else {
+      addressText = ""
+      return
+    }
     addressText = tab.url?.absoluteString ?? ""
     if pages[tab.id] == nil, let url = tab.url { realize(tab.id).open(url) }
   }
@@ -180,7 +290,7 @@ final class BrowserController {
   }
 
   private func receive(_ change: PageDriver.Change, for id: UUID) {
-    guard pages[id] != nil else { return }
+    guard ready, pages[id] != nil else { return }
     var state = pageState[id, default: PageState()]
     switch change {
     case .started:
@@ -194,7 +304,7 @@ final class BrowserController {
       save()
     case .titleChanged(let url, let title):
       guard state.committedURL == url,
-        let tab = session.tabs.first(where: { $0.id == id }), tab.title != title
+        let tab = session.tab(id), tab.title != title
       else { return }
       session.update(id, url: url, title: title)
       save()

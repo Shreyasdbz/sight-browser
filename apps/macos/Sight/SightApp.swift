@@ -66,6 +66,19 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
       Button("Move Tab Left") { browser.moveSelected(-1) }
         .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
+      Button("Next Space") { browser.stepSpace(1) }
+        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+        .disabled(!browser.ready || browser.session.spaces.count < 2)
+      Button("Previous Space") { browser.stepSpace(-1) }
+        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+        .disabled(!browser.ready || browser.session.spaces.count < 2)
+      Button("Pin or Unpin Tab", action: browser.toggleSelectedPin)
+        .keyboardShortcut("p", modifiers: [.command, .shift])
+        .disabled(!browser.ready || browser.session.selectedID == nil)
+      Button("Go to Pin Home", action: browser.goToSelectedPinHome)
+        .keyboardShortcut("h", modifiers: [.command, .option])
+        .disabled(
+          !browser.ready || browser.session.selectedID.flatMap(browser.session.tab)?.pin == nil)
       Divider()
       Button("Go Back", action: browser.goBack)
         .keyboardShortcut("[", modifiers: .command)
