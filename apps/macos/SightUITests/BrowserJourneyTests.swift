@@ -41,6 +41,28 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertEqual(handle.frame.midX, initial, accuracy: 1)
   }
 
+  func testPrintCommandOpensAndCancelsTheSystemSheetForTheSelectedPage() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    let url = "http://127.0.0.1:8765/print.html"
+    for isPrivate in [false, true] {
+      if isPrivate { app.typeKey("n", modifierFlags: [.command, .shift]) }
+      visit(url, in: app)
+      assertTab(isPrivate ? "Private tab: Print fixture" : "Print fixture", at: isPrivate ? 1 : 0, in: app)
+      app.typeKey("p", modifierFlags: .command)
+      let sheet = app.sheets.firstMatch
+      XCTAssertTrue(sheet.buttons["Cancel"].waitForExistence(timeout: 10))
+      sheet.buttons["Cancel"].click()
+      XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+      assertAddress(url, in: app)
+    }
+  }
+
   func testPrivateTabIsLabeledAndDoesNotRestore() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
