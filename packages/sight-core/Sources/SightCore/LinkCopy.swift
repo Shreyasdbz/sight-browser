@@ -38,6 +38,6 @@ public enum LinkCopy {
     }
     guard kept.count != fields.count else { return original }
     let queryText = kept.isEmpty ? "" : "?" + kept.joined(separator: "&")
-    return original[..<query] + queryText + original[fragment...]
+    return String(original[..<query]) + queryText + String(original[fragment...])
   }
 }

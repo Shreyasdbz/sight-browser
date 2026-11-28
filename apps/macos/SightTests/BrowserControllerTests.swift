@@ -1359,6 +1359,7 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertEqual(browser.realizedPageCount, 0)
   }
 
+  @MainActor
   func testUncommittedAddressDoesNotStartWebKit() async {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
