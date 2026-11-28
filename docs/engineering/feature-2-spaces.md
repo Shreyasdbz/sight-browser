@@ -1,0 +1,32 @@
+# Feature 2 native verification
+
+Unsigned arm64 Debug build on an Apple M4 Pro virtual machine (`VirtualMac2,1`, 12 cores, 16 GiB), macOS 26.6.2 (25G83), Xcode 27.0 (27A266a). The test build includes `1851c86`, `14da866`, and the sidebar changes in this branch. Interactive runs used isolated profiles and synthetic loopback pages.
+
+| Acceptance criterion | Result |
+| --- | --- |
+| [#17](https://github.com/Shreyasdbz/sight-browser/issues/17) · Space order and independent selections | **Pass.** Created, renamed, and reordered Spaces. Keyboard switching with Cmd-Option-Up/Down returned to each Space’s own selected tab. Moved a tab between Spaces. Portable tests verify stable IDs and valid and invalid moves. |
+| [#17](https://github.com/Shreyasdbz/sight-browser/issues/17) · Pin home and close/undo | **Pass.** Pinned and unpinned, navigated a pin away from home, and returned with Cmd-Shift-H. Cmd-W retained the pin and another tab became selected. Reopening loaded the pin home. The controller test verified the realized-page count decreased by one. Ordinary Cmd-W and Cmd-Shift-T removed and reopened an ordinary tab. |
+| [#18](https://github.com/Shreyasdbz/sight-browser/issues/18) · Feature 1 migration and atomic recovery | **Pass.** First native launch opened the v1 selection in Personal and preserved IDs, order, addresses, and recently closed metadata. The first navigation commit saved v2. In a separate two-Space run, a test-only rename interposer stopped Sight with a complete staged file immediately before replacing the primary. SIGKILL and relaunch preserved the previous primary byte for byte, including pin homes, group links, and both selections. Portable tests cover corrupt and future schemas and private metadata omission. |
+| [#18](https://github.com/Shreyasdbz/sight-browser/issues/18) · Workspace files | **Pass.** Exported with NSSavePanel, mutated the workspace, and imported through NSOpenPanel. Cancel kept the mutated snapshot hash. Replace restored the exact exported JSON, including IDs, ordering, hierarchy, and per-Space selections. An import with a synthetic `file:` tab URL (`14da866`) showed a Workspace File error, skipped replacement confirmation, and kept the active workspace unchanged. |
+| [#19](https://github.com/Shreyasdbz/sight-browser/issues/19) · Sidebar hierarchy and keyboard controls | **Pass.** With macOS Keyboard Navigation enabled and VoiceOver off, used Tab and Space to reach group controls and keyboard menus to create, rename, reorder, and nest groups and move a pin into a group. Moving the selected pin into a collapsed group expanded its ancestors. Cmd-Shift-Left/Right swapped pinned-root and ordinary neighbors and stopped at section boundaries, including a separate nested group (`1851c86`). |
+| [#19](https://github.com/Shreyasdbz/sight-browser/issues/19) · VoiceOver | **Pass.** VoiceOver named the Space switcher, selected and activated pins, announced and toggled group disclosure state, and announced and opened Group Actions and Selected Tab Actions. The action-menu check exercised Control-Option-F3 and menu activation on the final build. |
+| [#20](https://github.com/Shreyasdbz/sight-browser/issues/20) · Visual review and relaunch | **Pass.** Fixed indentation, selected-pin visibility, width lost at each nesting level, and the footer menu announcement. The final sidebar displayed a selected pin three levels deep at the 640-point minimum window width. Clean Cmd-Q and relaunch restored the active Space, both per-Space selections, and all ancestors of the selected nested pin. The primary recording predates the final width and footer-label fixes. Final screenshots cover both fixes. |
+| [#20](https://github.com/Shreyasdbz/sight-browser/issues/20) · Automated regression suite | **Pass locally.** 15 native unit tests, 5 native UI tests, and 20 SightCore tests. SightCore line coverage was 99.75% overall and 99.65% on changed executable lines against `origin/main`. See [PR #21](https://github.com/Shreyasdbz/sight-browser/pull/21/checks) for the Linux and macOS CI results. |
+
+## Five Spaces and 100 tabs
+
+| Measurement | Cold median / max | Warm median / max |
+| --- | ---: | ---: |
+| Launch to enabled address field | 1,486 / 1,568 ms | 351 / 359 ms |
+| Launch to selected fixture heading | 2,849 / 2,927 ms | 1,370 / 1,398 ms |
+| Sight + WebKit physical footprint | 64.3 / 64.3 MiB | 63.2 / 63.4 MiB |
+| Sight physical footprint | 37.6 / 37.8 MiB | 36.4 / 36.5 MiB |
+
+Three cold/warm pairs. For each pair, seed a fresh `SIGHT_TEST_SESSION_PATH` with a v2 archive containing five Spaces of 20 uniquely identified loopback tabs, one nested pin per Space, and the first tab selected in each Space. Purge the macOS disk caches before the cold process launch and relaunch the same profile for the warm sample. Use the accessibility tree to detect the enabled address field and selected page heading. Sample `proc_pid_rusage` physical footprint 10 seconds after observing the heading. Count Sight and newly started WebKit GPU, Networking, and WebContent PIDs. Each launch started one WebContent process and preserved the 100 tab IDs and their order.
+
+## Remaining visual polish
+
+- A resizable sidebar would give long Space, group, and tab names more room. The current sidebar is fixed at 222 points.
+- Arc-style drag-and-drop would make spatial reordering and moves easier to discover. Sight exposes these actions in menus and provides shortcuts for tab moves within a section.
+
+Exact macOS 15.4 and signed distribution were outside this run. The VM figures describe the fixture workspace and leave release budgets on physical Apple silicon open.
