@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Floating Video Fixture</title>
+<h1>Floating Video Fixture</h1>
+<video id="player" aria-label="Test pattern with one audio track" controls playsinline loop preload="auto"
+       width="320" height="180" src="floating-video.mp4"></video>
+<p><button id="play" type="button">Play fixture video</button></p>
+<p><output id="status" aria-live="off"></output></p>
+<script>
+  const player = document.querySelector('#player');
+  const status = document.querySelector('#status');
+  function update() {
+    const audio = Array.from(player.audioTracks ?? []).filter(track => track.enabled).length;
+    status.textContent = [
+      'Players ' + document.querySelectorAll('video, audio').length,
+      'Enabled audio tracks ' + audio,
+      player.paused ? 'Paused' : 'Playing',
+      'Position ' + player.currentTime.toFixed(1) + ' s'
+    ].join(' · ');
+  }
+  for (const event of ['loadedmetadata', 'play', 'pause', 'timeupdate']) player.addEventListener(event, update);
+  document.querySelector('#play').addEventListener('click', () => player.play());
+  update();
+</script>
+<!-- To regenerate the synthetic clip with FFmpeg 7.1 on macOS:
+ffmpeg -f lavfi -i 'testsrc2=size=160x90:rate=8' -f lavfi -i 'sine=frequency=330:sample_rate=24000' -t 16 \
+  -map 0:v -map 1:a -c:v libx264 -threads 1 -pix_fmt yuv420p -profile:v baseline -crf 35 -g 16 \
+  -c:a aac -b:a 24k -af volume=0.15 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact \
+  -movflags +faststart floating-video.mp4
+-->
+</html>

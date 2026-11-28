@@ -39,6 +39,12 @@ Filter by tab or Space, select inactive tabs and choose **Review Selection…**.
 
 Releasing a tab keeps its place in the workspace. Sight holds WebKit history, zoom and the main document’s scroll position in memory for the next visit to that tab. Reloading can discard other page state. Closing the tab or switching profiles discards its snapshot. Before and current host measurements can rise or fall as Sight runs.
 
+## Floating video
+
+With a video visible on the selected web page, choose **Browser → Float Video**, or search for **Picture in Picture** in Cmd+K. Sight moves the current player to a resizable floating window. Its video controls work there. You can switch to another tab or Space while watching. **Return to Tab** brings the source tab forward. Closing just the floating window keeps the currently selected tab in front.
+
+Sight considers loaded, visible videos in the main document and prefers a playing video. Embedded players, pages in Reader, and videos that opt out of picture-in-picture are outside this path. A page with no eligible player stays open and displays an explanation. Closing the source tab, navigating its document, or switching profile or browsing mode dismisses the window. Private tabs use the same generic window title.
+
 ## Reading articles
 
 Choose **Browser → Show Reader**, click the document button beside the address field, or press **Cmd+Shift+R**. The address and origin remain visible. Reader uses the loaded page, retains headings and web links, and displays descriptive image text when available. Find, zoom and print target the reading view. Press the shortcut again or click **Hide Reader** to return to the same page and scroll position. Following a web link opens it in that tab.

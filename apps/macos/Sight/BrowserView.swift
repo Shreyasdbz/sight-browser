@@ -279,13 +279,24 @@ struct BrowserView: View {
       if let error = browser.status.error {
         Text(error).padding(6).accessibilityIdentifier("page-error")
       }
+      if let message = browser.floatingVideoMessage {
+        Text(verbatim: message).padding(6).accessibilityIdentifier("floating-video-unavailable")
+      }
       Divider()
-      if let page = browser.selectedPage {
+      if let source = browser.floatingVideoTabID, source == browser.session.selectedID {
+        ContentUnavailableView {
+          Label("Video is floating", systemImage: "pip")
+        } actions: {
+          Button("Return Video to Tab") { browser.endFloatingVideo(returnToSource: true) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if let page = browser.selectedPage {
         if page.reader.unavailable {
           Text("Reader is unavailable for this page.").font(.callout)
             .accessibilityIdentifier("reader-unavailable")
         }
         PageHost(page: page.displayedView)
+          .id(browser.status.attachmentRevision)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if browser.status.extensionPageUnavailable {
         ContentUnavailableView(
@@ -1193,7 +1204,7 @@ private struct PageHost: NSViewRepresentable {
   func makeNSView(context: Context) -> NSView { NSView() }
 
   func updateNSView(_ container: NSView, context: Context) {
-    guard page.superview !== container else { return }
+    guard page.superview !== container, page.window?.identifier?.rawValue != "floating-video" else { return }
     for sibling in container.subviews { sibling.removeFromSuperview() }
     page.removeFromSuperview()
     page.frame = container.bounds

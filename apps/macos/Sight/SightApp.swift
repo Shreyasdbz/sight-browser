@@ -14,6 +14,7 @@ struct SightApp: App {
         .frame(minWidth: 640, minHeight: 420)
         .focusedSceneValue(\.sightBrowserWindow, true)
         .task { await delegate.browser.start() }
+        .onDisappear { delegate.browser.endFloatingVideo() }
         .onOpenURL { delegate.browser.openExternalLink($0) }
     }
     .defaultSize(width: 1000, height: 680)
@@ -30,6 +31,7 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    browser.endFloatingVideo()
     Task {
       await browser.flush()
       sender.reply(toApplicationShouldTerminate: true)
@@ -157,6 +159,12 @@ private struct BrowserCommands: Commands {
         .disabled(browser.status.committedURL == nil || browser.isPrivateSelection || browser.savingBookmarkImport)
     }
     CommandMenu("Browser") {
+      if browser.floatingVideoTabID != nil {
+        Button("Return Video to Tab") { browser.endFloatingVideo(returnToSource: true) }
+      } else {
+        Button("Float Video", action: browser.requestFloatingVideo)
+          .disabled(browserWindow != true || !browser.canFloatVideo)
+      }
       Button("Manage Tab Memory…") {
         guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
         browser.openMemoryCleanup()
