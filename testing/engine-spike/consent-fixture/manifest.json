@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Sight Install Consent Fixture",
+  "description": "Marks only the disposable loopback pages named by the test.",
+  "version": "1",
+  "permissions": ["scripting", "storage", "tabs"],
+  "host_permissions": ["http://*/*"],
+  "background": {"service_worker": "worker.js"},
+  "options_page": "report.html",
+  "content_scripts": [{
+    "matches": ["http://127.0.0.1/*", "http://localhost/*", "http://*.localhost/*"],
+    "js": ["sites.js", "marker.js"],
+    "run_at": "document_start"
+  }]
+}
