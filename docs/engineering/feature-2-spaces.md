@@ -24,9 +24,14 @@ Unsigned arm64 Debug build on an Apple M4 Pro virtual machine (`VirtualMac2,1`, 
 
 Three cold/warm pairs. For each pair, seed a fresh `SIGHT_TEST_SESSION_PATH` with a v2 archive containing five Spaces of 20 uniquely identified loopback tabs, one nested pin per Space, and the first tab selected in each Space. Purge the macOS disk caches before the cold process launch and relaunch the same profile for the warm sample. Use the accessibility tree to detect the enabled address field and selected page heading. Sample `proc_pid_rusage` physical footprint 10 seconds after observing the heading. Count Sight and newly started WebKit GPU, Networking, and WebContent PIDs. Each launch started one WebContent process and preserved the 100 tab IDs and their order.
 
+## Sidebar sizing
+
+Drag the divider between the workspace and the page, or focus it and press Left or Right to resize in 16-point steps. Double-click the divider to return to 222 points. Sight saves the width as an app preference so switching Spaces or profiles preserves the layout. A narrow window reserves 400 points for browsing and temporarily limits the sidebar. The available range at the 640-point window minimum is 190–231 points. At wider sizes the sidebar can grow to 440 points.
+
+On arm64 macOS 27.2.1 the native splitter exposed its role, label, width in points, and both adjustable actions. Shift+Tab from the address field reached it. At 640 points the effective width was 231. A further accessibility increment at that limit preserved the 430-point preference when the window widened again. Space, group and tab controls fit, including an operable group disclosure. SwiftUI reported the root disclosure’s accessibility frame 12.5 points past the window edge; the visible chevron responded inside the window. This run exercised the macOS accessibility interface without checking spoken VoiceOver output.
+
 ## Remaining visual polish
 
-- A resizable sidebar would give long Space, group, and tab names more room. The current sidebar is fixed at 222 points.
 - Arc-style drag-and-drop would make spatial reordering and moves easier to discover. Sight exposes these actions in menus and provides shortcuts for tab moves within a section.
 
 Exact macOS 15.4 and signed distribution were outside this run. The VM figures describe the fixture workspace and leave release budgets on physical Apple silicon open.
