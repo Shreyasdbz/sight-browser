@@ -26,7 +26,7 @@ The macOS job checks that Xcode and SightCore pin the same packages before using
 
 ## macOS app icon
 
-The three Pixelmator layer exports recombined within one 8-bit channel level of the full 1024-pixel artwork at every pixel. Icon Composer rendered the default, dark and both tinted appearances. The default icon was also inspected at 32 points. [Source and fallback regeneration](release.md#macos-app-icon).
+The three Pixelmator layer exports recombined within one 8-bit channel level of the full 1024-pixel artwork at every pixel. Icon Composer rendered the default, dark and both tinted appearances. The default icon was also inspected at 32 points. On macOS 27.2.1 the built app returned the Sight artwork through NSWorkspace’s file-icon API. The compiled catalog contained Aqua, Dark Aqua and Tintable stacks, and a separate Release build exercising the legacy resource selection packaged the ten-size ICNS with the correct Info.plist key. Actual Xcode 16.4 and macOS 15.4 execution remain open. [Source and fallback regeneration](release.md#macos-app-icon).
 
 ## Feature 1 regression evidence
 

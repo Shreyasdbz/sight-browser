@@ -77,3 +77,10 @@ jobs:
               cat "$RUNNER_TEMP/sight-fixtures.log"
               exit "$status"
             }
+      - name: Verify Xcode 16 app icon packaging
+        shell: bash
+        run: |
+          contents="$RUNNER_TEMP/SightBuild/Build/Products/Debug/Sight.app/Contents"
+          test "$(plutil -extract CFBundleIconFile raw "$contents/Info.plist")" = SightIcon
+          cmp apps/macos/Sight/SightIcon.icns "$contents/Resources/SightIcon.icns"
+          test ! -e "$contents/Resources/SightIcon.icon"
