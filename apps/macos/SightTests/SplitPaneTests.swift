@@ -101,16 +101,21 @@ final class SplitPaneTests: XCTestCase {
         """)
     }
     for (target, id, url, character) in [(rightView, right, rightURL, "r"), (leftView, left, leftURL, "l")] {
-      let center = NSPoint(x: target.bounds.midX, y: target.bounds.midY)
-      let point = target.convert(center, to: nil)
-      try await waitFor {
-        guard window.isKeyWindow, target.window === window, let content = window.contentView,
-              let parent = content.superview, let hit = content.hitTest(parent.convert(point, from: nil)),
-              hit.isDescendant(of: target) else { return false }
-        return try await target.evaluateJavaScript(
+      window.makeKeyAndOrderFront(nil)
+      var inputAtCenter = false
+      var hitTarget = false
+      try await waitFor("Preparing \(character) input: key \(window.isKeyWindow), attached "
+                        + "\(target.window === window), native hit \(hitTarget), input at center \(inputAtCenter)") {
+        inputAtCenter = try await target.evaluateJavaScript(
           "document.elementFromPoint(innerWidth / 2, innerHeight / 2) === splitFixture") as? Bool == true
+        let center = NSPoint(x: target.bounds.midX, y: target.bounds.midY)
+        let point = target.convert(center, to: nil)
+        guard let content = window.contentView, let parent = content.superview else { return false }
+        hitTarget = content.hitTest(parent.convert(point, from: nil))?.isDescendant(of: target) == true
+        guard inputAtCenter, window.isKeyWindow, target.window === window, hitTarget else { return false }
+        try postClick(at: point, window: window)
+        return true
       }
-      try postClick(at: point, window: window)
       try await waitFor("Trusted click in \(character) pane, key window \(window.isKeyWindow), "
                         + "selected \(browser.session.selectedID == id)") {
         let clicked = try await target.evaluateJavaScript(
