@@ -8,6 +8,66 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testAddressCompletionWaitsForCommitAndStaysOutOfPrivateTabs() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let token = UUID().uuidString
+    let url = "http://127.0.0.1:8765/address-candidate?\(token)"
+    let counter = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/address-visited?\(token)"))
+    let seed = """
+      {"version":1,"library":{"history":[{"url":"\(url)","title":"Local candidate"}],"bookmarks":[]}}
+      """
+    try Data(seed.utf8).write(to: directory.appendingPathComponent("library.json"))
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+    let field = app.textFields["address"]
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.click()
+    field.typeText("127.0.0.1:8765/address-ca")
+    let suggestion = app.buttons["address-suggestion"].firstMatch
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+    field.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(suggestion.waitForNonExistence(timeout: 5))
+    field.typeText("n")
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+    field.typeKey(.downArrow, modifierFlags: [])
+    XCTAssertEqual(try String(contentsOf: counter, encoding: .utf8), "no")
+    field.typeKey(.return, modifierFlags: [])
+    assertAddress(url, in: app)
+    assertTab("Address candidate", at: 0, in: app)
+    XCTAssertEqual(try String(contentsOf: counter, encoding: .utf8), "yes")
+    app.typeKey("t", modifierFlags: .command)
+    field.click()
+    field.typeText("Address cand")
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+    suggestion.click()
+    assertAddress(url, in: app)
+    app.typeKey("n", modifierFlags: [.command, .shift])
+    let privateBadge = app.descendants(matching: .any)["private-browsing"]
+    XCTAssertTrue(privateBadge.waitForExistence(timeout: 5))
+    field.click()
+    field.typeText("Address cand")
+    XCTAssertFalse(suggestion.exists)
+
+    app.descendants(matching: .any)["profile-switcher"].firstMatch.click()
+    app.menuItems["New Profile…"].click()
+    let prompt = app.sheets.firstMatch
+    prompt.textFields["Name"].typeText("Other")
+    prompt.buttons["Create Profile"].click()
+    let other = app.descendants(matching: .any)["profile-switcher"].firstMatch
+    XCTAssertTrue(privateBadge.waitForNonExistence(timeout: 8))
+    other.click()
+    XCTAssertTrue(app.menuItems["Other"].exists)
+    app.typeKey(.escape, modifierFlags: [])
+    field.click()
+    field.typeText("Address cand")
+    XCTAssertFalse(suggestion.exists)
+  }
+
   func testSidebarResizesWithPointerAndKeyboardAndRestores() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -9,6 +9,8 @@ import WebKit
 struct BrowserView: View {
   @Bindable var browser: BrowserController
   @FocusState private var addressFocused: Bool
+  @State private var suggestingAddresses = false
+  @State private var highlightedAddress: URL?
   @FocusState private var findFocused: Bool
   @State private var showFind = false
   @State private var findText = ""
@@ -74,8 +76,14 @@ struct BrowserView: View {
       showFind = true
       findFocused = true
     }
-    .onChange(of: browser.session.selectedID) { closeFind() }
-    .onChange(of: addressFocused) { browser.addressIsFocused = addressFocused }
+    .onChange(of: browser.session.selectedID) {
+      closeFind()
+      dismissAddressSuggestions()
+    }
+    .onChange(of: addressFocused) {
+      browser.addressIsFocused = addressFocused
+      if !addressFocused { dismissAddressSuggestions() }
+    }
     .sheet(item: $browser.libraryPanel) { panel in
       libraryView(panel)
     }
@@ -84,7 +92,10 @@ struct BrowserView: View {
         ExtensionManagementView(browser: browser, extensions: extensions)
       }
     }
-    .onChange(of: browser.profile.id) { showExtensions = false }
+    .onChange(of: browser.profile.id) {
+      showExtensions = false
+      dismissAddressSuggestions()
+    }
     .onChange(of: browser.isPrivateSelection) {
       if browser.isPrivateSelection { showExtensions = false }
     }
@@ -117,6 +128,7 @@ struct BrowserView: View {
   private var browserContent: some View {
     VStack(spacing: 0) {
       navigationBar
+      if !addressMatches.isEmpty { addressMatchList }
       if showFind { findBar }
       if let warning = browser.sessionWarning {
         Text(warning).padding(6).accessibilityIdentifier("session-warning")
@@ -514,6 +526,62 @@ struct BrowserView: View {
     }
   }
 
+  private var addressMatches: [BrowsingLibrary.Page] {
+    guard addressFocused, suggestingAddresses else { return [] }
+    return browser.addressSuggestions
+  }
+
+  private var addressMatchList: some View {
+    VStack(alignment: .leading, spacing: 1) {
+      ForEach(addressMatches) { page in
+        Button { commitAddress(page.url) } label: {
+          HStack {
+            if let title = page.title, !title.isEmpty {
+              Text(title).lineLimit(1)
+            }
+            Text(page.url.absoluteString).lineLimit(1).truncationMode(.middle)
+              .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 8).padding(.vertical, 3)
+          .background(highlightedAddress == page.url ? Color.accentColor.opacity(0.2) : .clear)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(highlightedAddress == page.url ? .isSelected : [])
+        .accessibilityIdentifier("address-suggestion")
+      }
+    }
+    .padding(.horizontal, 6).padding(.bottom, 4)
+  }
+
+  private func stepAddressSuggestion(_ direction: Int) {
+    let matches = addressMatches
+    guard !matches.isEmpty else { return }
+    if let index = matches.firstIndex(where: { $0.url == highlightedAddress }) {
+      highlightedAddress = matches[min(max(index + direction, 0), matches.count - 1)].url
+    } else {
+      highlightedAddress = direction > 0 ? matches.first?.url : matches.last?.url
+    }
+    if NSWorkspace.shared.isVoiceOverEnabled, let url = highlightedAddress, let window = NSApp.keyWindow {
+      NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+        .announcement: url.absoluteString,
+        .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+      ])
+    }
+  }
+
+  private func dismissAddressSuggestions() {
+    suggestingAddresses = false
+    highlightedAddress = nil
+  }
+
+  private func commitAddress(_ destination: URL?) {
+    dismissAddressSuggestions()
+    let submitted = destination.map(browser.submitAddressSuggestion) ?? browser.submitAddress()
+    if submitted { addressFocused = false }
+  }
+
   private var navigationBar: some View {
     VStack(alignment: .leading, spacing: 3) {
       HStack(spacing: 6) {
@@ -531,15 +599,33 @@ struct BrowserView: View {
         } else {
           control("Reload", image: "arrow.clockwise", id: "reload", action: browser.reload)
         }
-        TextField("Address or search", text: $browser.addressText)
+        TextField("Address or search", text: Binding(
+          get: { browser.addressText },
+          set: {
+            browser.addressText = $0
+            highlightedAddress = nil
+            suggestingAddresses = true
+          }))
           .focused($addressFocused)
           .accessibilityIdentifier("address")
           .disabled(!browser.ready)
-          .onSubmit {
-            if browser.submitAddress() {
-              addressFocused = false
+          .background {
+            if !addressMatches.isEmpty {
+              AddressSuggestionKeys { key in
+                switch key {
+                case .next: stepAddressSuggestion(1)
+                case .previous: stepAddressSuggestion(-1)
+                case .dismiss: dismissAddressSuggestions()
+                case .accept:
+                  guard let highlightedAddress else { return false }
+                  commitAddress(highlightedAddress)
+                }
+                return true
+              }
+              .accessibilityHidden(true)
             }
           }
+          .onSubmit { commitAddress(highlightedAddress) }
         control("Close Tab", image: "xmark.square", id: "close-tab", action: browser.closeSelected)
           .disabled(!browser.ready)
         control("Downloads", image: "arrow.down.circle", id: "downloads") { showDownloads.toggle() }
