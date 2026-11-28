@@ -16,3 +16,9 @@
 - Local app state, export, and optional service shutdown must be tested independently. Website and sync may be fully deployed to Railway; the native app is installed on the user’s Mac, not hosted there.
 
 **Current state:** The maintainer confirmed the account token works for Railway project listing. There is no Sight infrastructure or approved deployment. Confirm the target workspace and billing policy before creating resources.
+
+## macOS app icon
+
+Open [SightIcon.icon](../../apps/macos/Sight/SightIcon.icon) in Apple Icon Composer to edit the shipping artwork. The three transparent layers come from the director’s `SightLogo.pxd`. They retain the original 1024-point composition and combine over a pearl background in the default appearance and an ink background in dark mode. Icon Composer supplies the tinted appearances.
+
+After changing the Composer document, run `tools/render-macos-icon` on a Mac with Icon Composer in the selected Xcode. Commit the regenerated `SightIcon.icns` with the document so builds using the macOS 15 SDK receive the updated icon.
