@@ -158,10 +158,17 @@ final class BrowserJourneyTests: XCTestCase {
 
     let siblingRow = app.buttons["tab-1"]
     XCTAssertTrue(siblingRow.exists)
-    parentLabel.click()
+    let disclosure = parentLabel.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: 5, dy: parentActions.frame.midY - parentLabel.frame.minY))
+    disclosure.click()
     let hidden = XCTNSPredicateExpectation(
-      predicate: NSPredicate(format: "exists == false"), object: siblingRow)
-    XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
+      predicate: NSPredicate { _, _ in
+        !siblingRow.exists
+      }, object: nil)
+    guard XCTWaiter.wait(for: [hidden], timeout: 5) == .completed else {
+      XCTFail("Collapsing the parent did not hide the sibling row: \(parentLabel.debugDescription)")
+      return
+    }
     assertAddress(first, in: app)
     app.typeKey(.rightArrow, modifierFlags: [.command, .option])
     assertAddress(second, in: app)
