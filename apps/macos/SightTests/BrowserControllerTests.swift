@@ -85,37 +85,38 @@ final class BrowserControllerTests: XCTestCase {
     await browser.start()
     browser.openPrivateTab()
     let authPage = "http://127.0.0.1:8765/download-auth"
-    let fixture = "http://127.0.0.1:8765/fixture-download"
     browser.addressText = authPage
     XCTAssertTrue(browser.submitAddress())
     let loggedIn = await waitUntil { browser.status.committedURL?.absoluteString == authPage }
     XCTAssertTrue(loggedIn)
+    let webView = try XCTUnwrap(browser.selectedPage?.webView)
 
-    browser.addressText = fixture
-    XCTAssertTrue(browser.submitAddress())
+    _ = try await webView.evaluateJavaScript("document.querySelector('a').click()")
     let saved = await waitUntil { downloads.items.first?.state == .completed }
     XCTAssertTrue(saved)
     XCTAssertEqual(try Data(contentsOf: newFile), Data("Sight synthetic download\n".utf8))
     XCTAssertEqual(browser.status.committedURL?.absoluteString, authPage)
     XCTAssertFalse(browser.status.isLoading)
+    XCTAssertNil(browser.status.error)
 
-    browser.addressText = fixture
-    XCTAssertTrue(browser.submitAddress())
+    _ = try await webView.evaluateJavaScript("document.querySelector('a').click()")
     let protected = await waitUntil { downloads.items.first?.state == .failed }
     XCTAssertTrue(protected)
     XCTAssertEqual(try Data(contentsOf: newFile), Data("Sight synthetic download\n".utf8))
+    XCTAssertNil(browser.status.error)
+    XCTAssertFalse(browser.status.isLoading)
 
     destination = nil
-    browser.addressText = fixture
-    XCTAssertTrue(browser.submitAddress())
+    _ = try await webView.evaluateJavaScript("document.querySelector('a').click()")
     let cancelled = await waitUntil { downloads.items.first?.state == .cancelled }
     XCTAssertTrue(cancelled)
+    XCTAssertNil(browser.status.error)
 
     destination = directory.appendingPathComponent("missing/new.txt")
-    browser.addressText = fixture
-    XCTAssertTrue(browser.submitAddress())
+    _ = try await webView.evaluateJavaScript("document.querySelector('a').click()")
     let failed = await waitUntil { downloads.items.first?.state == .failed }
     XCTAssertTrue(failed)
+    XCTAssertNil(browser.status.error)
     XCTAssertEqual(proposals, Array(repeating: "fixture.txt", count: 4))
     XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(destination).path))
     browser.closeSelected()

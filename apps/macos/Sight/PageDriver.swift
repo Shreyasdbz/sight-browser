@@ -362,7 +362,11 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     } else {
       return
     }
-    if (error as NSError).code != NSURLErrorCancelled {
+    let failure = error as NSError
+    // WebKit can interrupt the provisional frame before handing off an attachment
+    // to WKDownload. The policy interruption does not indicate a failed page load.
+    let interruptedByPolicy = failure.domain == "WebKitErrorDomain" && failure.code == 102
+    if failure.code != NSURLErrorCancelled && !interruptedByPolicy {
       retryTarget = retryDestination(for: error, attempt: attempt)
       publishFailure()
     }
