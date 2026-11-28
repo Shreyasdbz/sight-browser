@@ -93,11 +93,12 @@ final class BrowserJourneyTests: XCTestCase {
     let newSpace = app.buttons["new-space"]
     XCTAssertTrue(newSpace.waitForExistence(timeout: 5))
     newSpace.click()
-    let nameField = app.textFields["Name"]
+    let prompt = app.windows.firstMatch.sheets.firstMatch
+    let nameField = prompt.textFields["Name"]
     XCTAssertTrue(nameField.waitForExistence(timeout: 5))
     nameField.click()
     nameField.typeText("Research")
-    app.buttons["Save"].click()
+    prompt.buttons["Create Space"].click()
     let research = first + "?space=research"
     visit(research, in: app)
     assertTab("First Fixture", at: 0, in: app)

@@ -30,6 +30,14 @@ struct BrowserView: View {
       case .renameGroup: "Rename Pinned Group"
       }
     }
+
+    var confirmation: String {
+      switch self {
+      case .newSpace: "Create Space"
+      case .newGroup: "Create Group"
+      case .renameSpace, .renameGroup: "Rename"
+      }
+    }
   }
 
   var body: some View {
@@ -47,7 +55,8 @@ struct BrowserView: View {
     .alert(naming?.title ?? "Name", isPresented: $showNamePrompt) {
       TextField("Name", text: $name)
       Button("Cancel", role: .cancel) {}
-      Button("Save", action: saveName)
+      Button(naming?.confirmation ?? "Save Name", action: saveName)
+        .keyboardShortcut(.defaultAction)
     }
     .alert("Replace this workspace?", isPresented: $showImportConfirmation) {
       Button("Cancel", role: .cancel) { pendingImport = nil }
