@@ -1,0 +1,12 @@
+# Sight project docs
+
+Use this directory for decisions, contracts, research, and release criteria. Use the [GitHub Project](https://github.com/users/Shreyasdbz/projects/9) for ownership, priority, dependencies and progress. Link a board issue to the exact section it implements rather than copying the plan into it.
+
+| Area | Documents |
+| --- | --- |
+| Research | [Landscape and clone failures](research/landscape.md) · [Search source study](research/search.md) · [Platform feasibility](research/platform.md) |
+| Product | [Vision, feature map and SWOT](product/vision.md) · [Core-out roadmap and board seed](product/roadmap.md) |
+| Architecture | [System and repository boundaries](architecture/overview.md) · [Architecture decisions](adr/README.md) |
+| Engineering | [Code and documentation](engineering/standards.md) · [Tests, evaluation and CI](engineering/quality.md) · [Distribution and Railway release](engineering/release.md) |
+
+This is the project foundation; ADRs distinguish accepted decisions from open proposals. Measurements, platform capabilities and release readiness must be validated before they are advertised.
