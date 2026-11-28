@@ -68,7 +68,7 @@ The macOS job checks that Xcode and SightCore pin the same packages before using
 
 ## Page printing
 
-Cmd+P opens the system print sheet for the current committed page. On arm64 macOS 27.2.1, a fixture with a CSS page break produced two PDF pages in both a regular and a private tab. PDFKit checked the selected document’s heading and text on both pages. The keyboard UI journey opened and cancelled the system sheet in each tab. The private job uses a generic title and the private fixture stayed out of Sight history. Physical printer output and macOS 15.4 are outside this run.
+Cmd+P opens the system print sheet for the current committed page. On arm64 macOS 27.2.1, a fixture with a CSS page break produced two PDF pages in both a regular and a private tab. PDFKit checked the selected document’s heading and text on both pages. The keyboard UI journey opened and cancelled the system sheet in each tab. A separate native Save as PDF run wrote a 20,321-byte, two-page document. PDFKit found the expected heading and body on each page. Cancelling a second save after entering a different filename left that destination absent. The private job uses a generic title and the private fixture stayed out of Sight history. Physical printer output and macOS 15.4 are outside this run.
 
 ## Optional engine qualification
 
