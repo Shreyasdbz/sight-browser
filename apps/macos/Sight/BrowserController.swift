@@ -14,6 +14,13 @@ final class BrowserController {
     let name: String
   }
 
+  enum LibraryPanel: String, Identifiable {
+    case history = "History"
+    case bookmarks = "Bookmarks"
+
+    var id: Self { self }
+  }
+
   struct PageState {
     var committedURL: URL?
     var isLoading = false
@@ -26,10 +33,15 @@ final class BrowserController {
   private let profileDefaults: UserDefaults
   private let defaultStore: SessionStore
   private var store: SessionStore
+  private var libraryStore: BrowsingLibraryStore
   private let saveOverride: ((BrowserSession) async throws -> Void)?
   private var regularDataStore: WKWebsiteDataStore = .default()
   private(set) var profiles: [Profile]
   private(set) var profile = Profile(id: nil, name: "Default")
+  private(set) var library = BrowsingLibrary()
+  private(set) var libraryWarning: String?
+  var libraryPanel: LibraryPanel?
+  private(set) var findRequest = 0
   private(set) var session = BrowserSession()
   private(set) var ready = false
   private(set) var sessionWarning: String?
@@ -38,6 +50,7 @@ final class BrowserController {
   var addressIsFocused = false
   private var allowsWrites = true
   private var pendingWrite: Task<Void, Never>?
+  private var pendingLibraryWrite: Task<Void, Never>?
   private var pages: [UUID: PageDriver] = [:]
   private var pageState: [UUID: PageState] = [:]
   private var privateDataStore: WKWebsiteDataStore?
@@ -54,6 +67,7 @@ final class BrowserController {
     let defaultStore = store ?? SessionStore(directory: directory)
     self.defaultStore = defaultStore
     self.store = defaultStore
+    libraryStore = BrowsingLibraryStore(directory: directory)
     saveOverride = saveSession
     let saved =
       defaults.data(forKey: "local-profiles").flatMap {
@@ -94,11 +108,15 @@ final class BrowserController {
     ready = false
     await flush()
     pendingWrite = nil
+    pendingLibraryWrite = nil
     pages.removeAll()
     pageState.removeAll()
     privateDataStore = nil
     session = BrowserSession()
     sessionWarning = nil
+    library = BrowsingLibrary()
+    libraryWarning = nil
+    libraryPanel = nil
     allowsWrites = true
     profile = target
     if let id {
@@ -106,9 +124,11 @@ final class BrowserController {
       let directory = sessionDirectory.appendingPathComponent("Profiles", isDirectory: true)
         .appendingPathComponent(id.uuidString, isDirectory: true)
       store = SessionStore(directory: directory)
+      libraryStore = BrowsingLibraryStore(directory: directory)
     } else {
       regularDataStore = .default()
       store = defaultStore
+      libraryStore = BrowsingLibraryStore(directory: sessionDirectory)
     }
     await start()
   }
@@ -132,6 +152,11 @@ final class BrowserController {
       allowsWrites = false
       sessionWarning =
         "Sight could not read the saved session. The original files will not be changed."
+    }
+    do {
+      library = try await libraryStore.load()
+    } catch {
+      libraryWarning = "Sight could not read the browsing library. Its file will not be changed."
     }
     if session.spaces.count == 1, session.tabs.isEmpty { session.open() }
     ready = true
@@ -336,11 +361,69 @@ final class BrowserController {
     if let id = session.selectedID { pageState[id, default: PageState()].isLoading = false }
   }
 
+  func showLibrary(_ panel: LibraryPanel) {
+    guard ready, !isPrivateSelection else { return }
+    libraryPanel = panel
+  }
+
+  func bookmarkSelected() {
+    guard ready, let tab = session.selectedID.flatMap(session.tab), !tab.isPrivate,
+      let url = status.committedURL
+    else { return }
+    library.bookmark(url, title: tab.title, isPrivate: false)
+    saveLibrary()
+  }
+
+  func openLibraryPage(_ entry: BrowsingLibrary.Page) {
+    guard ready, !isPrivateSelection else { return }
+    libraryPanel = nil
+    let tab = session.open()
+    realize(tab).open(entry.url)
+    revealSelection()
+    save()
+  }
+
+  func removeLibraryPage(_ entry: BrowsingLibrary.Page, from panel: LibraryPanel) {
+    guard ready, !isPrivateSelection else { return }
+    switch panel {
+    case .history: library.removeVisit(entry.url)
+    case .bookmarks: library.removeBookmark(entry.url)
+    }
+    saveLibrary()
+  }
+
+  func requestFind() {
+    if selectedPage != nil { findRequest += 1 }
+  }
+
+  func find(_ text: String, backwards: Bool) async -> Bool {
+    guard !text.isEmpty, let page = selectedPage else { return false }
+    let configuration = WKFindConfiguration()
+    configuration.backwards = backwards
+    configuration.wraps = true
+    let matched = await withCheckedContinuation { continuation in
+      page.webView.find(text, configuration: configuration) { result in
+        continuation.resume(returning: result.matchFound)
+      }
+    }
+    return page === selectedPage && matched
+  }
+
+  func zoom(by change: Double) {
+    guard let view = selectedPage?.webView else { return }
+    view.pageZoom = min(3, max(0.5, view.pageZoom + change))
+  }
+
+  func resetZoom() { selectedPage?.webView.pageZoom = 1 }
+
   /// Drains the save queue, including snapshots submitted while waiting on a write.
   func flush() async {
-    while let write = pendingWrite {
-      await write.value
-      if pendingWrite == write { return }
+    while true {
+      let workspace = pendingWrite
+      let library = pendingLibraryWrite
+      await workspace?.value
+      await library?.value
+      if pendingWrite == workspace && pendingLibraryWrite == library { return }
     }
   }
 
@@ -384,13 +467,26 @@ final class BrowserController {
       if case .finished = change { state.isLoading = false }
       session.update(id, url: url, title: title)
       if session.selectedID == id, !addressIsFocused { addressText = url.absoluteString }
-      if !tab.isPrivate { save() }
+      if !tab.isPrivate {
+        save()
+        switch change {
+        case .committed, .sameDocument:
+          library.visit(url, title: title, isPrivate: false)
+          saveLibrary()
+        case .finished:
+          updateVisitTitle(title, url: url)
+        default: break
+        }
+      }
     case .titleChanged(let url, let title):
       guard state.committedURL == url,
         tab.title != title
       else { return }
       session.update(id, url: url, title: title)
-      if !tab.isPrivate { save() }
+      if !tab.isPrivate {
+        save()
+        updateVisitTitle(title, url: url)
+      }
       return
     case .failed(let message):
       state.isLoading = false
@@ -420,6 +516,27 @@ final class BrowserController {
           "Sight could not save this session. Your previous snapshot was preserved."
       }
     }
+  }
+
+  private func saveLibrary() {
+    guard libraryWarning == nil else { return }
+    let snapshot = library
+    let store = libraryStore
+    let previous = pendingLibraryWrite
+    pendingLibraryWrite = Task { [weak self] in
+      await previous?.value
+      do {
+        try await store.save(snapshot)
+      } catch {
+        self?.libraryWarning = "Sight could not save changes to the browsing library."
+      }
+    }
+  }
+
+  private func updateVisitTitle(_ title: String?, url: URL) {
+    let previous = library
+    library.updateVisitTitle(title, for: url)
+    if library != previous { saveLibrary() }
   }
 
   private func writeSession(_ snapshot: BrowserSession) async throws {

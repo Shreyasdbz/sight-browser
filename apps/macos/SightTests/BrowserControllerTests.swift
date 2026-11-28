@@ -8,6 +8,37 @@ import XCTest
 
 final class BrowserControllerTests: XCTestCase {
   @MainActor
+  func testLibraryRecordsRegularVisitsOnlyAndWebKitFindAndZoomWork() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    browser.addressText = "http://127.0.0.1:8765/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.library.history.first?.title == "First Fixture" }
+    XCTAssertTrue(loaded)
+    let found = await browser.find("First fixture page", backwards: false)
+    let missing = await browser.find("not on this page", backwards: true)
+    XCTAssertTrue(found)
+    XCTAssertFalse(missing)
+    browser.zoom(by: 0.2)
+    XCTAssertEqual(try XCTUnwrap(browser.selectedPage?.webView.pageZoom), 1.2, accuracy: 0.001)
+    browser.resetZoom()
+    XCTAssertEqual(browser.selectedPage?.webView.pageZoom, 1)
+    browser.bookmarkSelected()
+    browser.openPrivateTab()
+    browser.addressText = "http://127.0.0.1:8765/second.html"
+    XCTAssertTrue(browser.submitAddress())
+    let privateLoaded = await waitUntil { browser.status.committedURL?.path == "/second.html" }
+    XCTAssertTrue(privateLoaded)
+    browser.bookmarkSelected()
+    await browser.flush()
+    let stored = try await BrowsingLibraryStore(directory: directory).load()
+    XCTAssertEqual(stored.history.map { $0.url.path }, ["/index.html"])
+    XCTAssertEqual(stored.bookmarks.map { $0.url.path }, ["/index.html"])
+  }
+
+  @MainActor
   func testProfileAndPrivateStoresIsolateCookiesAndWorkspaces() async throws {
     let directory = temporaryDirectory()
     let suite = "Sight.Tests.\(UUID())"
@@ -480,7 +511,7 @@ final class BrowserControllerTests: XCTestCase {
     let untrusted = try XCTUnwrap(URL(string: "https://127.0.0.1:8766/index.html"))
     var finished = false
     var failures = 0
-    let page = PageDriver { change in
+    let page = PageDriver(dataStore: .nonPersistent()) { change in
       if case .finished = change { finished = true }
       if case .failed = change { failures += 1 }
     }

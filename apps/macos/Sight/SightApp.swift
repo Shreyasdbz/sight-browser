@@ -56,6 +56,20 @@ private struct BrowserCommands: Commands {
       Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
         .keyboardShortcut("w", modifiers: [.command, .shift])
     }
+    CommandGroup(after: .textEditing) {
+      Button("Find in Page", action: browser.requestFind)
+        .keyboardShortcut("f", modifiers: .command)
+        .disabled(browser.selectedPage == nil)
+    }
+    CommandMenu("Library") {
+      Button("History") { browser.showLibrary(.history) }
+        .keyboardShortcut("y", modifiers: .command)
+      Button("Bookmarks") { browser.showLibrary(.bookmarks) }
+        .keyboardShortcut("b", modifiers: [.command, .shift])
+      Button("Add Bookmark", action: browser.bookmarkSelected)
+        .keyboardShortcut("d", modifiers: .command)
+        .disabled(browser.status.committedURL == nil || browser.isPrivateSelection)
+    }
     CommandMenu("Browser") {
       Button("Focus Address", action: browser.focusAddress)
         .keyboardShortcut("l", modifiers: .command)
@@ -93,6 +107,13 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut("r", modifiers: .command)
       Button("Stop Loading", action: browser.stop)
         .keyboardShortcut(".", modifiers: .command)
+      Divider()
+      Button("Zoom In") { browser.zoom(by: 0.1) }
+        .keyboardShortcut("=", modifiers: .command)
+      Button("Zoom Out") { browser.zoom(by: -0.1) }
+        .keyboardShortcut("-", modifiers: .command)
+      Button("Actual Size", action: browser.resetZoom)
+        .keyboardShortcut("0", modifiers: .command)
     }
   }
 }

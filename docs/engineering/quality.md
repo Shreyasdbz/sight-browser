@@ -39,3 +39,4 @@ This policy applies as each feature lands. For each change test the nearest publ
 ## Feature 3 regression evidence
 
 - Profile and private-store tests cover WebKit cookie isolation, resetting the ephemeral store when the last private tab closes, and case-specific workspace restore. The private-tab UI journey checks the visible mode indicator and regular-only restore. SightCore tests exclude private tabs from undo, snapshots, and export.
+- The regular-profile browsing library has portable tests for ordering, removal, history bounds and corrupt-file preservation. Native tests use the fixture page to check history and explicit bookmarks, private exclusion, WebKit find results, and zoom/reset.

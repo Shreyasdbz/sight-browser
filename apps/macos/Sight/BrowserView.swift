@@ -9,6 +9,11 @@ import WebKit
 struct BrowserView: View {
   @Bindable var browser: BrowserController
   @FocusState private var addressFocused: Bool
+  @FocusState private var findFocused: Bool
+  @State private var showFind = false
+  @State private var findText = ""
+  @State private var findFeedback: String?
+  @State private var findTask: Task<Void, Never>?
   @State private var naming: NameAction?
   @State private var name = ""
   @State private var showNamePrompt = false
@@ -60,7 +65,15 @@ struct BrowserView: View {
       if browser.ready && browser.selectedPage == nil { addressFocused = true }
     }
     .onChange(of: browser.focusRequest) { addressFocused = true }
+    .onChange(of: browser.findRequest) {
+      showFind = true
+      findFocused = true
+    }
+    .onChange(of: browser.session.selectedID) { closeFind() }
     .onChange(of: addressFocused) { browser.addressIsFocused = addressFocused }
+    .sheet(item: $browser.libraryPanel) { panel in
+      libraryView(panel)
+    }
     .alert(naming?.title ?? "Name", isPresented: $showNamePrompt) {
       TextField("Name", text: $name)
       Button("Cancel", role: .cancel) {}
@@ -90,6 +103,7 @@ struct BrowserView: View {
   private var browserContent: some View {
     VStack(spacing: 0) {
       navigationBar
+      if showFind { findBar }
       if let warning = browser.sessionWarning {
         Text(warning).padding(6).accessibilityIdentifier("session-warning")
       }
@@ -108,6 +122,76 @@ struct BrowserView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
+  }
+
+  private var findBar: some View {
+    HStack {
+      TextField("Find in Page", text: $findText)
+        .focused($findFocused)
+        .accessibilityIdentifier("find-in-page")
+        .onSubmit { searchPage(backwards: false) }
+        .onChange(of: findText) {
+          findTask?.cancel()
+          findFeedback = nil
+        }
+        .onExitCommand(perform: closeFind)
+      control("Previous Match", image: "chevron.up", id: "find-previous") {
+        searchPage(backwards: true)
+      }
+      control("Next Match", image: "chevron.down", id: "find-next") {
+        searchPage(backwards: false)
+      }
+      control("Close Find", image: "xmark", id: "close-find", action: closeFind)
+      if let findFeedback { Text(findFeedback).accessibilityIdentifier("find-result") }
+    }
+    .padding(6)
+  }
+
+  private func searchPage(backwards: Bool) {
+    findTask?.cancel()
+    guard !findText.isEmpty else { return }
+    let text = findText
+    findTask = Task {
+      let found = await browser.find(text, backwards: backwards)
+      guard !Task.isCancelled else { return }
+      findFeedback = found ? "Match found" : "No matches"
+    }
+  }
+
+  private func closeFind() {
+    findTask?.cancel()
+    showFind = false
+    findText = ""
+    findFeedback = nil
+  }
+
+  private func libraryView(_ panel: BrowserController.LibraryPanel) -> some View {
+    let entries = panel == .history ? browser.library.history : browser.library.bookmarks
+    return VStack(alignment: .leading) {
+      Text(panel.rawValue).font(.headline)
+      if let warning = browser.libraryWarning { Text(warning) }
+      if entries.isEmpty { Text("No \(panel.rawValue.lowercased()) entries.") }
+      List(entries) { page in
+        HStack {
+          Button {
+            browser.openLibraryPage(page)
+          } label: {
+            VStack(alignment: .leading) {
+              Text(page.title ?? page.url.host ?? "Page")
+              Text(page.url.absoluteString).font(.caption).foregroundStyle(.secondary)
+            }
+          }
+          .buttonStyle(.plain)
+          Spacer()
+          Button("Remove") { browser.removeLibraryPage(page, from: panel) }
+            .accessibilityLabel("Remove \(page.title ?? page.url.absoluteString)")
+        }
+      }
+      Button("Done") { browser.libraryPanel = nil }
+        .keyboardShortcut(.cancelAction)
+    }
+    .padding()
+    .frame(minWidth: 450, minHeight: 300)
   }
 
   private var sidebar: some View {
