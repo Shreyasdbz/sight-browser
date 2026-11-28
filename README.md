@@ -7,7 +7,7 @@ Sight is an early-stage open-source browser project for macOS. The goal is a qui
 - **Bring your extensions.** Installing supported Chrome Web Store extensions directly from Sight is a release requirement, not a claim of full Chromium API parity.
 - **Stay in control.** Sync and AI are optional. Browser control is local and permissioned.
 
-**Status:** Planning only. The desktop target is macOS 15.4+ on Apple silicon. There is no browser build, installer, hosted sync service, or deployed Railway project yet. The desktop shell belongs in `apps/macos`; `apps/ios` is reserved and `packages/sight-core` will hold the portable Swift core. Optional iCloud sync comes before hosted sync and the marketing site.
+**Status:** The first desktop development slice targets macOS 15.4+ on Apple silicon. It provides local navigation, keyboard tabs and session restore. There is no public installer, hosted sync service or deployed Railway project yet. See the [desktop test and profiling guide](docs/engineering/feature-1-session.md) for verification commands. `apps/ios` remains reserved; optional iCloud sync comes before hosted sync and the marketing site.
 
 All independently deployable products live under `apps/`. The [repository layout](docs/architecture/overview.md#repository-layout) reserves `apps/web-site` for the marketing site and `apps/service-sync` for the sync backend.
 

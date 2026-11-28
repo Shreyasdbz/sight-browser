@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: MPL-2.0
+import AppKit
+import SwiftUI
+
+/// The desktop entry point owns one restorable browser window.
+@main
+@MainActor
+struct SightApp: App {
+  @NSApplicationDelegateAdaptor(SightDelegate.self) private var delegate
+
+  var body: some Scene {
+    Window("Sight", id: "sight-browser") {
+      BrowserView(browser: delegate.browser)
+        .frame(minWidth: 640, minHeight: 420)
+        .task { await delegate.browser.start() }
+    }
+    .defaultSize(width: 1000, height: 680)
+    .commands { BrowserCommands(browser: delegate.browser) }
+  }
+}
+
+@MainActor
+final class SightDelegate: NSObject, NSApplicationDelegate {
+  let browser = BrowserController()
+
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    Task {
+      await browser.flush()
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+}
+
+@MainActor
+private struct BrowserCommands: Commands {
+  let browser: BrowserController
+
+  var body: some Commands {
+    CommandGroup(replacing: .newItem) {
+      Button("New Tab", action: browser.openTab)
+        .keyboardShortcut("t", modifiers: .command)
+        .disabled(!browser.ready)
+    }
+    CommandGroup(replacing: .saveItem) {
+      Button("Close Tab", action: browser.closeSelected)
+        .keyboardShortcut("w", modifiers: .command)
+        .disabled(!browser.ready)
+      Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
+        .keyboardShortcut("w", modifiers: [.command, .shift])
+    }
+    CommandMenu("Browser") {
+      Button("Focus Address", action: browser.focusAddress)
+        .keyboardShortcut("l", modifiers: .command)
+      Button("Reopen Closed Tab", action: browser.reopenTab)
+        .keyboardShortcut("t", modifiers: [.command, .shift])
+        .disabled(!browser.session.canReopen)
+      Divider()
+      Button("Next Tab") { browser.stepSelection(1) }
+        .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+      Button("Previous Tab") { browser.stepSelection(-1) }
+        .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+      Button("Move Tab Right") { browser.moveSelected(1) }
+        .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
+      Button("Move Tab Left") { browser.moveSelected(-1) }
+        .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
+      Divider()
+      Button("Go Back", action: browser.goBack)
+        .keyboardShortcut("[", modifiers: .command)
+      Button("Go Forward", action: browser.goForward)
+        .keyboardShortcut("]", modifiers: .command)
+      Button("Reload", action: browser.reload)
+        .keyboardShortcut("r", modifiers: .command)
+      Button("Stop Loading", action: browser.stop)
+        .keyboardShortcut(".", modifiers: .command)
+    }
+  }
+}

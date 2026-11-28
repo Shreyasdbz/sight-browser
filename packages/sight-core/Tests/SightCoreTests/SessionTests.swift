@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: MPL-2.0
+import Foundation
+import Testing
+
+@testable import SightCore
+
+@Test func tabsRetainIdentityAndSelectionWhileMovingAndClosing() {
+  var session = BrowserSession()
+  let first = session.open()
+  let second = session.open(url: URL(string: "https://example.test/"))
+  let third = session.open()
+  session.select(first)
+  session.move(first, to: 99)
+  session.move(third, to: -3)
+  #expect(session.tabs.map(\.id) == [third, second, first])
+  #expect(session.selectedID == first)
+  session.close(third)
+  #expect(session.selectedID == first)
+  session.close(first)
+  #expect(session.selectedID == second)
+  #expect(session.reopenLast() == first)
+  #expect(session.tabs.map(\.id) == [second, first])
+  #expect(session.selectedID == first)
+  session.update(first, url: URL(string: "https://example.test/recovered"), title: "New title")
+  #expect(session.tabs.last?.title == "New title")
+  #expect(session.tabs.last?.url?.path == "/recovered")
+  session.select(second)
+  session.close(second)
+  #expect(session.selectedID == first)
+  session.close(first)
+  #expect(session.selectedID == nil)
+}
+
+@Test func unknownIDsDoNotMutateState() {
+  var session = BrowserSession()
+  #expect(session.reopenLast() == nil)
+  let id = session.open()
+  let unknown = UUID()
+  let before = session
+  session.select(unknown)
+  session.move(unknown, to: 1)
+  session.update(unknown, url: nil, title: "Unreachable")
+  session.close(unknown)
+  #expect(session == before)
+  #expect(session.selectedID == id)
+  #expect(!session.canReopen)
+}
+
+@Test func closeHistoryRetainsOnlyTheMostRecentTwentyTabs() {
+  var session = BrowserSession()
+  let ids = (0..<21).map { _ in session.open() }
+  for id in ids { session.close(id) }
+  #expect(session.canReopen)
+  for id in ids.dropFirst().reversed() {
+    #expect(session.reopenLast() == id)
+  }
+  #expect(session.reopenLast() == nil)
+}
+
+private struct StoreFixture {
+  let directory: URL
+
+  init() throws {
+    directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+  }
+
+  var primary: URL { directory.appendingPathComponent("session.json") }
+  var backup: URL { directory.appendingPathComponent("session.previous.json") }
+  var store: SessionStore { SessionStore(directory: directory) }
+
+  func clean() {
+    try? FileManager.default.removeItem(at: directory)
+  }
+}
+
+@Test func persistsOrderSelectionAndUndoAcrossStoreInstances() async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  let store = disk.store
+  #expect(try await store.load() == .empty)
+  var session = BrowserSession()
+  let a = session.open()
+  let b = session.open()
+  let c = session.open()
+  session.move(c, to: 0)
+  session.close(b)
+  session.select(a)
+  try await store.save(session)
+  guard case .restored(var restored) = try await disk.store.load() else {
+    Issue.record("Expected a primary snapshot from the previous instance")
+    return
+  }
+  #expect(restored == session)
+  #expect(restored.tabs.map(\.id) == [c, a])
+  #expect(restored.reopenLast() == b)
+  #expect(restored.tabs.map(\.id) == [c, a, b])
+}
+
+@Test func privateTabsAndClosedPrivateHistoryNeverReachEitherSnapshot() async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  let store = disk.store
+  var session = BrowserSession()
+  let normal = session.open(url: URL(string: "https://example.test/public"))
+  let closed = session.open(
+    url: URL(string: "https://example.test/private-closed"), isPrivate: true)
+  session.update(
+    closed, url: URL(string: "https://example.test/private-closed"), title: "Private title")
+  session.close(closed)
+  let selected = session.open(
+    url: URL(string: "https://example.test/private-open"), isPrivate: true)
+  try await store.save(session)
+  session.update(normal, url: URL(string: "https://example.test/updated"), title: "Public")
+  try await store.save(session)
+  for file in [disk.primary, disk.backup] {
+    let bytes = try Data(contentsOf: file)
+    let text = String(decoding: bytes, as: UTF8.self)
+    #expect(!text.contains("private-"))
+    #expect(!text.contains("Private title"))
+    #expect(!text.contains(selected.uuidString))
+    #expect(!text.contains(closed.uuidString))
+  }
+  guard case .restored(let loaded) = try await store.load() else {
+    Issue.record("Expected a sanitized snapshot")
+    return
+  }
+  #expect(loaded.tabs.map(\.id) == [normal])
+  #expect(loaded.selectedID == normal)
+  #expect(!loaded.canReopen)
+  session.close(normal)
+  try await store.save(session)
+  guard case .restored(let noOpenTabs) = try await store.load() else {
+    Issue.record("Expected a snapshot containing no open public tabs")
+    return
+  }
+  #expect(noOpenTabs.tabs.isEmpty)
+  #expect(noOpenTabs.selectedID == nil)
+  #expect(noOpenTabs.canReopen)
+}
+
+@Test func recoversBackupAndProtectsCorruptOriginal() async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  let store = disk.store
+  var prior = BrowserSession()
+  prior.open()
+  try await store.save(prior)
+  var current = prior
+  current.open()
+  try await store.save(current)
+  let corrupt = Data("not a snapshot".utf8)
+  try corrupt.write(to: disk.primary)
+  #expect(try await store.load() == .recovered(prior))
+  await #expect(throws: SessionStoreError.corruptSnapshot) { try await store.save(current) }
+  #expect(try Data(contentsOf: disk.primary) == corrupt)
+  try FileManager.default.removeItem(at: disk.primary)
+  #expect(try await store.load() == .recovered(prior))
+  try await store.save(current)
+  #expect(try await store.load() == .restored(current))
+}
+
+@Test(arguments: [0, 42])
+func unsupportedSchemasArePreservedWithoutFallingBack(version: Int) async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  let store = disk.store
+  var session = BrowserSession()
+  session.open()
+  try await store.save(session)
+  session.open()
+  try await store.save(session)
+  let unknown = Data("{\"version\":\(version),\"different\":true}".utf8)
+  try unknown.write(to: disk.primary)
+  await #expect(throws: SessionStoreError.unsupportedVersion(version)) { try await store.load() }
+  await #expect(throws: SessionStoreError.unsupportedVersion(version)) {
+    try await store.save(session)
+  }
+  #expect(try Data(contentsOf: disk.primary) == unknown)
+}
+
+@Test func invalidVersionOnePayloadIsRejectedWithoutBackup() async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  let store = disk.store
+  let tab = #"{"id":"10000000-0000-0000-0000-000000000000"}"#
+  let invalidBodies = [
+    #"{"version":1}"#,
+    #"{"version":1,"session":{"tabs":[\#(tab),\#(tab)],"closed":[]}}"#,
+    #"{"version":1,"session":{"tabs":[],"selectedID":"10000000-0000-0000-0000-000000000000","closed":[]}}"#,
+    #"{"version":1,"session":{"tabs":[],"closed":[{"tab":\#(tab),"originalIndex":-1}]}}"#,
+  ]
+  for body in invalidBodies {
+    try Data(body.utf8).write(to: disk.primary)
+    await #expect(throws: SessionStoreError.corruptSnapshot) { try await store.load() }
+  }
+}
+
+private struct InterruptedWrite: Error {}
+
+@Test func failedAtomicReplacementPreservesLastCommittedSession() async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  var first = BrowserSession()
+  first.open()
+  try await disk.store.save(first)
+  let original = try Data(contentsOf: disk.primary)
+  var next = first
+  next.open()
+  let interrupted = SessionStore(directory: disk.directory) { data, url in
+    if url.lastPathComponent == "session.json" { throw InterruptedWrite() }
+    try data.write(to: url, options: .atomic)
+  }
+  await #expect(throws: InterruptedWrite.self) { try await interrupted.save(next) }
+  #expect(try Data(contentsOf: disk.primary) == original)
+  #expect(try await disk.store.load() == .restored(first))
+}
+
+@Test func unchangedMetadataLeavesPreviousVersionIntact() async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  let store = disk.store
+  var original = BrowserSession()
+  original.open()
+  try await store.save(original)
+  var current = original
+  current.open()
+  try await store.save(current)
+  try await store.save(current)
+  try FileManager.default.removeItem(at: disk.primary)
+  #expect(try await store.load() == .recovered(original))
+}

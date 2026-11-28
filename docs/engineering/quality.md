@@ -1,6 +1,6 @@
 # Quality gates
 
-This is a policy for the future implementation, not a claim that CI or test suites already exist. Seed fixtures with Feature 1. For each change test the nearest public behavior and add a regression reproducing any failure. Never lower a coverage floor silently.
+This policy applies as each feature lands. For each change test the nearest public behavior and add a regression reproducing any failure. Never lower a coverage floor silently.
 
 | Layer | Required checks and fixtures |
 | --- | --- |
@@ -20,4 +20,11 @@ This is a policy for the future implementation, not a claim that CI or test suit
 
 ## CI plan
 
-Use Linux for Markdown/link/config checks and `swift test --package-path packages/sight-core` once the package lands. Use pinned Apple silicon GitHub Actions macOS images for `apps/macos` Xcode builds, XCTest integration/UI smoke and artifact checks; macOS Devin sessions can cover interactive testing and the macOS 15.4 floor when the hosted image cannot. Split minimum-OS and signed-entitlement verification into explicit required pre-release evidence when hosted runners don’t provide that environment. Nightly jobs cover long-run browser, restore, compatibility and deterministic persona suites. Never expose deployment secrets to fork PRs or untrusted code; sign only reviewed release refs in protected jobs. Protect main with required checks and review after workflows exist. There are no such workflows in this phase.
+[Browser CI](../../.github/workflows/feature-ci.yml) builds SightCore, checks formatting and runs tests in Swift 6.2.3 on Linux, enforcing total and changed executable line coverage from LLVM LCOV. The Apple silicon `macos-15` job uses Xcode 16.4 to build the unsigned app and run unit and UI tests against loopback fixtures. See the [desktop test and profiling guide](feature-1-session.md) for local commands and coverage limits. Split minimum-OS and signed-entitlement verification into explicit pre-release evidence when hosted runners do not provide that environment. Use macOS sessions for interactive checks. Nightly long-run, compatibility and persona suites remain planned. Never expose deployment secrets to fork PRs or untrusted code; sign only reviewed release refs in protected jobs. Protect main with required checks and review.
+
+## Feature 1 regression evidence
+
+- `BrowserControllerTests.testReloadDoesNotSubmitAnAddressDraftInAnEmptyTab` covers Reload with an unsubmitted address on a blank tab. The original behavior realized a WebKit view and sent the address. Native verification on macOS 26.6.2 (25G83) exercises Cmd-R and the Reload button with an unsubmitted draft.
+- `BrowserJourneyTests.testKeyboardTabsAndRecoveryAfterWindowCloseForcedExitAndQuit` checks the selected address and order after each relaunch, including a separate clean Cmd-Q cycle.
+- `BrowserControllerTests` covers same-document URL persistence, identical-URL history before a new link, fragment Back during loading, and WebKit's directional Back behavior for history added without a gesture. The slow history fixture checks that Stop keeps the committed session URL and that retry preserves Forward.
+- `BrowserControllerTests.testReloadAfterStoppingACompletedFragmentTraversalWithDuplicateEntries` checks that Back reaches the most recent duplicate fragment while an iframe is loading. Stop followed by Reload must replace the document, keep the selected history entry and preserve Forward.
