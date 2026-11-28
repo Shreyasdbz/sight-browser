@@ -29,6 +29,68 @@ final class BrowserControllerTests: XCTestCase {
 
   #if DEBUG
     @MainActor
+    func testExtensionOptionsAndTabRequestsStayInRegularProfile() async throws {
+      let directory = temporaryDirectory()
+      let suite = directory.lastPathComponent
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let fixture = directory.appendingPathComponent("Fixture", isDirectory: true)
+      try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
+      let manifest = """
+        {
+          "manifest_version": 3,
+          "name": "Sight options fixture",
+          "version": "1.0",
+          "options_ui": { "page": "options.html", "open_in_tab": true }
+        }
+        """
+      try Data(manifest.utf8).write(to: fixture.appendingPathComponent("manifest.json"))
+      try Data("<title>Fixture Options</title>".utf8)
+        .write(to: fixture.appendingPathComponent("options.html"))
+      let browser = BrowserController(
+        sessionDirectory: directory, profileDefaults: defaults, enableExtensions: true)
+      await browser.start()
+      await browser.createProfile("Options test")
+      let profile = try XCTUnwrap(browser.profile.id)
+      let manager = try XCTUnwrap(browser.extensions)
+      await manager.prepareDeveloperInstall(from: fixture)
+      await manager.approve()
+      let context = try XCTUnwrap(manager.controller.extensionContexts.first)
+      let optionsURL = try XCTUnwrap(context.optionsPageURL)
+      let originalCount = browser.session.tabs.count
+      manager.webExtensionController(manager.controller, openOptionsPageFor: context) {
+        XCTAssertNil($0)
+      }
+      let loaded = await waitUntil {
+        browser.status.committedURL == optionsURL && !browser.status.isLoading
+      }
+      XCTAssertTrue(loaded)
+      XCTAssertEqual(browser.session.tabs.count, originalCount + 1)
+      XCTAssertFalse(browser.isPrivateSelection)
+      XCTAssertNil(browser.session.selectedID.flatMap(browser.session.tab)?.url)
+      let optionsID = try XCTUnwrap(browser.session.selectedID)
+      let page = try XCTUnwrap(browser.selectedPage?.webView)
+      let fixtureURL = "http://127.0.0.1:8765/index.html"
+      _ = try await page.callAsyncJavaScript(
+        "await browser.tabs.create({url: target, active: false})",
+        arguments: ["target": fixtureURL], in: nil, in: .page)
+      XCTAssertEqual(browser.profile.id, profile)
+      XCTAssertEqual(browser.session.selectedID, optionsID)
+      XCTAssertEqual(browser.session.tabs.count, originalCount + 2)
+      XCTAssertTrue(browser.session.tabs.allSatisfy { !$0.isPrivate })
+
+      browser.openPrivateTab()
+      let count = browser.session.tabs.count
+      manager.webExtensionController(manager.controller, openOptionsPageFor: context) {
+        XCTAssertNotNil($0)
+      }
+      XCTAssertEqual(browser.session.tabs.count, count)
+    }
+
+    @MainActor
     func testExtensionManagerRequiresReviewAndKeepsUnpackedInstallProfileLocal() async throws {
       let directory = temporaryDirectory()
       let suite = directory.lastPathComponent

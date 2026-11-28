@@ -27,7 +27,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   }
 
   private enum Failure: Error {
-    case inactive, unsupportedManifest, siteUnavailable, noPopup
+    case inactive, unsupportedManifest, siteUnavailable, noPopup, tabUnavailable
   }
 
   let controller: WKWebExtensionController
@@ -345,6 +345,55 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   func webExtensionController(
     _ controller: WKWebExtensionController, focusedWindowFor context: WKWebExtensionContext
   ) -> (any WKWebExtensionWindow)? { running ? self : nil }
+
+  func webExtensionController(
+    _ controller: WKWebExtensionController,
+    openNewTabUsing configuration: WKWebExtension.TabConfiguration,
+    for context: WKWebExtensionContext,
+    completionHandler: @escaping ((any WKWebExtensionTab)?, Error?) -> Void
+  ) {
+    guard configuration.window == nil || configuration.window === self,
+      let tab = openTab(configuration.url, active: configuration.shouldBeActive, for: context)
+    else {
+      completionHandler(nil, Failure.tabUnavailable)
+      return
+    }
+    completionHandler(tab, nil)
+  }
+
+  func webExtensionController(
+    _ controller: WKWebExtensionController, openOptionsPageFor context: WKWebExtensionContext,
+    completionHandler: @escaping (Error?) -> Void
+  ) {
+    guard let url = context.optionsPageURL, self.controller.extensionContext(for: url) === context,
+      openTab(url, active: true, for: context) != nil
+    else {
+      completionHandler(Failure.tabUnavailable)
+      return
+    }
+    completionHandler(nil)
+  }
+
+  private func openTab(
+    _ url: URL?, active: Bool, for context: WKWebExtensionContext
+  ) -> ExtensionTab? {
+    guard running, contexts.values.contains(where: { $0 === context }), let browser else {
+      return nil
+    }
+    let pageContext: WKWebExtensionContext?
+    if let url, !AddressIntent.allowsNavigation(to: url) {
+      guard url.user == nil, url.password == nil,
+        controller.extensionContext(for: url) === context
+      else { return nil }
+      pageContext = context
+    } else {
+      pageContext = nil
+    }
+    guard let id = browser.openExtensionTab(url: url, active: active, context: pageContext) else {
+      return nil
+    }
+    return tabs[id]
+  }
 
   func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
     regularTabs.compactMap { tabs[$0.id] }

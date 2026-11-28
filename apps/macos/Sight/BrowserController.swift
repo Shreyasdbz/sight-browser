@@ -366,6 +366,10 @@ final class BrowserController {
     switch AddressIntent(text: addressText) {
     case .navigate(let url), .search(let url):
       let id = session.selectedID ?? session.open()
+      if pages[id]?.isExtensionPage == true {
+        pages[id] = nil
+        pageState[id] = nil
+      }
       realize(id).open(url)
       return true
     case .blocked:
@@ -468,7 +472,7 @@ final class BrowserController {
       addressText = ""
       return
     }
-    addressText = tab.url?.absoluteString ?? ""
+    addressText = (pageState[tab.id]?.committedURL ?? tab.url)?.absoluteString ?? ""
     if let destination {
       realize(tab.id).open(destination)
     } else if pages[tab.id] == nil, let url = tab.url {
@@ -476,7 +480,10 @@ final class BrowserController {
     }
   }
 
-  private func realize(_ id: UUID) -> PageDriver {
+  private func realize(
+    _ id: UUID, extensionContext: WKWebExtensionContext? = nil,
+    extensionConfiguration: WKWebViewConfiguration? = nil
+  ) -> PageDriver {
     if let existing = pages[id] { return existing }
     let interval = Self.signposter.beginInterval("RealizePage")
     defer { Self.signposter.endInterval("RealizePage", interval) }
@@ -493,6 +500,7 @@ final class BrowserController {
     let page = PageDriver(
       dataStore: dataStore, instanceID: instance,
       extensionController: isPrivate ? nil : (extensions?.controller ?? regularExtensionController),
+      extensionContext: extensionContext, extensionConfiguration: extensionConfiguration,
       isSelected: { [weak self] in
         self?.ready == true && self?.session.selectedID == id
           && self?.pages[id]?.instanceID == instance
@@ -521,6 +529,23 @@ final class BrowserController {
     return pages[id]?.webView
   }
 
+  func openExtensionTab(
+    url: URL?, active: Bool, context: WKWebExtensionContext?
+  ) -> UUID? {
+    guard ready, !isPrivateSelection else { return nil }
+    let configuration = context?.webViewConfiguration
+    guard context == nil || configuration != nil else { return nil }
+    let previous = session.selectedID
+    let id = session.open()
+    if !active, let previous { session.select(previous) }
+    revealSelection()
+    if let url {
+      realize(id, extensionContext: context, extensionConfiguration: configuration).open(url)
+    }
+    save()
+    return id
+  }
+
   private func receive(_ change: PageDriver.Change, for id: UUID) {
     guard ready, pages[id] != nil, let tab = session.tab(id) else { return }
     var state = pageState[id, default: PageState()]
@@ -531,8 +556,9 @@ final class BrowserController {
       .sameDocument(let url, let title):
       state.committedURL = url
       if case .finished = change { state.isLoading = false }
-      session.update(id, url: url, title: title)
       if session.selectedID == id, !addressIsFocused { addressText = url.absoluteString }
+      guard AddressIntent.allowsNavigation(to: url) else { break }
+      session.update(id, url: url, title: title)
       if !tab.isPrivate {
         save()
         switch change {
@@ -546,7 +572,7 @@ final class BrowserController {
       }
     case .titleChanged(let url, let title):
       guard state.committedURL == url,
-        tab.title != title
+        tab.title != title, AddressIntent.allowsNavigation(to: url)
       else { return }
       session.update(id, url: url, title: title)
       if !tab.isPrivate {
