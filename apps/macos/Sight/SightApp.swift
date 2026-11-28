@@ -13,6 +13,7 @@ struct SightApp: App {
       BrowserView(browser: delegate.browser)
         .frame(minWidth: 640, minHeight: 420)
         .task { await delegate.browser.start() }
+        .onOpenURL { delegate.browser.openExternalLink($0) }
     }
     .defaultSize(width: 1000, height: 680)
     .commands { BrowserCommands(browser: delegate.browser) }
@@ -37,6 +38,28 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 private struct BrowserCommands: Commands {
   let browser: BrowserController
+  @State private var requestingDefault = false
+
+  private func requestDefaultBrowser() {
+    guard !requestingDefault else { return }
+    requestingDefault = true
+    Task { @MainActor in
+      defer { requestingDefault = false }
+      do {
+        let workspace = NSWorkspace.shared
+        for scheme in ["http", "https"] {
+          let probe = URL(string: "\(scheme)://example.invalid/")!
+          if workspace.urlForApplication(toOpen: probe)?.standardizedFileURL
+            != Bundle.main.bundleURL.standardizedFileURL
+          {
+            try await workspace.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: scheme)
+          }
+        }
+      } catch {
+        // The system owns consent. Stop after a declined or unsuccessful request.
+      }
+    }
+  }
 
   private var addressPasteboard: NSPasteboard {
     #if DEBUG
@@ -49,6 +72,10 @@ private struct BrowserCommands: Commands {
   }
 
   var body: some Commands {
+    CommandGroup(after: .appSettings) {
+      Button("Make Sight the Default Browser…", action: requestDefaultBrowser)
+        .disabled(requestingDefault)
+    }
     CommandGroup(replacing: .newItem) {
       Button("New Tab", action: browser.openTab)
         .keyboardShortcut("t", modifiers: .command)

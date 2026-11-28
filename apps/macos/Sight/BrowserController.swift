@@ -62,6 +62,7 @@ final class BrowserController {
   private var pages: [UUID: PageDriver] = [:]
   private var pageState: [UUID: PageState] = [:]
   private var privateDataStore: WKWebsiteDataStore?
+  private var pendingExternalLinks: [(url: URL, isPrivate: Bool)] = []
 
   init(
     store: SessionStore? = nil, sessionDirectory: URL? = nil,
@@ -205,8 +206,41 @@ final class BrowserController {
       extensions = manager
       await manager.restore()
     }
-    ready = true
     revealSelection()
+    finishWorkspaceTransition()
+  }
+
+  private func finishWorkspaceTransition() {
+    ready = true
+    let links = pendingExternalLinks
+    pendingExternalLinks.removeAll()
+    for link in links {
+      showExternalLink(link.url, isPrivate: link.isPrivate || isPrivateSelection)
+    }
+  }
+
+  /// Receives already-formed web URLs from macOS. External input never becomes a search.
+  func openExternalLink(_ url: URL) {
+    guard AddressIntent.allowsNavigation(to: url) else { return }
+    guard ready else {
+      pendingExternalLinks.append((url, isPrivateSelection))
+      return
+    }
+    showExternalLink(url, isPrivate: isPrivateSelection)
+  }
+
+  private func showExternalLink(_ url: URL, isPrivate: Bool) {
+    if let tab = session.selectedID.flatMap(session.tab), tab.url == nil, tab.pin == nil,
+      selectedPage == nil, addressText.isEmpty, tab.isPrivate == isPrivate
+    {
+      // Reuse a pristine new tab, including the one created during first launch.
+    } else {
+      session.open(isPrivate: isPrivate)
+    }
+    addressIsFocused = false
+    addressSubmission += 1
+    revealSelection(navigatingTo: url)
+    if !isPrivate { save() }
   }
 
   /// Queues an empty tab and moves keyboard focus to its address field.
@@ -368,7 +402,7 @@ final class BrowserController {
     guard ready, allowsWrites else { return false }
     let candidate = imported.portableWorkspace()
     ready = false
-    defer { ready = true }
+    defer { finishWorkspaceTransition() }
     await flush()
     let write = Task { try await writeSession(candidate) }
     pendingWrite = Task { _ = await write.result }
