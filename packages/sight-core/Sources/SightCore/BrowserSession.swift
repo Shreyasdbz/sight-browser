@@ -35,12 +35,33 @@ public struct PinnedGroup: Equatable, Identifiable, Sendable {
   public internal(set) var parentID: UUID?
 }
 
+/// Two tabs presented side by side in one Space and browsing mode.
+public struct BrowserSplit: Equatable, Sendable {
+  /// The left pane may occupy between 20% and 80% of the available width.
+  public static let fractionRange = 0.2...0.8
+  /// Identity of the tab in the left pane.
+  public let left: UUID
+  /// Identity of the tab in the right pane.
+  public let right: UUID
+  /// The left pane’s share of the available width, excluding the divider.
+  public internal(set) var fraction: Double = 0.5
+
+  /// Returns whether either pane presents this tab.
+  public func contains(_ id: UUID) -> Bool { id == left || id == right }
+
+  fileprivate static func clamp(_ fraction: Double) -> Double {
+    min(fractionRange.upperBound, max(fractionRange.lowerBound, fraction))
+  }
+}
+
 /// Local organization; Spaces do not isolate browsing data or site permissions.
 public struct BrowserSpace: Equatable, Identifiable, Sendable {
   public let id: UUID
   public internal(set) var name: String
   public internal(set) var tabs: [BrowserTab] = []
   public internal(set) var groups: [PinnedGroup] = []
+  /// Independent pairs, each containing two unique tabs in this Space.
+  public internal(set) var splits: [BrowserSplit] = []
   public internal(set) var selectedID: UUID?
 }
 
@@ -78,6 +99,59 @@ public struct BrowserSession: Equatable, Sendable {
 
   /// The selected tab in the selected Space, if any.
   public var selectedID: UUID? { selectedSpace.selectedID }
+
+  /// The visible pair, if the selected tab belongs to one. Its selected member has focus.
+  public var activeSplit: BrowserSplit? {
+    guard let selectedID else { return nil }
+    return selectedSpace.splits.first { $0.contains(selectedID) }
+  }
+
+  /// Eligible companions for the selection, in the Space's tab order. Enumerating takes linear time.
+  public var splitCandidates: [BrowserTab] {
+    let space = selectedSpace
+    guard let selected = space.tabs.first(where: { $0.id == space.selectedID }) else { return [] }
+    var occupied: Set<UUID> = [selected.id]
+    for pair in space.splits {
+      if pair.contains(selected.id) { return [] }
+      occupied.insert(pair.left)
+      occupied.insert(pair.right)
+    }
+    return space.tabs.filter { $0.isPrivate == selected.isPrivate && !occupied.contains($0.id) }
+  }
+
+  /// Returns whether the selected tab and candidate can form a new pair without displacing a pair.
+  public func canPairSelected(with id: UUID) -> Bool { splitCandidates.contains { $0.id == id } }
+
+  /// Pairs the selected tab on the left with an unpaired same-mode tab on the right.
+  /// Returns true on success and keeps focus on the selected tab.
+  @discardableResult
+  public mutating func pairSelected(with id: UUID) -> Bool {
+    guard let selectedID, canPairSelected(with: id) else { return false }
+    let space = active
+    spaces[space].splits.append(BrowserSplit(left: selectedID, right: id))
+    return true
+  }
+
+  /// Removes the visible pair while retaining both tabs, their order and the selection.
+  @discardableResult
+  public mutating func separateSelectedSplit() -> Bool {
+    guard let selectedID else { return false }
+    return removeSplit(containing: selectedID, in: active) != nil
+  }
+
+  /// Sets the visible pair’s left width fraction, clamped to `BrowserSplit.fractionRange`.
+  /// Returns false for a nonfinite input, an unchanged width or a single-pane selection.
+  @discardableResult
+  public mutating func resizeSelectedSplit(to fraction: Double) -> Bool {
+    let space = active
+    guard fraction.isFinite, let selectedID,
+      let index = spaces[space].splits.firstIndex(where: { $0.contains(selectedID) })
+    else { return false }
+    let width = BrowserSplit.clamp(fraction)
+    guard spaces[space].splits[index].fraction != width else { return false }
+    spaces[space].splits[index].fraction = width
+    return true
+  }
 
   /// Whether a recently closed tab can be reopened.
   public var canReopen: Bool { !closed.isEmpty }
@@ -268,9 +342,12 @@ public struct BrowserSession: Equatable, Sendable {
   public mutating func close(_ id: UUID) {
     guard let location = locate(id) else { return }
     if let home = spaces[location.space].tabs[location.tab].pin?.home {
+      let partner = removeSplit(containing: id, in: location.space)
       spaces[location.space].tabs[location.tab].url = home
       spaces[location.space].tabs[location.tab].title = nil
-      if spaces[location.space].selectedID == id, spaces[location.space].tabs.count > 1 {
+      if spaces[location.space].selectedID == id, let partner {
+        spaces[location.space].selectedID = partner
+      } else if spaces[location.space].selectedID == id, spaces[location.space].tabs.count > 1 {
         let next =
           location.tab + 1 < spaces[location.space].tabs.count ? location.tab + 1 : location.tab - 1
         spaces[location.space].selectedID = spaces[location.space].tabs[next].id
@@ -364,12 +441,21 @@ public struct BrowserSession: Equatable, Sendable {
 
   private mutating func removeTab(from location: Location) -> BrowserTab {
     let removed = spaces[location.space].tabs.remove(at: location.tab)
+    let partner = removeSplit(containing: removed.id, in: location.space)
     if spaces[location.space].selectedID == removed.id {
       let remaining = spaces[location.space].tabs
       spaces[location.space].selectedID =
-        remaining.isEmpty ? nil : remaining[min(location.tab, remaining.count - 1)].id
+        partner ?? (remaining.isEmpty ? nil : remaining[min(location.tab, remaining.count - 1)].id)
     }
     return removed
+  }
+
+  private mutating func removeSplit(containing id: UUID, in space: Int) -> UUID? {
+    guard let index = spaces[space].splits.firstIndex(where: { $0.contains(id) }) else {
+      return nil
+    }
+    let split = spaces[space].splits.remove(at: index)
+    return split.left == id ? split.right : split.left
   }
 
   private func hasGroup(_ id: UUID?, in space: Int) -> Bool {
@@ -420,17 +506,31 @@ extension BrowserSession {
       let parentID: UUID?
     }
 
+    struct Split: Codable {
+      let left: UUID
+      let right: UUID
+      let fraction: Double
+    }
+
     struct Space: Codable {
       let id: UUID
       let name: String
       let tabs: [Tab]
       let groups: [Group]
+      let splits: [Split]?
       let selectedID: UUID?
 
       init(_ space: BrowserSpace) {
         id = space.id
         name = space.name
         tabs = space.tabs.filter { !$0.isPrivate }.map(Tab.init)
+        let regularIDs = Set(tabs.map(\.metadata.id))
+        let pairs = space.splits.filter {
+          regularIDs.contains($0.left) && regularIDs.contains($0.right)
+        }
+        splits =
+          pairs.isEmpty
+          ? nil : pairs.map { Split(left: $0.left, right: $0.right, fraction: $0.fraction) }
         groups = space.groups.map { Group(id: $0.id, name: $0.name, parentID: $0.parentID) }
         selectedID =
           tabs.first { $0.metadata.id == space.selectedID }?.metadata.id
@@ -462,12 +562,23 @@ extension BrowserSession {
           }
           validated.formUnion(path)
         }
+        let tabIDs = Set(tabs.map(\.metadata.id))
+        var pairedIDs: Set<UUID> = []
+        let pairs = try (splits ?? []).map { split in
+          guard tabIDs.contains(split.left), tabIDs.contains(split.right),
+            pairedIDs.insert(split.left).inserted, pairedIDs.insert(split.right).inserted,
+            split.fraction.isFinite
+          else { throw SessionStoreError.corruptSnapshot }
+          return BrowserSplit(
+            left: split.left, right: split.right, fraction: BrowserSplit.clamp(split.fraction))
+        }
         return BrowserSpace(
           id: id, name: name,
           tabs: try tabs.map {
             try $0.restore(groupIDs: groupIDs, allowExtensionPages: allowExtensionPages)
           },
           groups: groups.map { PinnedGroup(id: $0.id, name: $0.name, parentID: $0.parentID) },
+          splits: pairs,
           selectedID: selectedID)
       }
     }
