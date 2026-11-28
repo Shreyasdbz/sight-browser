@@ -135,6 +135,18 @@ On Apple silicon running macOS 27.2.1 (26B131), a standalone probe used Sight’
 
 **Pairing is blocked in the current host.** Sight loads Store extensions from a resources directory. Its extension controller implements neither native-message delegate callback. For that loading path the macOS 27.2 WebKit SDK documents no default forwarding to an installed native application. The probe ended at package inspection. Pairing, credential fill, revocation and private exclusion for this extension still need a supported integration and a disposable account. Track those checks in [#39](https://github.com/Shreyasdbz/sight-browser/issues/39). [Apple’s browser extension guide](https://support.apple.com/en-asia/guide/passwords/mchlf7ac261e/mac)
 
+#### Chromium native host discovery
+
+On the same Mac, Apple’s `com.apple.passwordmanager.json` was present in Google Chrome’s system native-host directory. Its allowlist included the signed Store extension’s ID and its executable was under the system Cryptex. The Chromium system directory and the two browsers’ user directories had no corresponding manifest. Chromium 158 selects a different system directory for Google Chrome and unbranded Chromium. It also looks in `NativeMessagingHosts` under the active user-data directory. This is a candidate explanation for the earlier CEF popup failure. [Chromium path selection](https://github.com/chromium/chromium/blob/158.0.8127.89/chrome/common/chrome_paths.cc#L459-L490) · [Store popup observation](../research/chromium.md#what-ran)
+
+The [messaging check](../../testing/engine-spike/check-native-messaging.mjs) launched CEF 158.0.6 with two generated extension identities and an empty, disposable data directory on arm64 macOS 27.2.1. The allowed extension received the missing-host error before registration. After registering a fixed echo fixture in the disposable user-data root, it received the synthetic reply. The other extension received the forbidden-origin error. Across all three calls the helper started exactly once. To repeat from the repository root, run:
+
+```sh
+node testing/engine-spike/check-native-messaging.mjs "$CEF_APP/Contents/MacOS/cefclient"
+```
+
+This qualifies CEF’s host discovery and origin check. Profiles sharing a user-data root share this manifest lookup location. The fixture uses its own identity and never invokes Apple’s helper. The next vendor check is **Passwords → Get Browser Extension** and a synthetic sign-in in an isolated macOS account, first in a browser Apple offers there. Establish a supported handoff for Sight, then repeat pair, cancel, fill, revoke, restart and private exclusion using Apple’s original extension and helper. Capture outcome and versions only. [Apple’s Mac guide](https://support.apple.com/en-asia/guide/passwords/mchlf7ac261e/mac) · [Apple Passwords #39](https://github.com/Shreyasdbz/sight-browser/issues/39)
+
 ## Native acceptance checks
 
 | Check | Result |
