@@ -31,7 +31,7 @@ final class BrowserController {
   private static let signposter = OSSignposter(
     subsystem: "com.sightbrowser.Sight", category: "Session")
   private let sessionDirectory: URL
-  private let profileDefaults: UserDefaults
+  let profileDefaults: UserDefaults
   private let defaultStore: SessionStore
   private var store: SessionStore
   private var libraryStore: BrowsingLibraryStore
