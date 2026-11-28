@@ -449,7 +449,7 @@ final class BrowserController {
       return
     }
     addressText = tab.url?.absoluteString ?? ""
-    if pages[tab.id] == nil, let url = tab.url { realize(tab.id).open(url) }
+    if pages[tab.id] == nil, let url = tab.url { realize(tab.id).open(url, restoring: true) }
   }
 
   private func realize(_ id: UUID) -> PageDriver {
@@ -495,7 +495,7 @@ final class BrowserController {
     switch change {
     case .started:
       state = PageState(committedURL: state.committedURL, isLoading: true)
-    case .committed(let url, let title), .finished(let url, let title),
+    case .committed(let url, let title, _), .finished(let url, let title),
       .sameDocument(let url, let title):
       state.committedURL = url
       if case .finished = change { state.isLoading = false }
@@ -504,7 +504,7 @@ final class BrowserController {
       if !tab.isPrivate {
         save()
         switch change {
-        case .committed, .sameDocument:
+        case .committed(_, _, restoring: false), .sameDocument:
           library.visit(url, title: title, isPrivate: false)
           saveLibrary()
         case .finished:

@@ -13,7 +13,7 @@ import WebKit
 final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   enum Change {
     case started
-    case committed(URL, String?)
+    case committed(URL, String?, restoring: Bool)
     case finished(URL, String?)
     case sameDocument(URL, String?)
     case titleChanged(URL, String?)
@@ -44,6 +44,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private struct Attempt {
     let navigation: WKNavigation?
     let target: Target?
+    let restoring: Bool
   }
 
   private enum Phase {
@@ -97,23 +98,24 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
   }
 
-  func open(_ url: URL) {
+  func open(_ url: URL, restoring: Bool = false) {
     guard AddressIntent.allowsNavigation(to: url) else {
       publish(.failed("Only HTTP and HTTPS pages can be opened."))
       return
     }
-    load(URLRequest(url: url))
+    load(URLRequest(url: url), restoring: restoring)
   }
 
-  private func load(_ request: URLRequest) {
-    begin(webView.load(request), target: request.url.map(Target.address))
+  private func load(_ request: URLRequest, restoring: Bool = false) {
+    begin(webView.load(request), target: request.url.map(Target.address), restoring: restoring)
   }
 
   @discardableResult
-  private func begin(_ navigation: WKNavigation?, target: Target?) -> Bool {
+  private func begin(_ navigation: WKNavigation?, target: Target?, restoring: Bool = false) -> Bool
+  {
     guard let navigation else { return false }
     retryTarget = nil
-    requested = Attempt(navigation: navigation, target: target)
+    requested = Attempt(navigation: navigation, target: target, restoring: restoring)
     return true
   }
 
@@ -303,7 +305,8 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     let target = matched?.target ?? webView.url.flatMap(addressTarget)
     requested = nil
     retryTarget = nil
-    phase = .provisional(Attempt(navigation: navigation, target: target))
+    phase = .provisional(
+      Attempt(navigation: navigation, target: target, restoring: matched?.restoring ?? false))
     publish(.started)
   }
 
@@ -313,7 +316,8 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     guard case .provisional(let attempt) = phase, attempt.navigation == navigation,
       case .address = attempt.target, let url = webView.url, let target = addressTarget(url)
     else { return }
-    phase = .provisional(Attempt(navigation: navigation, target: target))
+    phase = .provisional(
+      Attempt(navigation: navigation, target: target, restoring: attempt.restoring))
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -322,7 +326,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     else { return }
     phase = .committed(navigation)
     committedURL = url
-    publish(.committed(url, webView.title))
+    publish(.committed(url, webView.title, restoring: attempt.restoring))
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

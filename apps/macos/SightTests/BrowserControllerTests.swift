@@ -8,6 +8,39 @@ import XCTest
 
 final class BrowserControllerTests: XCTestCase {
   @MainActor
+  func testRestoringATabDoesNotRecreateDeletedHistoryButVisitingDoes() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    let initial = BrowserController(sessionDirectory: directory)
+    await initial.start()
+    initial.addressText = url.absoluteString
+    XCTAssertTrue(initial.submitAddress())
+    let visited = await waitUntil { initial.library.history.first?.url == url }
+    XCTAssertTrue(visited)
+    let entry = try XCTUnwrap(initial.library.history.first)
+    initial.removeLibraryPage(entry, from: .history)
+    await initial.flush()
+
+    let restored = BrowserController(sessionDirectory: directory)
+    await restored.start()
+    let loaded = await waitUntil {
+      restored.status.committedURL == url && !restored.status.isLoading
+    }
+    XCTAssertTrue(loaded)
+    XCTAssertTrue(restored.library.history.isEmpty)
+    await restored.flush()
+    let library = try await BrowsingLibraryStore(directory: directory).load()
+    XCTAssertTrue(library.history.isEmpty)
+
+    restored.addressText = url.absoluteString
+    XCTAssertTrue(restored.submitAddress())
+    let revisited = await waitUntil { restored.library.history.first?.url == url }
+    XCTAssertTrue(revisited)
+    await restored.flush()
+  }
+
+  @MainActor
   func testLibrarySaveRetriesAfterTransientFailure() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
