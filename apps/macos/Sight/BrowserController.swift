@@ -302,11 +302,10 @@ final class BrowserController {
   }
 
   func goToPinHome(_ id: UUID) {
-    guard let home = session.tab(id)?.pin?.home else { return }
+    guard ready, let home = session.tab(id)?.pin?.home else { return }
     session.select(id)
     addressIsFocused = false
-    addressText = session.tab(id)?.url?.absoluteString ?? ""
-    realize(id).open(home)
+    revealSelection(navigatingTo: home)
     save()
   }
 
@@ -463,14 +462,18 @@ final class BrowserController {
     }
   }
 
-  private func revealSelection() {
+  private func revealSelection(navigatingTo destination: URL? = nil) {
     extensions?.syncTabs()
     guard let tab = session.selectedID.flatMap(session.tab) else {
       addressText = ""
       return
     }
     addressText = tab.url?.absoluteString ?? ""
-    if pages[tab.id] == nil, let url = tab.url { realize(tab.id).open(url, restoring: true) }
+    if let destination {
+      realize(tab.id).open(destination)
+    } else if pages[tab.id] == nil, let url = tab.url {
+      realize(tab.id).open(url, restoring: true)
+    }
   }
 
   private func realize(_ id: UUID) -> PageDriver {

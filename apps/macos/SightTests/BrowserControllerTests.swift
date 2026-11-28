@@ -96,6 +96,15 @@ final class BrowserControllerTests: XCTestCase {
       browser.selectSpace(originalSpace)
       XCTAssertTrue(manager.activeTab(for: context) === originalTab)
 
+      let pin = try XCTUnwrap(browser.session.selectedID)
+      XCTAssertNotNil(browser.selectedPage)
+      browser.togglePin(pin)
+      browser.openRegularTab()
+      XCTAssertFalse(manager.activeTab(for: context) === originalTab)
+      browser.goToPinHome(pin)
+      XCTAssertEqual(browser.session.selectedID, pin)
+      XCTAssertTrue(manager.activeTab(for: context) === originalTab)
+
       await manager.setEnabled(false, for: item.id)
       XCTAssertTrue(manager.controller.extensionContexts.isEmpty)
       await manager.setEnabled(true, for: item.id)
