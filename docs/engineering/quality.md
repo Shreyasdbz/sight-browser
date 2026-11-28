@@ -57,3 +57,7 @@ This policy applies as each feature lands. For each change test the nearest publ
 - Extension options fixtures cover WebKit tab URL/title metadata, close/reopen, failed startup load and disable without losing saved addresses, and cleanup on uninstall. The background tab check awaits the JavaScript `tabs.create` result before asserting profile, selection, and tab count. Only a loaded extension in the same profile can open a saved page. Portable archive tests cover rejection, uninstall cleanup in primary and recovery snapshots, and private exclusion.
 - Workspace interchange tests verify that exports and imports omit profile-bound extension URLs: open slots become blank, closed extension entries are dropped, and local snapshots retain both.
 - `testSafariCompatibleUserAgentMatchesAcrossPagesPopupAndWorker` reads the Safari-compatible user agent from a regular page, a private page, a first-party extension popup and its service worker. It checks that the regular page and popup use the named profile's data store and that the private page has no WebExtension controller.
+
+## Optional engine qualification
+
+The [Chromium trial](../research/chromium.md) records arm64 upstream-client results and repeat commands. The loopback check covers link navigation, an explicit renderer failure and reload, regular/private cookie and local storage isolation, and teardown across two private contexts. Repeat the same checks against the native Sight host before offering engine switching.
