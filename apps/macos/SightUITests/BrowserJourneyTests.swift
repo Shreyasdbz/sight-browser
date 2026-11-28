@@ -8,6 +8,48 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testDragTabsIntoSplitAndMoveTheFocusedPaneWithoutClosingTabs() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let space = UUID(), ids = (0..<4).map { _ in UUID() }
+    let archive = """
+      {"version":3,"session":{"selectedSpaceID":"\(space)","closed":[],"spaces":[
+        {"id":"\(space)","name":"Personal","selectedID":"\(ids[0])","groups":[],"tabs":[
+          {"metadata":{"id":"\(ids[0])","title":"First Fixture","url":"\(first)"}},
+          {"metadata":{"id":"\(ids[1])","title":"Second Fixture","url":"\(second)"}},
+          {"metadata":{"id":"\(ids[2])","title":"Article","url":"http://127.0.0.1:8765/article.html"}},
+          {"metadata":{"id":"\(ids[3])","title":"Print","url":"http://127.0.0.1:8765/print.html"}}
+        ]}]}}
+      """
+    try Data(archive.utf8).write(to: directory.appendingPathComponent("session.json"))
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    func drag(_ tab: Int, to target: XCUIElement, at x: CGFloat) {
+      XCTAssertTrue(target.waitForExistence(timeout: 8))
+      app.buttons["tab-\(tab)"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        .click(forDuration: 0.4, thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)))
+    }
+    drag(1, to: app.webViews.firstMatch, at: 0.8)
+    drag(2, to: app.buttons["focus-right-pane"], at: 0.2)
+    drag(3, to: app.buttons["focus-pane-3"], at: 0.8)
+    XCTAssertTrue(app.descendants(matching: .splitter)["split-divider-3"].waitForExistence(timeout: 8))
+    drag(3, to: app.buttons["focus-pane-1"], at: 0.2)
+    app.buttons["focus-pane-1"].click()
+    assertAddress("http://127.0.0.1:8765/print.html", in: app)
+    app.typeKey(.rightArrow, modifierFlags: [.control, .command, .shift])
+    app.typeKey(.leftArrow, modifierFlags: [.control, .command])
+    assertAddress(first, in: app)
+    app.menuBars.menuBarItems["Browser"].click()
+    app.menuItems["Remove Pane from Split"].click()
+    XCTAssertTrue(app.buttons["tab-0"].exists)
+    XCTAssertTrue(app.buttons["tab-3"].exists)
+  }
+
   func testSplitRoutesTheFirstPageClickAndKeyboardNavigationToTheFocusedTab() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

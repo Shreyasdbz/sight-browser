@@ -27,7 +27,7 @@ final class BrowserController {
     var isLoading = false
     var error: String?
     var extensionPageUnavailable = false
-    // Returning a borrowed web view can require a fresh host even when this tab stayed selected.
+    // A layout transition can require a fresh mount even when this tab stayed selected.
     var attachmentRevision = 0
   }
 
@@ -351,13 +351,75 @@ final class BrowserController {
   func canSplit(with id: UUID) -> Bool { ready && session.canPairSelected(with: id) }
 
   func splitWithTab(_ id: UUID) {
-    guard ready, session.pairSelected(with: id), let partner = session.tab(id) else { return }
-    restoreVisibleTabIfNeeded(partner)
+    guard session.activeSplit == nil, let selected = session.selectedID else { return }
+    placeSplitTab(id, beside: selected, before: false)
+  }
+
+  /// Accepts only a member of the visible group or a free tab in the same Space and mode.
+  func canPlaceSplitTab(_ id: UUID, beside anchor: UUID) -> Bool {
+    guard ready, id != anchor else { return false }
+    if let group = session.activeSplit {
+      guard group.contains(anchor) else { return false }
+      return group.contains(id) || session.splitCandidates.contains { $0.id == id }
+    }
+    return session.selectedID == anchor && session.canPairSelected(with: id)
+  }
+
+  @discardableResult
+  func placeSplitTab(_ id: UUID, beside anchor: UUID, before: Bool) -> Bool {
+    guard canPlaceSplitTab(id, beside: anchor) else { return false }
+    if let group = session.activeSplit {
+      if group.contains(id) {
+        let others = group.tabs.filter { $0 != id }
+        guard let anchorIndex = others.firstIndex(of: anchor),
+          session.moveSplitTab(id, to: anchorIndex + (before ? 0 : 1)) else { return false }
+      } else {
+        guard session.addSplitTab(id, beside: anchor, before: before) else { return false }
+      }
+    } else {
+      guard session.pairSelected(with: id) else { return false }
+      remountSelectedPage()
+      if before { session.moveSplitTab(id, to: 0) }
+    }
+    if let tab = session.tab(id) { restoreVisibleTabIfNeeded(tab) }
+    if !isPrivateSelection { save() }
+    return true
+  }
+
+  private func neighboringPaneIndex(_ delta: Int) -> Int? {
+    guard delta == -1 || delta == 1, let group = session.activeSplit, let selected = session.selectedID,
+      let index = group.tabs.firstIndex(of: selected), group.tabs.indices.contains(index + delta) else { return nil }
+    return index + delta
+  }
+
+  func canMoveFocusedPane(by delta: Int) -> Bool { neighboringPaneIndex(delta) != nil }
+
+  func moveFocusedPane(by delta: Int) {
+    guard ready, let id = session.selectedID, let index = neighboringPaneIndex(delta),
+      session.moveSplitTab(id, to: index) else { return }
+    if !isPrivateSelection { save() }
+  }
+
+  func focusNextSplitPane(_ delta: Int) {
+    guard let index = neighboringPaneIndex(delta), let group = session.activeSplit else { return }
+    focusSplitPaneFromMenu(group.tabs[index])
+  }
+
+  func removeFocusedPane() {
+    guard ready, let id = session.selectedID, session.removeSplitTab(id) else { return }
+    revealSelection()
+    if session.activeSplit != nil { focusSelectedPaneContent() }
+    if !isPrivateSelection { save() }
+  }
+
+  func resizeSplitDivider(after leftID: UUID, to fraction: Double) {
+    guard ready, session.resizeSplitDivider(after: leftID, to: fraction) else { return }
     if !isPrivateSelection { save() }
   }
 
   func separateSplit() {
     guard ready, session.separateSelectedSplit() else { return }
+    remountSelectedPage()
     if !isPrivateSelection { save() }
   }
 
@@ -382,15 +444,32 @@ final class BrowserController {
       focusAddress()
     } else if let view = selectedPage?.displayedView {
       pendingPaneFocus = view
-      focusPaneWhenAttached(view)
+      applyPendingPaneFocus(to: view)
     }
   }
 
-  /// A tab selected from outside its pair may be awaiting its SwiftUI mount.
+  /// Moving between single-page and split layouts replaces the page host.
+  private func remountSelectedPage() {
+    guard let id = session.selectedID else { return }
+    pageState[id]?.attachmentRevision += 1
+    guard let page = selectedPage?.displayedView, floatingVideoTabID != session.selectedID,
+      let responder = page.window?.firstResponder as? NSView, responder.isDescendant(of: page) else { return }
+    pendingPaneFocus = page
+  }
+
+  /// Old SwiftUI hosts relinquish their responder while the new host attaches.
   func focusPaneWhenAttached(_ view: WKWebView) {
+    guard pendingPaneFocus === view else { return }
+    DispatchQueue.main.async { [weak self, weak view] in
+      guard let view else { return }
+      self?.applyPendingPaneFocus(to: view)
+    }
+  }
+
+  private func applyPendingPaneFocus(to view: WKWebView) {
     guard pendingPaneFocus === view, let window = view.window else { return }
     pendingPaneFocus = nil
-    guard selectedPage?.displayedView === view, session.activeSplit != nil,
+    guard selectedPage?.displayedView === view,
       floatingVideoTabID != session.selectedID, palette == nil, window.attachedSheet == nil else { return }
     window.makeFirstResponder(view)
   }
@@ -866,9 +945,10 @@ final class BrowserController {
     } else {
       restoreVisibleTabIfNeeded(tab)
     }
-    if let split = session.activeSplit,
-      let partner = session.tab(split.left == tab.id ? split.right : split.left) {
-      restoreVisibleTabIfNeeded(partner)
+    if let group = session.activeSplit {
+      for id in group.tabs where id != tab.id {
+        if let pane = session.tab(id) { restoreVisibleTabIfNeeded(pane) }
+      }
     }
   }
 
@@ -904,7 +984,7 @@ final class BrowserController {
   }
 
   func refreshExtensionPages() {
-    let visibleIDs = session.activeSplit.map { [$0.left, $0.right] } ?? [session.selectedID].compactMap { $0 }
+    let visibleIDs = session.activeSplit?.tabs ?? [session.selectedID].compactMap { $0 }
     let visiblePageWasUnavailable = visibleIDs.contains {
       pageState[$0]?.extensionPageUnavailable == true || pages[$0]?.isUnavailableExtensionPage == true
     }

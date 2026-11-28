@@ -15,7 +15,6 @@ struct BrowserView: View {
   @State private var keyboardRail = false
   @FocusState private var railFocused: Bool
   @AccessibilityFocusState private var accessibleRailFocused: Bool
-  @State private var draggingSplitFraction: CGFloat?
   @State private var showWorkspace = false
   @FocusState private var addressFocused: Bool
   @State private var suggestingAddresses = false
@@ -284,50 +283,29 @@ struct BrowserView: View {
       Divider()
       if let split = browser.session.activeSplit {
         splitContent(split)
+      } else if let id = browser.session.selectedID {
+        pageContent(for: id).modifier(paneDrop(onto: id))
       } else {
-        pageContent(for: browser.session.selectedID)
+        pageContent(for: nil)
       }
     }
   }
 
   private func splitContent(_ split: BrowserSplit) -> some View {
-    GeometryReader { geometry in
-      let available = max(1, geometry.size.width - SidebarWidth.handle)
-      let minimum = min(150, available / 2)
-      let lower = max(available * CGFloat(BrowserSplit.fractionRange.lowerBound), minimum)
-      let limits = lower...max(lower, available - lower)
-      let preferredLeft = min(max(available * CGFloat(split.fraction), lower), limits.upperBound)
-      let left = draggingSplitFraction.map { min(max(available * $0, lower), limits.upperBound) } ?? preferredLeft
-      HStack(spacing: 0) {
-        splitPane(split.left, isLeft: true)
-          .frame(width: left)
-        ResizeHandle(width: left, limits: limits, label: "Split divider", identifier: "split-divider",
-                     help: "Drag to resize the panes. Double-click for equal widths.",
-                     resetWidth: available / 2, step: available * 0.05, percentageOf: available) { proposed, commit in
-          let fitted = min(max(proposed, lower), limits.upperBound)
-          if commit {
-            if fitted != preferredLeft {
-              browser.resizeSplit(to: Double(fitted / available))
-            }
-            draggingSplitFraction = nil
-          } else {
-            draggingSplitFraction = fitted / available
-          }
-        }
-        .frame(width: SidebarWidth.handle)
-        splitPane(split.right, isLeft: false)
-          .frame(maxWidth: .infinity)
-      }
+    TabSplitView(split: split, selected: browser.session.selectedID,
+                 resize: browser.resizeSplitDivider(after:to:)) { id, index in
+      splitPane(id, index: index, count: split.tabs.count)
     }
-    .onDisappear { draggingSplitFraction = nil }
   }
 
-  private func splitPane(_ id: UUID, isLeft: Bool) -> some View {
+  private func splitPane(_ id: UUID, index: Int, count: Int) -> some View {
     let status = browser.status(for: id)
     let origin = status.committedURL.flatMap(WebOrigin.init)?.displayName
     let title = browser.session.tab(id)?.title ?? origin ?? "New Tab"
     let selected = browser.session.selectedID == id
-    let label = isLeft ? "Focus Left Pane" : "Focus Right Pane"
+    let pair = count == 2
+    let label = pair ? (index == 0 ? "Focus Left Pane" : "Focus Right Pane") : "Focus Pane \(index + 1) of \(count)"
+    let identifier = pair ? (index == 0 ? "focus-left-pane" : "focus-right-pane") : "focus-pane-\(index + 1)"
     return VStack(spacing: 0) {
       Button {
         browser.focusSplitPaneFromMenu(id)
@@ -352,11 +330,24 @@ struct BrowserView: View {
       .accessibilityLabel(label)
       .accessibilityValue([title, origin].compactMap { $0 }.joined(separator: ", "))
       .accessibilityAddTraits(selected ? .isSelected : [])
-      .accessibilityIdentifier(isLeft ? "focus-left-pane" : "focus-right-pane")
+      .accessibilityIdentifier(identifier)
       Divider()
       pageContent(for: id, activate: { browser.focusSplitPane(id) })
     }
     .clipped()
+    .modifier(paneDrop(onto: id))
+  }
+
+  private func paneDrop(onto id: UUID) -> PaneDrop {
+    PaneDrop(dragged: $draggedRow, accepts: { item in
+      guard item.window == dragWindow, item.profile == browser.profile.id,
+        item.space == browser.session.selectedSpace.id, case .tab(let source) = item.row
+      else { return false }
+      return browser.canPlaceSplitTab(source, beside: id)
+    }, place: { item, before in
+      guard case .tab(let source) = item.row else { return false }
+      return browser.placeSplitTab(source, beside: id, before: before)
+    })
   }
 
   @ViewBuilder
@@ -380,7 +371,12 @@ struct BrowserView: View {
           Text("Reader is unavailable for this page.").font(.callout)
             .accessibilityIdentifier("reader-unavailable")
         }
-        PageHost(page: page.displayedView, activate: activate, onMount: browser.focusPaneWhenAttached)
+        let displayed = page.displayedView
+        PageHost(page: displayed, activate: activate, acceptsPage: {
+          guard browser.page(for: id)?.displayedView === displayed, browser.floatingVideoTabID != id else { return false }
+          if activate != nil { return browser.session.activeSplit?.contains(id) == true }
+          return browser.session.selectedID == id && browser.session.activeSplit == nil
+        }, onMount: browser.focusPaneWhenAttached)
           .id(status.attachmentRevision)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if status.extensionPageUnavailable {
@@ -1294,6 +1290,7 @@ private struct ExtensionActionButton: NSViewRepresentable {
 private struct PageHost: NSViewRepresentable {
   let page: WKWebView
   let activate: (() -> Void)?
+  let acceptsPage: () -> Bool
   let onMount: (WKWebView) -> Void
 
   func makeNSView(context: Context) -> Container { Container() }
@@ -1301,7 +1298,8 @@ private struct PageHost: NSViewRepresentable {
   func updateNSView(_ container: Container, context: Context) {
     container.activate = activate
     container.onMount = onMount
-    guard page.superview !== container, page.window?.identifier?.rawValue != "floating-video" else { return }
+    // A retiring SwiftUI stage must not take a page back from its replacement.
+    guard acceptsPage(), page.superview !== container, page.window?.identifier?.rawValue != "floating-video" else { return }
     for sibling in container.subviews { sibling.removeFromSuperview() }
     page.removeFromSuperview()
     page.frame = container.bounds
@@ -1359,56 +1357,5 @@ private struct PageHost: NSViewRepresentable {
         return event
       }
     }
-  }
-}
-
-private struct SidebarRowPayload: Codable, Transferable {
-  enum Siblings: Codable, Equatable {
-    case tabs, pins(UUID?), groups(UUID?)
-  }
-
-  let window: UUID
-  let profile: UUID?
-  let space: UUID
-  let siblings: Siblings
-  let row: WorkspaceRow
-
-  func canDrop(onto target: Self) -> Bool {
-    window == target.window && profile == target.profile && space == target.space
-      && siblings == target.siblings && row != target.row
-  }
-
-  static var transferRepresentation: some TransferRepresentation {
-    CodableRepresentation(contentType: UTType(exportedAs: "com.sightbrowser.workspace-row"))
-      .visibility(.ownProcess)
-  }
-}
-
-private struct SidebarRowDrag: ViewModifier {
-  let payload: SidebarRowPayload
-  @Binding var dragged: SidebarRowPayload?
-  @State private var hovered = false
-  let reorder: (WorkspaceRow) -> Bool
-
-  func body(content: Content) -> some View {
-    content
-      .contentShape(Rectangle())
-      .onDrag {
-        dragged = payload
-        let provider = NSItemProvider()
-        provider.register(payload)
-        return provider
-      }
-      .overlay {
-        if hovered && dragged?.canDrop(onto: payload) == true {
-          RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor)
-            .allowsHitTesting(false).accessibilityHidden(true)
-        }
-      }
-      .dropDestination(for: SidebarRowPayload.self) { items, _ in
-        defer { dragged = nil }
-        guard items.count == 1, let item = items.first, item.canDrop(onto: payload) else { return false }
-        return reorder(item.row)
-      } isTargeted: { hovered = $0 }
   }
 }
