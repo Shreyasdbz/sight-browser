@@ -40,7 +40,8 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertEqual(components.host, "clients2.google.com")
     XCTAssertEqual(components.path, "/service/update2/crx")
     XCTAssertEqual(
-      query, [
+      query,
+      [
         .init(name: "response", value: "redirect"),
         .init(name: "acceptformat", value: "crx3"),
         .init(name: "prodversion", value: "159.0.8154.34"),
@@ -98,9 +99,10 @@ final class BrowserControllerTests: XCTestCase {
       let optionsID = try XCTUnwrap(browser.session.selectedID)
       let page = try XCTUnwrap(browser.selectedPage?.webView)
       let fixtureURL = "http://127.0.0.1:8765/index.html"
-      _ = try await page.callAsyncJavaScript(
-        "await browser.tabs.create({url: target, active: false})",
-        arguments: ["target": fixtureURL], in: nil, in: .page)
+      let createdTabID = try await page.callAsyncJavaScript(
+        "return (await browser.tabs.create({url: target, active: false})).id;",
+        arguments: ["target": fixtureURL], contentWorld: .page)
+      _ = try XCTUnwrap(createdTabID as? NSNumber)
       XCTAssertEqual(browser.profile.id, profile)
       XCTAssertEqual(browser.session.selectedID, optionsID)
       XCTAssertEqual(browser.session.tabs.count, originalCount + 2)
