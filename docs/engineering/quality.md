@@ -88,7 +88,7 @@ On arm64 macOS 27.2.1, Horizontal, Vertical Tabs and Full Vertical retained a se
 
 Switching layouts mid-edit kept the draft and its caret at offset 28. The native overlay accepted a seven-character suffix at that position. Escape returned focus to the original web area, with a byte-identical fixture request log. The compact address and Cmd+L both accepted immediate typing. Return navigated the selected tab. The extension action regression holds the anchor through actual WebKit popover presentation and releases it on close.
 
-On arm64 macOS 26.6.2, VoiceOver’s live caption panel identified all three layout choices and the native menu checkmark on the selected one. It announced Reveal Tab Rail, moved to Hide Tab Rail after activation, and exposed address editing from the hidden rail. These checks used a disposable guest with VoiceOver enabled. Exact macOS 15.4 remains tracked under #16.
+On arm64 macOS 26.6.2, VoiceOver’s live caption panel identified all three layout choices and the native menu checkmark on the selected one. It announced Reveal Tab Rail, moved to Hide Tab Rail after activation, and identified the native address editor from the hidden rail, including the selected URL. Typing replaced the selected URL. Escape returned focus to the original fixture’s web content. These checks used a disposable guest with VoiceOver enabled. Exact macOS 15.4 remains tracked under #16.
 
 ## Article Reader
 
