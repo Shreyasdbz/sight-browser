@@ -231,7 +231,7 @@ final class CommandPalette {
     switch choice {
     case .match(.tab(let id)):
       guard browser.session.tab(id)?.isPrivate == isPrivate else { return }
-      browser.selectTab(id)
+      browser.selectTab(id, focusPane: true)
     case .match(.bookmark(let url)):
       guard !isPrivate, let page = browser.library.bookmarks.first(where: { $0.url == url }) else {
         return

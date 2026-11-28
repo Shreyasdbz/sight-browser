@@ -30,6 +30,12 @@ Choose **View → Browser Layout** or open **Sight → Settings**. Vertical Tabs
 
 **Cmd+Shift+D** toggles the bookmarks bar or rail section. In Full Vertical, the disclosure control also folds and unfolds bookmarks. The shelf shows the first 40 bookmarks in library order and gives access to the complete library. Private browsing excludes regular bookmarks. **Cmd+B** toggles auto-hide in either layout with a rail. Move to the left edge or activate **Reveal Tab Rail** to use the hidden rail. **Hide Tab Rail** dismisses it. The app retains the chosen layout and bookmark and rail preferences across launches.
 
+## Side-by-side tabs
+
+Select the tab you want on the left. In **Browser → Split Tab With**, choose a second tab from the same Space and browsing mode. Each pane keeps its own page and navigation history. Click in either pane to direct the address field, Back and Find there. **Control+Cmd+Left** and **Control+Cmd+Right** move focus between panes. Drag the divider to change how much space each page gets.
+
+Choose **Browser → Separate Split Tabs** to return to one page and keep both tabs. Selecting an unrelated tab hides the pair. Selecting either member brings it back. Regular pairs and divider positions restore with their Space and travel with offline workspace exports. Private pairs last for the current private session.
+
 ## Sidebar sizing
 
 Drag the divider between the workspace and the page, or focus it and press Left or Right to resize in 16-point steps. Double-click the divider to return to 222 points. Sight saves the width as an app preference so switching Spaces or profiles preserves the layout. A narrow window reserves 400 points for browsing and temporarily limits the sidebar. The available range at the 640-point window minimum is 190–231 points. At wider sizes the sidebar can grow to 440 points.
