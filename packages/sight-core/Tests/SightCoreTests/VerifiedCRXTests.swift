@@ -19,6 +19,15 @@ func verifiedCRXInstallsOnlyUntamperedPackages(rsa: Bool) throws {
   let zip = try makeZIP(in: base, paths: ["manifest.json", "scripts/main.js", "empty/"])
   let (data, listing) = try makeCRX(zip, rsaKeySize: rsa ? .bits2048 : nil)
   let verified = try VerifiedCRX(data: data, listing: listing)
+  #expect(verified.developerKeyHash.count == 32)
+  let withPin = try VerifiedCRX(
+    data: data, listing: listing, developerKeyHash: verified.developerKeyHash)
+  #expect(withPin.developerKeyHash == verified.developerKeyHash)
+  var wrongPin = verified.developerKeyHash
+  wrongPin[31] ^= 1
+  #expect(throws: VerifiedCRX.Rejection.identityMismatch) {
+    try VerifiedCRX(data: data, listing: listing, developerKeyHash: wrongPin)
+  }
   let target = base.appendingPathComponent("staging")
   try verified.extract(to: target)
   #expect(try Data(contentsOf: target.appendingPathComponent("manifest.json")) == Data("{}".utf8))
@@ -38,6 +47,19 @@ func verifiedCRXInstallsOnlyUntamperedPackages(rsa: Bool) throws {
   #expect(throws: VerifiedCRX.Rejection.identityMismatch) {
     try VerifiedCRX(data: wrongSigner, listing: wrongSignerListing)
   }
+}
+
+@Test
+func manifestKeyBackfillRequiresTheMatchingID() throws {
+  let key = P256.Signing.PrivateKey().publicKey.derRepresentation
+  let hash = Data(SHA256.hash(data: key))
+  let alphabet = Array("abcdefghijklmnop")
+  let id = String(hash.prefix(16).flatMap { [alphabet[Int($0 >> 4)], alphabet[Int($0 & 15)]] })
+  let encoded = key.base64EncodedString()
+  #expect(VerifiedCRX.developerKeyHash(manifestKey: encoded, extensionID: id) == hash)
+  #expect(VerifiedCRX.developerKeyHash(manifestKey: encoded, extensionID: "") == nil)
+  #expect(VerifiedCRX.developerKeyHash(manifestKey: "", extensionID: id) == nil)
+  #expect(VerifiedCRX.developerKeyHash(manifestKey: "!", extensionID: id) == nil)
 }
 
 @Test

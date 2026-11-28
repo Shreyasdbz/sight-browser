@@ -1,6 +1,40 @@
 # Feature 4 extension verification
 
-Regular profiles use separate WebKit extension controllers and package storage. Open **Manage Extensions**, paste a Chrome Web Store listing URL, and choose **Fetch for Review**. This fetches a CRX3 from Google's public endpoint and verifies the package and requested ID before review. Approve the required capabilities to load it. Use **Allow Access to This Site** or the **Granted Sites** list to manage each extension's scheme-and-host grants; after revocation, reload to clear previously injected page changes. Private tabs have no WebExtension controller. **Load Unpacked Folder** is debug-only and does not restore an installation across profile switches or restarts. Background updates are deferred to [#34](https://github.com/Shreyasdbz/sight-browser/issues/34); see [ADR 0003](../adr/0003-extensions.md) for the Store decision and risks.
+Regular profiles use separate WebKit extension controllers and package storage. Open **Manage Extensions**, paste a Chrome Web Store listing URL, and choose **Fetch for Review**. This fetches a CRX3 from Google's public endpoint and verifies the package and requested ID before review. Approve the required capabilities to load it. Use **Allow Access to This Site** or the **Granted Sites** list to manage each extension's scheme-and-host grants; after revocation, reload to clear previously injected page changes. Private tabs have no WebExtension controller. **Load Unpacked Folder** is debug-only and does not restore an installation across profile switches or restarts. See [ADR 0003](../adr/0003-extensions.md) for the Store decision and risks.
+
+## Verified update checks
+
+In an enabled Store extension's management row, **Check for Update** requests and verifies the latest offered CRX3. Where an older install lacks a matching manifest key, **Review Reinstall…** asks the user to approve establishing the full pin; approval resets site grants. Review the versions and new permissions before accepting an update. **Roll Back** consumes the sole retained package without restoring revoked grants or reversing vendor data migrations. There is no background polling. A package that requests only specific paths on a host cannot receive a permanent site grant there. WebKit can apply such a grant to content scripts across the host. Both the outgoing and incoming packages must qualify for a whole-site grant before Sight carries existing consent forward.
+
+On macOS 15.4 and current supported macOS, run the signed-fixture regression, then the full suite with the loopback server below:
+
+```sh
+xcodebuild -project apps/macos/Sight.xcodeproj -scheme Sight \
+  -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+  -only-testing:SightTests/BrowserControllerTests/testVerifiedExtensionUpdateReviewRollbackAndInterruptedCheck \
+  CODE_SIGNING_ALLOWED=NO test
+```
+
+In a disposable regular profile with a known-good older Store build, record the actual package manifest versions and independently check popup and options behavior before an update, after approval, after relaunch, and after rollback. Verify equal-version checks, review cancellation, re-enrollment with and without a matching stored key, and that broadened hosts stay off until granted. During a slow update, revoke access, disable, remove, switch profiles, and enter private browsing in separate trials; verify no stale approval or install appears. Confirm one rollback package after two approvals and no leftover staging after relaunch. For a forced termination before the active record commits, verify the old version still loads after restart. Do not claim that an extension's own storage migration can be undone. Record the tested versions, interrupt point and results under [#34](https://github.com/Shreyasdbz/sight-browser/issues/34).
+
+On an Apple M5 Pro running macOS 27.2.1 (26B131) with Xcode 27.2 (27B52), all 34 native unit tests and all six UI journeys passed with the app and test sources at `7f0a4c8`. The new native regressions exercise signed fixture upgrades, rollback, interruption, review cancellation, failed persistence and whole-site grant retention. Two packages with the same human-readable label retain distinct numeric versions after restore and rollback. All 42 SightCore tests passed on macOS and in the CI workflow’s Swift 6.2.3 Jammy container. The Linux run covered 858/864 executable lines (99.31%) and 88/89 changed lines (98.88%).
+
+The UI runner initially exited before connecting. The successful local run used a fresh DerivedData directory, a **build-for-testing** with `CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual CODE_SIGNING_ALLOWED=YES CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO`, then **test-without-building** with the generated `.xctestrun` and the two loopback fixtures. No system security settings changed. Exact macOS 15.4 remains a release qualification.
+
+The review follow-up passed all 42 SightCore tests and both native updater tests on the same arm64 macOS 27.2.1 host. Two fixture releases share the display name `Stable`; the manager recovers numeric package version `2.0` from a legacy record and shows `1.0` after rollback. Portable fixtures independently exercise removal of match exclusions and globs on an already-declared host.
+
+### Dark Reader update and rollback on macOS 27.2.1
+
+The live Store offered Dark Reader **4.9.135**. Its historical **4.9.129** CRX3 from Google had SHA-256 `9dcb1bd6dcad43892ddc028ff65f982df3edba135a9a6445e4fa71671e37aa13`. Sight’s production CRX verifier checked the older package against the developer key pin from the live install. The test seeded only that verified older release into a disposable profile, then used the shipping manager controls in an isolated Debug build. The vendor popup provided an independent version check. The older release showed its ten-year anniversary and the newer one its twelve-year anniversary.
+
+| Action | Observed in Sight |
+| --- | --- |
+| Check for an update and cancel | Review showed 4.9.129 → 4.9.135, with no changed permission declarations. Cancellation kept 4.9.129 active. |
+| Force-quit during a second pending review | Relaunch opened 4.9.129. The unapproved update was inactive. |
+| Approve the live offer and relaunch | The manager showed 4.9.135, its twelve-year popup opened, and the sole rollback target was 4.9.129. A fresh Store check reported the installed release was current. |
+| Roll back, relaunch and check private browsing | The ten-year popup returned and the rollback slot was consumed. After relaunch the active manifest and install record both contained 4.9.129. Only the active resources and install record remained. The private tab exposed neither extension actions nor the manager. |
+
+The vendor used the same resource for options and its popup. A separately opened options tab and process termination during the atomic write were outside the live check. The signed-fixture test injects a failed record write and verifies recovery. The broader vendor matrix and exact macOS 15.4 run remain open under [#11](https://github.com/Shreyasdbz/sight-browser/issues/11).
 
 ## First-party runtime fixture
 

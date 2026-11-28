@@ -28,13 +28,28 @@ public struct VerifiedCRX: Sendable {
 
   private let archive: Data
 
-  /// Verifies the signed header and ZIP bytes with SHA-256 RSA PKCS#1 v1.5 or P-256 ECDSA.
-  /// A legacy RSA developer key also requires a valid signature from the pinned Store publisher.
-  public init(data: Data, listing: ChromeWebStoreListing) throws {
-    try self.init(data: data, listing: listing, publisherKeyHash: Self.storePublisherKeyHash)
+  /// The full SHA-256 digest of the verified developer public key.
+  public let developerKeyHash: Data
+
+  /// Derives a full key pin from an installed manifest key only if it matches the Store ID.
+  public static func developerKeyHash(manifestKey: String, extensionID: String) -> Data? {
+    guard let key = Data(base64Encoded: manifestKey), !key.isEmpty else { return nil }
+    let hash = Data(SHA256.hash(data: key))
+    return Self.extensionID(Data(hash.prefix(16))) == extensionID ? hash : nil
   }
 
-  init(data: Data, listing: ChromeWebStoreListing, publisherKeyHash: [UInt8]) throws {
+  /// Verifies the signed header and ZIP bytes with SHA-256 RSA PKCS#1 v1.5 or P-256 ECDSA.
+  /// A legacy RSA developer key also requires a valid signature from the pinned Store publisher.
+  public init(data: Data, listing: ChromeWebStoreListing, developerKeyHash: Data? = nil) throws {
+    try self.init(
+      data: data, listing: listing, publisherKeyHash: Self.storePublisherKeyHash,
+      developerKeyHash: developerKeyHash)
+  }
+
+  init(
+    data: Data, listing: ChromeWebStoreListing, publisherKeyHash: [UInt8],
+    developerKeyHash expectedKeyHash: Data? = nil
+  ) throws {
     guard (12...Self.maximumPackageSize).contains(data.count),
       data.prefix(8).elementsEqual([67, 114, 50, 52, 3, 0, 0, 0])
     else { throw Rejection.malformed }
@@ -61,7 +76,7 @@ public struct VerifiedCRX: Sendable {
     hash.update(data: signedHeader)
     hash.update(data: archive)
     let digest = hash.finalize()
-    var developerProof = false
+    var verifiedKeyHash: Data?
     var legacyDeveloperProof = false
     var publisherProof = false
     for (bytes, algorithm) in proofList {
@@ -76,12 +91,21 @@ public struct VerifiedCRX: Sendable {
         else { throw Rejection.invalidSignature }
         legacyDeveloperProof = true
       }
-      if isDeveloper { developerProof = true }
+      if isDeveloper {
+        let hash = Data(fingerprint)
+        guard verifiedKeyHash == nil || verifiedKeyHash == hash else {
+          throw Rejection.identityMismatch
+        }
+        verifiedKeyHash = hash
+      }
       if algorithm == .ecdsa, fingerprint.elementsEqual(publisherKeyHash) { publisherProof = true }
     }
-    guard developerProof else { throw Rejection.identityMismatch }
+    guard let verifiedKeyHash, expectedKeyHash == nil || expectedKeyHash == verifiedKeyHash else {
+      throw Rejection.identityMismatch
+    }
     guard !legacyDeveloperProof || publisherProof else { throw Rejection.invalidSignature }
     self.archive = archive
+    developerKeyHash = verifiedKeyHash
   }
 
   private static func verifyLegacyRSA(key: Data, signature: Data, digest: SHA256.Digest) -> Bool {
