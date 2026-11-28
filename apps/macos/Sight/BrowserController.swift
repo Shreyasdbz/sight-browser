@@ -27,6 +27,8 @@ final class BrowserController {
     var isLoading = false
     var error: String?
     var extensionPageUnavailable = false
+    // Returning a borrowed web view can require a fresh host even when this tab stayed selected.
+    var attachmentRevision = 0
   }
 
   private static let signposter = OSSignposter(
@@ -53,6 +55,12 @@ final class BrowserController {
   var libraryPanel: LibraryPanel?
   private(set) var diskCleanup: DiskCleanup?
   private(set) var memoryCleanup: MemoryCleanup?
+  private(set) var floatingVideoTabID: UUID?
+  private(set) var floatingVideoMessage: String?
+  private var preparingVideoIn: UUID?
+  private var videoRequestValid = false
+  private var videoPanel: FloatingVideoPanel?
+  private weak var videoSourceWindow: NSWindow?
   // Only released regular tabs have a snapshot. Switching profiles discards it.
   private var releasedPages: [UUID: (state: Any, zoom: CGFloat, scroll: CGPoint?, url: URL)] = [:]
   private(set) var findRequest = 0
@@ -153,6 +161,7 @@ final class BrowserController {
 
   func toggleReader() {
     guard canToggleReader, let page = selectedPage else { return }
+    if let id = session.selectedID { stopFloatingVideo(for: id) }
     Task { await page.reader.toggle(for: page) }
   }
 
@@ -195,6 +204,7 @@ final class BrowserController {
   func selectProfile(_ id: UUID?) async {
     guard ready, profile.id != id, let target = profiles.first(where: { $0.id == id })
     else { return }
+    endFloatingVideo()
     dismissPalette()
     closeDiskCleanup()
     closeMemoryCleanup()
@@ -351,6 +361,7 @@ final class BrowserController {
 
   func closeTab(_ id: UUID) {
     guard ready, let tab = session.tab(id) else { return }
+    stopFloatingVideo(for: id)
     session.close(id)
     releasedPages[id] = nil
     pages[id] = nil
@@ -480,6 +491,7 @@ final class BrowserController {
   func importWorkspace(_ imported: BrowserSession) async -> Bool {
     guard ready, allowsWrites else { return false }
     let candidate = imported.portableWorkspace()
+    endFloatingVideo()
     dismissPalette()
     closeDiskCleanup()
     closeMemoryCleanup()
@@ -519,7 +531,7 @@ final class BrowserController {
     return url
   }
 
-  @ObservationIgnored var presentPageShare: @MainActor (URL, WKWebView) -> Void = { url, view in
+  @ObservationIgnored var presentPageShare: @MainActor (URL, NSView) -> Void = { url, view in
     guard let window = view.window, window.isKeyWindow, window.attachedSheet == nil else { return }
     let edge: NSRectEdge = view.isFlipped ? .maxY : .minY
     let anchor = NSRect(x: view.bounds.maxX - 12, y: view.isFlipped ? 12 : view.bounds.maxY - 12,
@@ -528,9 +540,12 @@ final class BrowserController {
   }
 
   func shareSelectedPage() {
-    guard let url = shareablePageURL, let view = selectedPage?.displayedView else { return }
+    guard let url = shareablePageURL else { return }
+    let anchor: NSView? = floatingVideoTabID == session.selectedID
+      ? videoSourceWindow?.contentView : selectedPage?.displayedView
+    guard let anchor else { return }
     dismissPalette()
-    presentPageShare(url, view)
+    presentPageShare(url, anchor)
   }
 
   func copyAddress(clean: Bool, to board: NSPasteboard) {
@@ -771,6 +786,11 @@ final class BrowserController {
   }
 
   private func revealSelection(navigatingTo destination: URL? = nil) {
+    floatingVideoMessage = nil
+    if let pending = preparingVideoIn, pending != session.selectedID { videoRequestValid = false }
+    if let source = floatingVideoTabID, session.tab(source)?.isPrivate != isPrivateSelection {
+      endFloatingVideo()
+    }
     if let memoryCleanup, memoryCleanup.isPrivate != isPrivateSelection { closeMemoryCleanup() }
     if isPrivateSelection { closeDiskCleanup() }
     dismissPalette()
@@ -899,16 +919,19 @@ final class BrowserController {
 
   private func receive(_ change: PageDriver.Change, for id: UUID) {
     guard ready, pages[id] != nil, let tab = session.tab(id) else { return }
-    var state = pageState[id, default: PageState()]
     switch change {
     case .started, .committed, .sameDocument, .failed, .terminated:
+      stopFloatingVideo(for: id)
+      if id == session.selectedID { floatingVideoMessage = nil }
       pages[id]?.invalidatePaletteText()
       if id == session.selectedID { dismissPalette() }
     default: break
     }
+    var state = pageState[id, default: PageState()]
     switch change {
     case .started:
-      state = PageState(committedURL: state.committedURL, isLoading: true)
+      state = PageState(committedURL: state.committedURL, isLoading: true,
+                        attachmentRevision: state.attachmentRevision)
     case .committed(let url, let title, _), .finished(let url, let title),
       .sameDocument(let url, let title):
       state.committedURL = url
@@ -1036,6 +1059,80 @@ final class BrowserController {
 }
 
 extension BrowserController {
+  /// Floating reuses the live document and belongs to its original tab and browsing mode.
+  var canFloatVideo: Bool {
+    guard ready, floatingVideoTabID == nil, preparingVideoIn == nil, !status.isLoading,
+      status.error == nil, let url = addressForCopy, let page = selectedPage else { return false }
+    return page.webView.url == url && page.reader.view == nil
+  }
+
+  func requestFloatingVideo() {
+    guard canFloatVideo, let page = selectedPage else { return }
+    let generation = page.releaseGeneration
+    Task { @MainActor [weak self] in
+      guard let self, selectedPage === page, page.releaseGeneration == generation else { return }
+      await floatVideo()
+    }
+  }
+
+  func floatVideo() async {
+    guard canFloatVideo, let id = session.selectedID, let page = selectedPage else { return }
+    let generation = page.releaseGeneration
+    preparingVideoIn = id
+    videoRequestValid = true
+    floatingVideoMessage = nil
+    defer { preparingVideoIn = nil; videoRequestValid = false }
+    page.onFloatingVideoEnded = { [weak self, weak page] in
+      guard let self, let page, pages[id] === page else { return }
+      stopFloatingVideo(for: id)
+    }
+    let prepared = await page.prepareFloatingVideo()
+    guard videoRequestValid, !Task.isCancelled, ready, id == session.selectedID,
+      pages[id] === page, page.releaseGeneration == generation else {
+      page.onFloatingVideoEnded = nil
+      page.endFloatingVideo()
+      return
+    }
+    guard prepared else {
+      page.onFloatingVideoEnded = nil
+      floatingVideoMessage = "No video on this page is available to float."
+      return
+    }
+    videoSourceWindow = page.webView.window
+    floatingVideoTabID = id
+    let panel = FloatingVideoPanel(webView: page.webView,
+      onReturn: { [weak self] in self?.endFloatingVideo(returnToSource: true) },
+      onClose: { [weak self] in self?.endFloatingVideo() })
+    videoPanel = panel
+    panel.show()
+  }
+
+  func endFloatingVideo(returnToSource: Bool = false) {
+    if let pending = preparingVideoIn {
+      videoRequestValid = false
+      pages[pending]?.onFloatingVideoEnded = nil
+      pages[pending]?.endFloatingVideo()
+    }
+    guard let id = floatingVideoTabID else { return }
+    pages[id]?.onFloatingVideoEnded = nil
+    pages[id]?.endFloatingVideo()
+    videoPanel?.dismiss()
+    videoPanel = nil
+    floatingVideoTabID = nil
+    pageState[id]?.attachmentRevision += 1
+    if returnToSource, ready, session.tab(id) != nil {
+      selectTab(id)
+      videoSourceWindow?.makeKeyAndOrderFront(nil)
+    }
+    videoSourceWindow = nil
+  }
+
+  private func stopFloatingVideo(for id: UUID) {
+    if floatingVideoTabID == id || preparingVideoIn == id { endFloatingVideo() }
+  }
+}
+
+extension BrowserController {
   func openMemoryCleanup() {
     guard ready, memoryCleanup == nil, diskCleanup == nil, libraryPanel == nil else { return }
     dismissPalette()
@@ -1066,6 +1163,7 @@ extension BrowserController {
   }
 
   private func releaseBlocker(for id: UUID, page: PageDriver) -> String? {
+    if floatingVideoTabID == id || preparingVideoIn == id { return "Floating video" }
     if id == session.selectedID { return "Current tab" }
     if downloads.hasActiveDownload(for: id) { return "Download in progress" }
     if pageState[id]?.error != nil { return "Page needs attention" }

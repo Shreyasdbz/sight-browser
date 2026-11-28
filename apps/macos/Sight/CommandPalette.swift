@@ -42,9 +42,12 @@ final class CommandPalette {
     case websiteData = "Manage Website Data"
     case tabMemory = "Manage Tab Memory"
     case sharePage = "Share Page…"
+    case floatVideo = "Float Video"
+    case returnVideo = "Return Video to Tab"
 
     func matches(_ term: String) -> Bool {
       if term.isEmpty || rawValue.localizedCaseInsensitiveContains(term) { return true }
+      if self == .floatVideo { return "Picture in Picture".localizedCaseInsensitiveContains(term) || term.lowercased() == "pip" }
       guard self == .sharePage else { return false }
       return ["Add to Notes", "Add to Reminders"].contains { $0.localizedCaseInsensitiveContains(term) }
     }
@@ -55,6 +58,8 @@ final class CommandPalette {
       case .save: browser.canSavePalettePage
       case .tabMemory: true
       case .sharePage: browser.shareablePageURL != nil
+      case .floatVideo: browser.canFloatVideo
+      case .returnVideo: browser.floatingVideoTabID != nil
       case .readingList, .websiteData: !browser.isPrivateSelection
       }
     }
@@ -241,6 +246,8 @@ final class CommandPalette {
     case .action(.websiteData): browser.openDiskCleanup()
     case .action(.tabMemory): browser.openMemoryCleanup()
     case .action(.sharePage): browser.shareSelectedPage()
+    case .action(.floatVideo): browser.requestFloatingVideo()
+    case .action(.returnVideo): browser.endFloatingVideo(returnToSource: true)
     }
   }
 }

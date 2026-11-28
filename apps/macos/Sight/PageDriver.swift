@@ -65,6 +65,33 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     case committed(WKNavigation?)
   }
 
+  private let floatingVideo = FloatingVideo()
+  var onFloatingVideoEnded: (() -> Void)? {
+    get { floatingVideo.onEnded }
+    set { floatingVideo.onEnded = newValue }
+  }
+
+  /// Starts floating only a loaded video in this selected page's main document.
+  func prepareFloatingVideo() async -> Bool {
+    guard isSelected(), !isExtensionPage, reader.view == nil, requested == nil,
+      !isMainFrameProvisional, webView.fullscreenState == .notInFullscreen,
+      let url = committedURL, WebOrigin(url) != nil, webView.url == url
+    else { return false }
+    let generation = documentGeneration
+    let request = UUID().uuidString
+    guard await floatingVideo.prepare(in: webView, url: url, request: request),
+      floatingVideo.matches(request)
+    else { return false }
+    guard !Task.isCancelled, isSelected(), documentGeneration == generation, requested == nil,
+      !isMainFrameProvisional, committedURL == url, webView.url == url,
+      reader.view == nil, webView.fullscreenState == .notInFullscreen
+    else { floatingVideo.end(); return false }
+    return true
+  }
+
+  /// Restores the source player without replacing or seeking its media.
+  func endFloatingVideo() { floatingVideo.end() }
+
   let reader = ArticleReader()
   var displayedView: WKWebView { reader.view ?? webView }
   var canReadArticle: Bool {
@@ -133,6 +160,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     if !webView.configuration.websiteDataStore.isPersistent { return "Private tab" }
     if isExtensionPage { return "Extension page" }
     if reader.view != nil { return "Reader is open" }
+    if floatingVideo.isActive { return "Video is floating" }
     if mediaConsentPending { return "Permission request in progress" }
     if webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none {
       return "Camera or microphone capture"
@@ -288,6 +316,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private func begin(_ navigation: WKNavigation?, target: Target?, restoring: Bool = false) -> Bool
   {
     guard let navigation else { return false }
+    floatingVideo.end(notify: true)
     pendingWakeURL = nil
     if !restoring { wakeScroll = nil }
     documentGeneration += 1
@@ -501,6 +530,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     if let stoppedNavigation, stoppedNavigation == navigation { return }
+    floatingVideo.end(notify: true)
     paletteResponseNavigation = nil
     paletteDocumentEligible = false
     reader.dismiss()
@@ -612,6 +642,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    floatingVideo.end(notify: true)
     documentGeneration += 1
     reader.dismiss()
     committedURL = nil
@@ -639,6 +670,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         let actual = (try? result.get()) as? String, URL(string: actual) == url
       else { return }
       if requested?.target?.url == url { requested = nil }
+      floatingVideo.end(notify: true)
       documentGeneration += 1
       reader.dismiss()
       if previous.absoluteString.components(separatedBy: "#").first != url.absoluteString.components(separatedBy: "#").first {

@@ -8,6 +8,51 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testFloatingVideoReturnsToItsSourceAndClosesWithTheTab() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    let source = "http://127.0.0.1:8765/floating-video.html"
+    visit(source, in: app)
+    assertTab("Floating Video Fixture", at: 0, in: app)
+    let play = app.webViews.buttons["Play fixture video"]
+    XCTAssertTrue(play.waitForExistence(timeout: 10))
+    play.click()
+    func float() {
+      app.menuBars.menuBarItems["Browser"].click()
+      app.menuItems["Float Video"].click()
+    }
+    float()
+    let panel = app.windows["Floating Video"]
+    XCTAssertTrue(panel.waitForExistence(timeout: 10))
+    let returnToTab = panel.buttons["return-to-video-tab"]
+    XCTAssertTrue(returnToTab.exists)
+    app.typeKey("t", modifierFlags: .command)
+    visit(second, in: app)
+    assertTab("Second Fixture", at: 1, in: app)
+    XCTAssertTrue(panel.exists)
+    returnToTab.click()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    assertAddress(source, in: app)
+    XCTAssertTrue(play.waitForExistence(timeout: 8))
+
+    float()
+    XCTAssertTrue(panel.waitForExistence(timeout: 8))
+    panel.buttons["close-floating-video"].click()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    assertAddress(source, in: app)
+    float()
+    XCTAssertTrue(panel.waitForExistence(timeout: 8))
+    app.buttons["close-tab"].click()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 8))
+    assertAddress(second, in: app)
+  }
+
   func testFileMenuOffersShareAlongsidePrintOnlyForARegularPage() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
