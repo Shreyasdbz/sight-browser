@@ -23,6 +23,7 @@ struct BrowserView: View {
   }
 
   private enum NameAction {
+    case newProfile
     case newSpace
     case renameSpace(UUID)
     case newGroup(UUID?)
@@ -30,6 +31,7 @@ struct BrowserView: View {
 
     var title: String {
       switch self {
+      case .newProfile: "New Profile"
       case .newSpace: "New Space"
       case .renameSpace: "Rename Space"
       case .newGroup: "New Pinned Group"
@@ -39,6 +41,7 @@ struct BrowserView: View {
 
     var confirmation: String {
       switch self {
+      case .newProfile: "Create Profile"
       case .newSpace: "Create Space"
       case .newGroup: "Create Group"
       case .renameSpace, .renameGroup: "Rename"
@@ -110,6 +113,25 @@ struct BrowserView: View {
   private var sidebar: some View {
     let space = browser.session.selectedSpace
     return VStack(alignment: .leading, spacing: 10) {
+      Menu {
+        ForEach(browser.profiles) { profile in
+          Button {
+            Task { await browser.selectProfile(profile.id) }
+          } label: {
+            if profile.id == browser.profile.id {
+              Label(profile.name, systemImage: "checkmark")
+            } else {
+              Text(profile.name)
+            }
+          }
+        }
+        Divider()
+        Button("New Profile…") { prompt(.newProfile) }
+      } label: {
+        Label(browser.profile.name, systemImage: "person.crop.circle").lineLimit(1)
+      }
+      .accessibilityLabel("Profiles: \(browser.profile.name)")
+      .accessibilityIdentifier("profile-switcher")
       HStack {
         Menu {
           ForEach(browser.session.spaces) { entry in
@@ -261,14 +283,14 @@ struct BrowserView: View {
       browser.selectTab(tab.id)
       if browser.selectedPage != nil { addressFocused = false }
     } label: {
-      Label(title, systemImage: tab.pin == nil ? "globe" : "pin")
+      Label(title, systemImage: tab.isPrivate ? "eye.slash" : (tab.pin == nil ? "globe" : "pin"))
         .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
           selected ? Color.accentColor.opacity(0.22) : Color.clear, in: .rect(cornerRadius: 5))
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(title)
+    .accessibilityLabel(tab.isPrivate ? "Private tab: \(title)" : title)
     .accessibilityIdentifier("tab-\(index)")
     .accessibilityAddTraits(selected ? .isSelected : [])
     .contextMenu { tabActions(tab, in: space) }
@@ -322,6 +344,9 @@ struct BrowserView: View {
 
   private func saveName() {
     switch naming {
+    case .newProfile:
+      let profileName = name
+      Task { await browser.createProfile(profileName) }
     case .newSpace: browser.createSpace(name)
     case .renameSpace(let id): browser.renameSpace(id, to: name)
     case .newGroup(let parent):
@@ -374,6 +399,11 @@ struct BrowserView: View {
   private var navigationBar: some View {
     VStack(alignment: .leading, spacing: 3) {
       HStack(spacing: 6) {
+        if browser.isPrivateSelection {
+          Label("Private", systemImage: "eye.slash")
+            .font(.caption)
+            .accessibilityIdentifier("private-browsing")
+        }
         control("Back", image: "chevron.left", id: "go-back", action: browser.goBack)
           .disabled(browser.selectedPage?.webView.canGoBack != true)
         control("Forward", image: "chevron.right", id: "go-forward", action: browser.goForward)

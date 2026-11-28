@@ -65,9 +65,10 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     return false
   }
 
-  init(publish: @escaping (Change) -> Void) {
+  init(dataStore: WKWebsiteDataStore, publish: @escaping (Change) -> Void) {
     self.publish = publish
     let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = dataStore
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     webView = WKWebView(frame: .zero, configuration: configuration)
     super.init()

@@ -7,6 +7,76 @@ import XCTest
 @testable import Sight
 
 final class BrowserControllerTests: XCTestCase {
+  @MainActor
+  func testProfileAndPrivateStoresIsolateCookiesAndWorkspaces() async throws {
+    let directory = temporaryDirectory()
+    let suite = "Sight.Tests.\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer {
+      defaults.removePersistentDomain(forName: suite)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await browser.start()
+    browser.openRegularTab()
+    let originallySelected = browser.session.selectedID
+    await browser.createProfile("Work")
+    let workID = try XCTUnwrap(browser.profile.id)
+    XCTAssertNotEqual(browser.session.selectedID, originallySelected)
+
+    browser.addressText = "http://127.0.0.1:8765/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let workStore = try XCTUnwrap(browser.selectedPage?.webView.configuration.websiteDataStore)
+    XCTAssertEqual(workStore.identifier, workID)
+    let workLoaded = await waitUntil { browser.status.committedURL?.path == "/index.html" }
+    XCTAssertTrue(workLoaded)
+    let workTab = browser.session.selectedID
+    let cookie = try XCTUnwrap(
+      HTTPCookie(properties: [
+        .domain: "example.test", .path: "/", .name: "fixture", .value: "work",
+      ]))
+    await workStore.httpCookieStore.setCookie(cookie)
+    let workCookies = await workStore.httpCookieStore.allCookies()
+    XCTAssertTrue(workCookies.contains { $0.name == cookie.name })
+
+    browser.openPrivateTab()
+    browser.addressText = "http://127.0.0.1:8765/second.html"
+    XCTAssertTrue(browser.submitAddress())
+    let privateStore = try XCTUnwrap(browser.selectedPage?.webView.configuration.websiteDataStore)
+    XCTAssertFalse(privateStore.isPersistent)
+    let privateCookies = await privateStore.httpCookieStore.allCookies()
+    XCTAssertTrue(privateCookies.isEmpty)
+    await privateStore.httpCookieStore.setCookie(cookie)
+    browser.closeSelected()
+    XCTAssertFalse(browser.session.canReopen)
+    browser.openPrivateTab()
+    browser.addressText = "http://127.0.0.1:8765/second.html"
+    XCTAssertTrue(browser.submitAddress())
+    let freshStore = try XCTUnwrap(browser.selectedPage?.webView.configuration.websiteDataStore)
+    let freshCookies = await freshStore.httpCookieStore.allCookies()
+    XCTAssertFalse(freshStore === privateStore)
+    XCTAssertTrue(freshCookies.isEmpty)
+
+    await browser.selectProfile(nil)
+    XCTAssertEqual(browser.session.selectedID, originallySelected)
+    browser.addressText = "http://127.0.0.1:8765/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let regularStore = try XCTUnwrap(browser.selectedPage?.webView.configuration.websiteDataStore)
+    let regularCookies = await regularStore.httpCookieStore.allCookies()
+    XCTAssertTrue(regularStore.isPersistent)
+    XCTAssertFalse(regularCookies.contains { $0.domain == cookie.domain && $0.name == cookie.name })
+    await browser.flush()
+
+    let reopened = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await reopened.start()
+    XCTAssertTrue(reopened.profiles.contains { $0.id == workID })
+    await reopened.selectProfile(workID)
+    XCTAssertEqual(reopened.session.selectedID, workTab)
+    XCTAssertFalse(reopened.session.tabs.contains(where: \.isPrivate))
+    await reopened.selectProfile(nil)
+    await workStore.httpCookieStore.delete(cookie)
+  }
+
   func testAppTransportSecurityExceptionIsScopedToWebViews() throws {
     let settings = try XCTUnwrap(
       Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Bool])

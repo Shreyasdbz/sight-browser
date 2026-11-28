@@ -8,6 +8,30 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testPrivateTabIsLabeledAndDoesNotRestore() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    visit(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+    app.typeKey("n", modifierFlags: [.command, .shift])
+    let indicator = app.descendants(matching: .any)["private-browsing"]
+    XCTAssertTrue(indicator.waitForExistence(timeout: 5))
+    visit(second, in: app)
+    assertTab("Private tab: Second Fixture", at: 1, in: app)
+
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    app.launch()
+    assertAddress(first, in: app)
+    XCTAssertFalse(app.buttons["tab-1"].exists)
+    XCTAssertFalse(indicator.exists)
+  }
+
   func testKeyboardTabsAndRecoveryAfterWindowCloseForcedExitAndQuit() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

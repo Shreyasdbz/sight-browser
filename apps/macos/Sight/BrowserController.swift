@@ -2,12 +2,18 @@
 import Foundation
 import Observation
 import SightCore
+import WebKit
 import os
 
 /// Coordinates one window. The selected page is realized on demand, not while decoding a session.
 @MainActor
 @Observable
 final class BrowserController {
+  struct Profile: Codable, Identifiable {
+    let id: UUID?
+    let name: String
+  }
+
   struct PageState {
     var committedURL: URL?
     var isLoading = false
@@ -16,8 +22,14 @@ final class BrowserController {
 
   private static let signposter = OSSignposter(
     subsystem: "com.sightbrowser.Sight", category: "Session")
-  private let store: SessionStore
-  private let saveSession: (BrowserSession) async throws -> Void
+  private let sessionDirectory: URL
+  private let profileDefaults: UserDefaults
+  private let defaultStore: SessionStore
+  private var store: SessionStore
+  private let saveOverride: ((BrowserSession) async throws -> Void)?
+  private var regularDataStore: WKWebsiteDataStore = .default()
+  private(set) var profiles: [Profile]
+  private(set) var profile = Profile(id: nil, name: "Default")
   private(set) var session = BrowserSession()
   private(set) var ready = false
   private(set) var sessionWarning: String?
@@ -28,16 +40,30 @@ final class BrowserController {
   private var pendingWrite: Task<Void, Never>?
   private var pages: [UUID: PageDriver] = [:]
   private var pageState: [UUID: PageState] = [:]
+  private var privateDataStore: WKWebsiteDataStore?
 
   init(
-    store: SessionStore? = nil, saveSession: ((BrowserSession) async throws -> Void)? = nil
+    store: SessionStore? = nil, sessionDirectory: URL? = nil,
+    profileDefaults: UserDefaults? = nil,
+    saveSession: ((BrowserSession) async throws -> Void)? = nil
   ) {
-    let store = store ?? SessionStore(directory: Self.sessionDirectory())
-    self.store = store
-    self.saveSession = saveSession ?? { try await store.save($0) }
+    let directory = sessionDirectory ?? Self.defaultSessionDirectory()
+    let defaults = profileDefaults ?? Self.defaultProfilePreferences(directory: directory)
+    self.sessionDirectory = directory
+    self.profileDefaults = defaults
+    let defaultStore = store ?? SessionStore(directory: directory)
+    self.defaultStore = defaultStore
+    self.store = defaultStore
+    saveOverride = saveSession
+    let saved =
+      defaults.data(forKey: "local-profiles").flatMap {
+        try? JSONDecoder().decode([Profile].self, from: $0)
+      } ?? []
+    profiles = [Profile(id: nil, name: "Default")] + saved.filter { $0.id != nil }
   }
 
   var selectedPage: PageDriver? { session.selectedID.flatMap { pages[$0] } }
+  var isPrivateSelection: Bool { session.selectedID.flatMap(session.tab)?.isPrivate == true }
   var status: PageState { session.selectedID.flatMap { pageState[$0] } ?? PageState() }
   var realizedPageCount: Int { pages.count }
   var selectedIndex: Int? { session.tabs.firstIndex { $0.id == session.selectedID } }
@@ -49,6 +75,42 @@ final class BrowserController {
     let displayHost = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
     let port = url.port.map { ":\($0)" } ?? ""
     return "\(scheme)://\(displayHost)\(port)"
+  }
+
+  func createProfile(_ name: String) async {
+    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard ready, !clean.isEmpty, !profiles.contains(where: { $0.name == clean }) else { return }
+    let entry = Profile(id: UUID(), name: clean)
+    let named = profiles.filter { $0.id != nil } + [entry]
+    guard let data = try? JSONEncoder().encode(named) else { return }
+    profileDefaults.set(data, forKey: "local-profiles")
+    profiles.append(entry)
+    await selectProfile(entry.id)
+  }
+
+  func selectProfile(_ id: UUID?) async {
+    guard ready, profile.id != id, let target = profiles.first(where: { $0.id == id })
+    else { return }
+    ready = false
+    await flush()
+    pendingWrite = nil
+    pages.removeAll()
+    pageState.removeAll()
+    privateDataStore = nil
+    session = BrowserSession()
+    sessionWarning = nil
+    allowsWrites = true
+    profile = target
+    if let id {
+      regularDataStore = WKWebsiteDataStore(forIdentifier: id)
+      let directory = sessionDirectory.appendingPathComponent("Profiles", isDirectory: true)
+        .appendingPathComponent(id.uuidString, isDirectory: true)
+      store = SessionStore(directory: directory)
+    } else {
+      regularDataStore = .default()
+      store = defaultStore
+    }
+    await start()
   }
 
   /// Restores metadata and only wakes the selected page.
@@ -77,19 +139,25 @@ final class BrowserController {
   }
 
   /// Queues an empty tab and moves keyboard focus to its address field.
-  func openTab() {
+  func openTab() { openTab(isPrivate: isPrivateSelection) }
+
+  func openPrivateTab() { openTab(isPrivate: true) }
+
+  func openRegularTab() { openTab(isPrivate: false) }
+
+  private func openTab(isPrivate: Bool) {
     guard ready else { return }
-    session.open()
+    session.open(isPrivate: isPrivate)
     revealSelection()
     focusAddress()
-    save()
+    if !isPrivate { save() }
   }
 
   func selectTab(_ id: UUID) {
-    guard ready, session.tab(id) != nil else { return }
+    guard ready, let tab = session.tab(id) else { return }
     session.select(id)
     revealSelection()
-    save()
+    if !tab.isPrivate { save() }
   }
 
   func focusAddress() { focusRequest += 1 }
@@ -100,10 +168,13 @@ final class BrowserController {
   }
 
   func closeTab(_ id: UUID) {
-    guard ready, session.tab(id) != nil else { return }
+    guard ready, let tab = session.tab(id) else { return }
     session.close(id)
     pages[id] = nil
     pageState[id] = nil
+    if tab.isPrivate, !session.spaces.contains(where: { $0.tabs.contains(where: \.isPrivate) }) {
+      privateDataStore = nil
+    }
     if session.tabs.isEmpty || session.selectedID == id { session.open() }
     revealSelection()
     save()
@@ -217,7 +288,7 @@ final class BrowserController {
     ready = false
     defer { ready = true }
     await flush()
-    let write = Task { try await saveSession(imported) }
+    let write = Task { try await writeSession(imported) }
     pendingWrite = Task { _ = await write.result }
     do {
       try await write.value
@@ -226,6 +297,7 @@ final class BrowserController {
     }
     pages.removeAll()
     pageState.removeAll()
+    privateDataStore = nil
     session = imported
     revealSelection()
     return true
@@ -285,13 +357,23 @@ final class BrowserController {
     if let existing = pages[id] { return existing }
     let interval = Self.signposter.beginInterval("RealizePage")
     defer { Self.signposter.endInterval("RealizePage", interval) }
-    let page = PageDriver { [weak self] change in self?.receive(change, for: id) }
+    let dataStore: WKWebsiteDataStore
+    if session.tab(id)?.isPrivate == true {
+      let ephemeral = privateDataStore ?? .nonPersistent()
+      privateDataStore = ephemeral
+      dataStore = ephemeral
+    } else {
+      dataStore = regularDataStore
+    }
+    let page = PageDriver(dataStore: dataStore) { [weak self] change in
+      self?.receive(change, for: id)
+    }
     pages[id] = page
     return page
   }
 
   private func receive(_ change: PageDriver.Change, for id: UUID) {
-    guard ready, pages[id] != nil else { return }
+    guard ready, pages[id] != nil, let tab = session.tab(id) else { return }
     var state = pageState[id, default: PageState()]
     switch change {
     case .started:
@@ -302,13 +384,13 @@ final class BrowserController {
       if case .finished = change { state.isLoading = false }
       session.update(id, url: url, title: title)
       if session.selectedID == id, !addressIsFocused { addressText = url.absoluteString }
-      save()
+      if !tab.isPrivate { save() }
     case .titleChanged(let url, let title):
       guard state.committedURL == url,
-        let tab = session.tab(id), tab.title != title
+        tab.title != title
       else { return }
       session.update(id, url: url, title: title)
-      save()
+      if !tab.isPrivate { save() }
       return
     case .failed(let message):
       state.isLoading = false
@@ -323,10 +405,16 @@ final class BrowserController {
     guard allowsWrites else { return }
     let snapshot = session
     let previous = pendingWrite
-    pendingWrite = Task { [weak self, saveSession] in
+    let store = store
+    let saveOverride = saveOverride
+    pendingWrite = Task { [weak self] in
       await previous?.value
       do {
-        try await saveSession(snapshot)
+        if let saveOverride {
+          try await saveOverride(snapshot)
+        } else {
+          try await store.save(snapshot)
+        }
       } catch {
         self?.sessionWarning =
           "Sight could not save this session. Your previous snapshot was preserved."
@@ -334,7 +422,24 @@ final class BrowserController {
     }
   }
 
-  private static func sessionDirectory() -> URL {
+  private func writeSession(_ snapshot: BrowserSession) async throws {
+    if let saveOverride {
+      try await saveOverride(snapshot)
+    } else {
+      try await store.save(snapshot)
+    }
+  }
+
+  private static func defaultProfilePreferences(directory: URL) -> UserDefaults {
+    #if DEBUG
+      if ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] != nil {
+        return UserDefaults(suiteName: "Sight.Tests.\(directory.lastPathComponent)") ?? .standard
+      }
+    #endif
+    return .standard
+  }
+
+  private static func defaultSessionDirectory() -> URL {
     #if DEBUG
       if let path = ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] {
         return URL(fileURLWithPath: path, isDirectory: true)

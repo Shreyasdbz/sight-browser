@@ -43,6 +43,11 @@ private struct BrowserCommands: Commands {
       Button("New Tab", action: browser.openTab)
         .keyboardShortcut("t", modifiers: .command)
         .disabled(!browser.ready)
+      Button("New Private Tab", action: browser.openPrivateTab)
+        .keyboardShortcut("n", modifiers: [.command, .shift])
+        .disabled(!browser.ready)
+      Button("New Regular Tab", action: browser.openRegularTab)
+        .disabled(!browser.ready || !browser.isPrivateSelection)
     }
     CommandGroup(replacing: .saveItem) {
       Button("Close Tab", action: browser.closeSelected)
