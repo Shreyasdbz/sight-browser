@@ -58,7 +58,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private let publish: (Change) -> Void
   private let isSelected: () -> Bool
   private let onDownload: (WKDownload, NSWindow?) -> Void
-  private var navigationEpoch = 0
+  private var mediaConsentEpoch = 0
   private var mediaConsentPending = false
   private(set) var committedURL: URL?
   private var phase = Phase.idle
@@ -284,12 +284,19 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     _ origin: WebOrigin, mainFrame: Bool, consent: () async -> Bool
   ) async -> WKPermissionDecision {
     guard mainFrame, !mediaConsentPending, canAuthorizeMedia(origin) else { return .deny }
-    let epoch = navigationEpoch
+    let epoch = mediaConsentEpoch
     mediaConsentPending = true
     defer { mediaConsentPending = false }
-    guard await consent(), epoch == navigationEpoch, canAuthorizeMedia(origin)
+    guard await consent(), epoch == mediaConsentEpoch, canAuthorizeMedia(origin)
     else { return .deny }
     return .grant
+  }
+
+  /// Stops current capture and clears WebKit's cached access without replacing the page.
+  func revokeMediaPermissions() {
+    mediaConsentEpoch += 1
+    webView.setCameraCaptureState(.none, completionHandler: nil)
+    webView.setMicrophoneCaptureState(.none, completionHandler: nil)
   }
 
   private func canAuthorizeMedia(_ origin: WebOrigin) -> Bool {
@@ -300,7 +307,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     if let stoppedNavigation, stoppedNavigation == navigation { return }
-    navigationEpoch += 1
+    mediaConsentEpoch += 1
     let matched = requested.flatMap { $0.navigation == navigation ? $0 : nil }
     let target = matched?.target ?? webView.url.flatMap(addressTarget)
     requested = nil
@@ -370,7 +377,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    navigationEpoch += 1
+    mediaConsentEpoch += 1
     committedURL = nil
     phase = .idle
     requested = nil
@@ -395,7 +402,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
         let actual = (try? result.get()) as? String, URL(string: actual) == url
       else { return }
       if requested?.target?.url == url { requested = nil }
-      navigationEpoch += 1
+      mediaConsentEpoch += 1
       committedURL = url
       retryTarget = nil
       publish(.sameDocument(url, webView.title))

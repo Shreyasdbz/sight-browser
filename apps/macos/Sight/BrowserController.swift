@@ -425,11 +425,7 @@ final class BrowserController {
   func resetZoom() { selectedPage?.webView.pageZoom = 1 }
 
   func revokePagePermissions() {
-    guard let id = session.selectedID, let page = pages.removeValue(forKey: id) else { return }
-    page.webView.setCameraCaptureState(.none, completionHandler: nil)
-    page.webView.setMicrophoneCaptureState(.none, completionHandler: nil)
-    pageState[id] = nil
-    revealSelection()
+    selectedPage?.revokeMediaPermissions()
   }
 
   /// Drains the save queue, including snapshots submitted while waiting on a write.

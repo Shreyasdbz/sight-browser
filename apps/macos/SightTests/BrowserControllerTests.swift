@@ -170,6 +170,39 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testRevokingMediaKeepsTheCurrentPageAndBackForwardHistory() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    let fixture = "http://127.0.0.1:8765/index.html"
+    for address in [fixture, fixture + "?second", fixture + "?third"] {
+      browser.addressText = address
+      XCTAssertTrue(browser.submitAddress())
+      let loaded = await waitUntil {
+        browser.status.committedURL?.absoluteString == address && !browser.status.isLoading
+      }
+      XCTAssertTrue(loaded)
+    }
+    browser.goBack()
+    let returned = await waitUntil {
+      browser.status.committedURL?.absoluteString == fixture + "?second"
+        && !browser.status.isLoading
+    }
+    XCTAssertTrue(returned)
+    let page = try XCTUnwrap(browser.selectedPage)
+    XCTAssertTrue(page.webView.canGoBack)
+    XCTAssertTrue(page.webView.canGoForward)
+
+    browser.revokePagePermissions()
+    XCTAssertTrue(browser.selectedPage === page)
+    XCTAssertEqual(browser.status.committedURL?.absoluteString, fixture + "?second")
+    XCTAssertTrue(page.webView.canGoBack)
+    XCTAssertTrue(page.webView.canGoForward)
+    await browser.flush()
+  }
+
+  @MainActor
   func testMediaConsentIsBoundToAnActiveCommittedMainFrame() async throws {
     var selected = true
     let driver = PageDriver(
@@ -196,6 +229,11 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertEqual(denied, .deny)
     let granted = await driver.authorizeMedia(origin, mainFrame: true) { true }
     XCTAssertEqual(granted, .grant)
+    let revoked = await driver.authorizeMedia(origin, mainFrame: true) {
+      driver.revokeMediaPermissions()
+      return true
+    }
+    XCTAssertEqual(revoked, .deny)
     let stale = await driver.authorizeMedia(origin, mainFrame: true) {
       selected = false
       return true
