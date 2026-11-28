@@ -2,9 +2,13 @@
 """Serve deterministic loopback pages and an optional untrusted TLS fixture."""
 
 import argparse
+from collections import Counter, defaultdict
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import json
+import re
+import socket
 import ssl
 from threading import Lock, Thread
 from time import sleep
@@ -16,10 +20,17 @@ class Handler(SimpleHTTPRequestHandler):
     address_requests = set()
     history_requests = set()
     history_lock = Lock()
+    tracker_counts = defaultdict(Counter)
+    tracker_lock = Lock()
+    tracker_route = re.compile(
+        r"/tracker-test/([0-9a-f]{32})/(page|counts|first|listed|script|unlisted|redirect-a|redirect-b)"
+    )
 
     def do_GET(self):
         """Serve a fixture or redirect to the second fixture."""
-        if self.path == "/redirect":
+        if match := self.tracker_route.fullmatch(self.path):
+            self.tracker_fixture(*match.groups())
+        elif self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", "/second.html")
             self.send_header("Content-Length", "0")
@@ -78,6 +89,58 @@ class Handler(SimpleHTTPRequestHandler):
         else:
             super().do_GET()
 
+    def do_POST(self):
+        """Count the synthetic pagehide beacon without recording any payload."""
+        match = re.fullmatch(r"/tracker-test/([0-9a-f]{32})/exit", self.path)
+        if not match:
+            self.send_error(404)
+            return
+        with self.tracker_lock:
+            self.tracker_counts[match[1]]["exit"] += 1
+        self.send_response(204)
+        self.end_headers()
+
+    def tracker_fixture(self, run, action):
+        """Count only this synthetic page's requests; each test starts a fresh random run."""
+        path = f"/tracker-test/{run}"
+        site_a = f"http://127.0.0.1:8765{path}/page"
+        site_b = f"http://[::1]:8765{path}/page"
+        if action.startswith("redirect-"):
+            self.send_response(302)
+            self.send_header("Location", site_a if action == "redirect-a" else site_b)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        with self.tracker_lock:
+            counts = self.tracker_counts[run]
+            if action != "counts":
+                counts[action] += 1
+            snapshot = {key: counts[key] for key in ("page", "first", "listed", "script", "unlisted", "exit")}
+        if action == "page":
+            self.send_html(f"""<!doctype html><title>Tracker fixture</title>
+                <script src="http://localhost:8765{path}/script"></script>
+                <a id="site-a" href="{site_a}">Site A</a><a id="site-b" href="{site_b}">Site B</a>
+                <img src="{path}/first" alt="">
+                <img src="http://localhost:8765{path}/listed" alt="">
+                <img src="http://[::1]:8765{path}/unlisted" alt="">""".encode())
+            return
+        if action == "counts":
+            body = json.dumps(snapshot).encode()
+            content_type = "application/json"
+        elif action == "script":
+            body = b"window.trackerFixtureScriptRan = true;"
+            content_type = "application/javascript"
+        else:
+            body = b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>'
+            content_type = "image/svg+xml"
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def send_html(self, body, stream=False):
         """Send an uncached fixture response."""
         tail = b"</html>" if stream else b""
@@ -114,8 +177,14 @@ def main():
         context.load_cert_chain(args.tls_cert, args.tls_key)
         server.socket = context.wrap_socket(server.socket, server_side=True)
         Thread(target=server.serve_forever, daemon=True).start()
-    with ThreadingHTTPServer(("127.0.0.1", 8765), handler) as server:
-        server.serve_forever()
+    # A second numeric site keeps the tracker tests independent of public DNS.
+    class IPv6LoopbackServer(ThreadingHTTPServer):
+        address_family = socket.AF_INET6
+
+    with IPv6LoopbackServer(("::1", 8765), handler) as ipv6:
+        Thread(target=ipv6.serve_forever, daemon=True).start()
+        with ThreadingHTTPServer(("127.0.0.1", 8765), handler) as server:
+            server.serve_forever()
 
 
 if __name__ == "__main__":

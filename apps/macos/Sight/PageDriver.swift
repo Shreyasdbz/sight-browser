@@ -104,6 +104,8 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   let instanceID: UUID
   private let publish: (Change) -> Void
   private let isSelected: () -> Bool
+  private let awaitTrackerRules: () async -> Void
+  private var attachedTrackerRules: WKContentRuleList?
   private let onDownload: (WKDownload, NSWindow?) -> Void
   private weak var extensionContext: WKWebExtensionContext?
   let isExtensionPage: Bool
@@ -255,6 +257,8 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     extensionController: WKWebExtensionController? = nil,
     extensionContext: WKWebExtensionContext? = nil,
     extensionConfiguration: WKWebViewConfiguration? = nil,
+    trackerRules: WKContentRuleList? = nil,
+    awaitTrackerRules: @escaping () async -> Void = {},
     isSelected: @escaping () -> Bool = { false },
     onDownload: @escaping (WKDownload, NSWindow?) -> Void = { download, _ in download.cancel(nil) },
     publish: @escaping (Change) -> Void
@@ -264,6 +268,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     self.isSelected = isSelected
     self.onDownload = onDownload
     self.extensionContext = extensionContext
+    self.awaitTrackerRules = awaitTrackerRules
     isExtensionPage = extensionConfiguration != nil
     let configuration = extensionConfiguration ?? WKWebViewConfiguration()
     if extensionConfiguration == nil {
@@ -275,6 +280,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     webView = WKWebView(frame: .zero, configuration: configuration)
     super.init()
+    setTrackerRules(trackerRules)
     webView.navigationDelegate = self
     webView.uiDelegate = self
     titleObservation = webView.observe(\.title, options: [.new]) { [weak self] _, _ in
@@ -283,6 +289,15 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     urlObservation = webView.observe(\.url, options: [.new]) { [weak self] _, _ in
       Task { @MainActor in self?.publishSameDocumentURL() }
     }
+  }
+
+  /// Replaces only Sight's list, preserving content installed by other owners.
+  func setTrackerRules(_ rules: WKContentRuleList?) {
+    guard !isExtensionPage, rules !== attachedTrackerRules else { return }
+    let controller = webView.configuration.userContentController
+    if let attachedTrackerRules { controller.remove(attachedTrackerRules) }
+    if let rules { controller.add(rules) }
+    attachedTrackerRules = rules
   }
 
   func open(_ url: URL, restoring: Bool = false) {
@@ -400,7 +415,10 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     if isExtensionPage, navigationAction.targetFrame?.isMainFrame != false {
       return allowsPageURL(url) ? .allow : .cancel
     }
-    if isWebAddress { return .allow }
+    if isWebAddress {
+      if navigationAction.targetFrame?.isMainFrame == true { await awaitTrackerRules() }
+      return .allow
+    }
     if navigationAction.targetFrame?.isMainFrame == false,
       scheme == "about" || scheme == "blob" || scheme == "data"
     {
