@@ -21,6 +21,18 @@ Apple M5 Pro, 48 GiB, arm64 macOS 27.2.1 (26B131). The upstream macOS arm64 clie
 
 These results cover the upstream Chrome-style browser UI, including a Chromium-created window. The shipping Swift shell, minimum macOS 15.4, extension updates, authenticated password managers and the complete launch matrix remain unqualified. [Sight’s WebKit evidence](../engineering/feature-4-extensions.md#launch-workflow-matrix)
 
+## Native site consent
+
+**Reject the user-preference route for enforcing extension site access.** On the same M5 Pro and macOS build, a disposable Objective-C++ host linked CEF 158.0.6’s public C API at version 15800. Its first-party Manifest V3 extension requested content-script matches for only `http://127.0.0.1/*` and `http://localhost/*`. The script set a marker on the fixture document. The host used fresh regular-profile data, upstream sandboxed helpers and the unpacked synthetic extension.
+
+To repeat this check, use the regular request context’s preference manager before creating the first browser. Write the following dictionary to `extensions.management` with `set_preference`, read it back with `get_preference`, then open a loopback page and navigate to the same fixture under the second hostname.
+
+```json
+{"*":{"runtime_blocked_hosts":["*://*"]}}
+```
+
+CEF accepted the write and returned the same dictionary. The fixture observed the content-script marker on **both** hostnames. Chromium 158 loads the extension-management dictionary only when its preference comes from a managed source. Setting a user preference in the embedder therefore fails Sight’s default-deny check. This rules out one implementation route. Install-time withholding, per-extension grants, revocation and private isolation in a Sight host remain open under [#48](https://github.com/Shreyasdbz/sight-browser/issues/48). [CEF preference API](https://github.com/chromiumembedded/cef/blob/23f1736/include/cef_preference.h) · [Chromium’s managed-source check](https://github.com/chromium/chromium/blob/158.0.8127.89/chrome/browser/extensions/extension_management.cc#L1005-L1020)
+
 ## One-page cost
 
 | Build | Launch median (range), ms | Idle aggregate RSS, MiB | Processes counted | App on disk, MiB |
