@@ -42,7 +42,7 @@ public actor SessionStore {
   /// Opt in to retaining extension URLs only if the caller checks availability before opening them.
   public func load(allowExtensionPages: Bool = false) throws -> SessionLoad {
     func decode(_ data: Data) throws -> BrowserSession {
-      var session = try WorkspaceArchive.decode(data, allowExtensionPages: true)
+      var session = try WorkspaceArchive.decodeSnapshot(data)
       if !allowExtensionPages { session.discardUnavailableExtensionPages { _ in false } }
       return session
     }
@@ -66,15 +66,15 @@ public actor SessionStore {
   {
     var session = session
     if let host { session.discardUninstalledExtensionPages(host: host) }
-    let bytes = try WorkspaceArchive.encode(session)
+    let bytes = try WorkspaceArchive.encodeSnapshot(session)
     let existing = try read(primary)
     let changed = existing != bytes
     if !changed, host == nil { return }
     let precedingPrimary = changed ? existing : nil
     if let recovery = try precedingPrimary ?? read(backup) {
-      var previous = try WorkspaceArchive.decode(recovery, allowExtensionPages: true)
+      var previous = try WorkspaceArchive.decodeSnapshot(recovery)
       if let host, previous.discardUninstalledExtensionPages(host: host) {
-        try write(WorkspaceArchive.encode(previous), backup)
+        try write(WorkspaceArchive.encodeSnapshot(previous), backup)
       } else if precedingPrimary != nil {
         try write(recovery, backup)
       }
@@ -103,20 +103,28 @@ public enum WorkspaceArchive {
     let session: BrowserSession.Snapshot
   }
 
-  /// Encodes public tab and workspace metadata. The result contains browsing data.
+  /// Encodes portable tab and workspace metadata, omitting profile-bound extension pages.
   public static func encode(_ session: BrowserSession) throws -> Data {
+    try encodeSnapshot(session.portableWorkspace())
+  }
+
+  static func encodeSnapshot(_ session: BrowserSession) throws -> Data {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     return try encoder.encode(Envelope(version: 2, session: BrowserSession.Snapshot(session)))
   }
 
-  /// Validates an archive, including tab URLs against the browser's navigation policy.
+  /// Validates a portable archive, omitting extension pages from older exports.
   /// Upgrades v1 into the default Space without mutating any files.
-  /// With `allowExtensionPages`, v2 accepts structurally valid extension URLs. The caller
-  /// must check the profile's enabled extensions before using those URLs.
-  public static func decode(_ bytes: Data, allowExtensionPages: Bool = false) throws
-    -> BrowserSession
-  {
+  public static func decode(_ bytes: Data) throws -> BrowserSession {
+    try decode(bytes, allowExtensionPages: false)
+  }
+
+  static func decodeSnapshot(_ bytes: Data) throws -> BrowserSession {
+    try decode(bytes, allowExtensionPages: true)
+  }
+
+  private static func decode(_ bytes: Data, allowExtensionPages: Bool) throws -> BrowserSession {
     let decoder = JSONDecoder()
     guard let header = try? decoder.decode(Header.self, from: bytes) else {
       throw SessionStoreError.corruptSnapshot
@@ -126,7 +134,7 @@ public enum WorkspaceArchive {
       guard let snapshot = try? decoder.decode(LegacyEnvelope.self, from: bytes) else {
         throw SessionStoreError.corruptSnapshot
       }
-      return try snapshot.session.restore()
+      return try snapshot.session.restore(allowExtensionPages: allowExtensionPages)
     case 2:
       guard let snapshot = try? decoder.decode(Envelope.self, from: bytes) else {
         throw SessionStoreError.corruptSnapshot

@@ -340,14 +340,11 @@ final class BrowserController {
   /// Replaces the live workspace only after the imported snapshot is saved.
   func importWorkspace(_ imported: BrowserSession) async -> Bool {
     guard ready, allowsWrites else { return false }
-    var candidate = imported
-    guard !candidate.discardUnavailableExtensionPages(isExtensionPageAvailable) else {
-      return false
-    }
+    let candidate = imported.portableWorkspace()
     ready = false
     defer { ready = true }
     await flush()
-    let write = Task { try await writeSession(imported) }
+    let write = Task { try await writeSession(candidate) }
     pendingWrite = Task { _ = await write.result }
     do {
       try await write.value
@@ -358,7 +355,7 @@ final class BrowserController {
     pageState.removeAll()
     privateDataStore = nil
     downloads.clear(privateOnly: true)
-    session = imported
+    session = candidate
     revealSelection()
     return true
   }

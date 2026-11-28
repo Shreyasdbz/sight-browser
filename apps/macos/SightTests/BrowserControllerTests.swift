@@ -91,14 +91,15 @@ final class BrowserControllerTests: XCTestCase {
       }
       XCTAssertTrue(reopened)
       XCTAssertEqual(browser.session.selectedID, optionsID)
+      let localWorkspace = browser.session
       let workspace = try WorkspaceArchive.encode(browser.session)
-      let imported = try WorkspaceArchive.decode(workspace, allowExtensionPages: true)
+      let imported = try WorkspaceArchive.decode(workspace)
       let importedHere = await browser.importWorkspace(imported)
       XCTAssertTrue(importedHere)
-      let importedOptionsLoaded = await waitUntil {
-        browser.status.committedURL == optionsURL && !browser.status.isLoading
-      }
-      XCTAssertTrue(importedOptionsLoaded)
+      XCTAssertEqual(browser.session.selectedID, optionsID)
+      XCTAssertNil(browser.session.tab(optionsID)?.url)
+      XCTAssertNil(browser.session.tab(optionsID)?.title)
+      XCTAssertNil(browser.selectedPage)
 
       browser.openPrivateTab()
       let count = browser.session.tabs.count
@@ -108,10 +109,9 @@ final class BrowserControllerTests: XCTestCase {
       XCTAssertEqual(browser.session.tabs.count, count)
 
       await browser.selectProfile(nil)
-      let original = browser.session
-      let importedElsewhere = await browser.importWorkspace(imported)
-      XCTAssertFalse(importedElsewhere)
-      XCTAssertEqual(browser.session, original)
+      let importedElsewhere = await browser.importWorkspace(localWorkspace)
+      XCTAssertTrue(importedElsewhere)
+      XCTAssertEqual(browser.session, imported)
     }
 
     @MainActor

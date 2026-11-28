@@ -480,7 +480,7 @@ struct BrowserView: View {
     panel.allowedContentTypes = [.json]
     guard panel.runModal() == .OK, let url = panel.url else { return }
     do {
-      pendingImport = try WorkspaceArchive.decode(Data(contentsOf: url), allowExtensionPages: true)
+      pendingImport = try WorkspaceArchive.decode(Data(contentsOf: url))
       showImportConfirmation = true
     } catch {
       workspaceError = "Sight could not read this workspace. The current workspace has not changed."
@@ -494,7 +494,7 @@ struct BrowserView: View {
       let replaced = await browser.importWorkspace(imported)
       if !replaced {
         workspaceError =
-          "Sight could not import the workspace. Its extension pages require enabled extensions in this profile. The current workspace has not changed."
+          "Sight could not import the workspace. The current workspace has not changed."
       }
     }
   }

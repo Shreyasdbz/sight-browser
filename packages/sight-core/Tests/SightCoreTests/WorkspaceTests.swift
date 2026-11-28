@@ -302,9 +302,8 @@ func extensionPageArchivesRequireProfileValidationAndExcludePrivateTabs() async 
   #expect(checked.discardUnavailableExtensionPages { $0 == available })
   #expect(checked.tab(privateTab)?.url == nil)
 
-  let bytes = try WorkspaceArchive.encode(session)
-  #expect(throws: SessionStoreError.corruptSnapshot) { try WorkspaceArchive.decode(bytes) }
-  var restored = try WorkspaceArchive.decode(bytes, allowExtensionPages: true)
+  let bytes = try WorkspaceArchive.encodeSnapshot(session)
+  var restored = try WorkspaceArchive.decodeSnapshot(bytes)
   #expect(restored.tab(privateTab) == nil)
   #expect(restored.tab(invalid)?.url == unavailable)
   #expect(restored.discardUnavailableExtensionPages { $0 == available })
@@ -330,6 +329,90 @@ func extensionPageArchivesRequireProfileValidationAndExcludePrivateTabs() async 
   #expect(sanitized.tab(valid)?.url == nil)
   #expect(sanitized.tab(invalid)?.url == nil)
   try await store.save(sanitized)
+}
+
+@Test(arguments: [false, true])
+func portableWorkspacesOmitExtensionPages(closedOnly: Bool) throws {
+  let extensionURL = try #require(URL(string: "webkit-extension://current.profile/options.html"))
+  let webURL = try #require(URL(string: "https://example.test"))
+  var session = BrowserSession()
+  let webClosed = session.open(url: webURL)
+  session.close(webClosed)
+  let extensionClosed = session.open(url: extensionURL)
+  session.update(extensionClosed, url: extensionURL, title: "Extension undo")
+  session.close(extensionClosed)
+  let open = session.open(url: closedOnly ? webURL : extensionURL)
+  session.update(open, url: closedOnly ? webURL : extensionURL, title: "Selected page")
+
+  let exported = try WorkspaceArchive.encode(session)
+  let raw = String(decoding: exported, as: UTF8.self)
+  #expect(!raw.contains("webkit-extension"))
+  #expect(!raw.contains(extensionClosed.uuidString))
+  #expect(!raw.contains("Extension undo"))
+  let imported = try WorkspaceArchive.decode(exported)
+  let olderExport = try WorkspaceArchive.encodeSnapshot(session)
+  #expect(try WorkspaceArchive.decode(olderExport) == imported)
+  #expect(try WorkspaceArchive.decodeSnapshot(olderExport) == session)
+  #expect(imported.selectedID == open)
+  #expect(imported.tab(open)?.url == (closedOnly ? webURL : nil))
+  #expect(imported.tab(open)?.title == (closedOnly ? "Selected page" : nil))
+  var reopened = imported
+  let reopenedID = reopened.reopenLast()
+  #expect(reopenedID == webClosed)
+  #expect(reopened.tab(webClosed)?.url == webURL)
+  #expect(!reopened.canReopen)
+}
+
+@Test
+func portableImportOmitsExtensionPagesFromV1() throws {
+  let open = UUID()
+  let closed = UUID()
+  let bytes = try JSONSerialization.data(withJSONObject: [
+    "version": 1,
+    "session": [
+      "tabs": [["id": open.uuidString, "url": "webkit-extension:/options", "title": "Options"]],
+      "selectedID": open.uuidString,
+      "closed": [
+        [
+          "tab": ["id": closed.uuidString, "url": "webkit-extension://host:443/other"],
+          "originalIndex": 0,
+        ]
+      ],
+    ],
+  ])
+  let imported = try WorkspaceArchive.decode(bytes)
+  #expect(imported.selectedID == open)
+  #expect(imported.tab(open)?.url == nil)
+  #expect(imported.tab(open)?.title == nil)
+  #expect(!imported.canReopen)
+}
+
+@Test
+func portableImportOmitsExtensionPinHomeButPreservesWebPage() throws {
+  let space = UUID()
+  let tab = UUID()
+  let webURL = "https://example.test"
+  let bytes = try JSONSerialization.data(withJSONObject: [
+    "version": 2,
+    "session": [
+      "spaces": [
+        [
+          "id": space.uuidString, "name": "Personal", "groups": [], "selectedID": tab.uuidString,
+          "tabs": [
+            [
+              "metadata": ["id": tab.uuidString, "url": webURL, "title": "Web page"],
+              "home": "webkit-extension://current.profile/options",
+            ]
+          ],
+        ]
+      ],
+      "selectedSpaceID": space.uuidString, "closed": [],
+    ],
+  ])
+  let imported = try WorkspaceArchive.decode(bytes)
+  #expect(imported.tab(tab)?.pin == nil)
+  #expect(imported.tab(tab)?.url == URL(string: webURL))
+  #expect(imported.tab(tab)?.title == "Web page")
 }
 
 @Test(arguments: [false, true])
@@ -381,8 +464,8 @@ func extensionArchiveOptInRejectsMalformedAddresses(_ address: String) throws {
   var session = BrowserSession()
   let url = try #require(URL(string: address))
   session.open(url: url)
-  let bytes = try WorkspaceArchive.encode(session)
+  let bytes = try WorkspaceArchive.encodeSnapshot(session)
   #expect(throws: SessionStoreError.corruptSnapshot) {
-    try WorkspaceArchive.decode(bytes, allowExtensionPages: true)
+    try WorkspaceArchive.decodeSnapshot(bytes)
   }
 }
