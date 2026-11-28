@@ -1354,15 +1354,19 @@ final class BrowserControllerTests: XCTestCase {
     await browser.start()
     let first = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
     let automatic = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/history-without-gesture"))
+    let pushedURL = try XCTUnwrap(URL(string: automatic.absoluteString + "?automatic"))
     let reference = WKWebView()
     reference.load(URLRequest(url: first))
     let referenceLoaded = await waitUntil { reference.title == "First Fixture" }
     XCTAssertTrue(referenceLoaded)
     reference.load(URLRequest(url: automatic))
     let referenceEntry = await waitUntil {
-      reference.backForwardList.backItem?.url == automatic && !reference.isLoading
+      reference.backForwardList.currentItem?.url == pushedURL && !reference.isLoading
     }
     XCTAssertTrue(referenceEntry)
+    // WebKit versions differ on whether the gesture-free entry appears in the back list.
+    let referenceHistory = reference.backForwardList.backList.map(\.url)
+    XCTAssertEqual(referenceHistory.first, first)
     XCTAssertNotNil(reference.goBack())
     let referenceReturned = await waitUntil {
       reference.backForwardList.forwardItem != nil && !reference.isLoading
@@ -1378,10 +1382,10 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertTrue(browser.submitAddress())
     let page = try XCTUnwrap(browser.selectedPage)
     let automaticEntry = await waitUntil {
-      browser.status.committedURL?.absoluteString == automatic.absoluteString + "?automatic"
-        && page.webView.backForwardList.backItem?.url == automatic
+      browser.status.committedURL == pushedURL && !page.webView.isLoading
     }
     XCTAssertTrue(automaticEntry)
+    XCTAssertEqual(page.webView.backForwardList.backList.map(\.url), referenceHistory)
 
     browser.goBack()
 
