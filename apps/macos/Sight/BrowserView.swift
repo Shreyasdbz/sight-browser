@@ -405,11 +405,13 @@ struct BrowserView: View {
   }
 
   private func rowDrag(_ row: WorkspaceRow, in space: BrowserSpace) -> SidebarRowDrag {
-    SidebarRowDrag(
-      payload: SidebarRowPayload(window: dragWindow, profile: browser.profile.id, space: space.id, row: row),
+    let profile = browser.profile.id
+    return SidebarRowDrag(
+      payload: SidebarRowPayload(window: dragWindow, profile: profile, space: space.id, row: row),
       targeted: $targetedRow
     ) { source in
-      guard browser.session.selectedSpaceID == space.id else { return false }
+      guard browser.profile.id == profile, browser.session.selectedSpaceID == space.id
+      else { return false }
       return browser.reorder(source, onto: row)
     }
   }
