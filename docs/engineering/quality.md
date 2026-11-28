@@ -44,3 +44,8 @@ This policy applies as each feature lands. For each change test the nearest publ
 - Review regressions cover recovery after a library write error, preserving history deletions over passive tab restoration, WebKit blob/data download links, and revoking media consent without losing Back/Forward navigation.
 - Repeated authenticated attachment clicks stay on the source page without a page-load error. Save, duplicate destination, cancellation, and write failures report their outcome through Downloads.
 - A delayed attachment response in a background tab clears the tab's loading state without starting a download or replacing the committed page.
+
+## Feature 4 regression coverage
+
+- SightCore tests canonicalize the seven documented Store listing IDs and reject lookalike domains, credentials, nonstandard paths, and malformed IDs. These are offline identity tests, not package trust checks.
+- A native XCTest uses a first-party MV3 fixture to check default denial, explicit site grants, revocation on fresh navigation, unload, and exclusion from unconfigured profiles and private tabs. Its native run and the vendor matrix are tracked in the [Feature 4 verification guide](feature-4-extensions.md).

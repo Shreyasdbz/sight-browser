@@ -8,6 +8,100 @@ import XCTest
 
 final class BrowserControllerTests: XCTestCase {
   @MainActor
+  func testExtensionFixtureGrantsAndRevokesAccessWithoutSharingWithPrivateOrNamedProfiles()
+    async throws
+  {
+    let directory = temporaryDirectory()
+    let profileSuite = directory.lastPathComponent
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: profileSuite))
+    defer {
+      defaults.removePersistentDomain(forName: profileSuite)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let fixture = directory.appendingPathComponent("Extension", isDirectory: true)
+    try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
+    let manifest = """
+      {
+        "manifest_version": 3,
+        "name": "Sight permission fixture",
+        "version": "1.0",
+        "host_permissions": ["http://127.0.0.1/*"],
+        "content_scripts": [{
+          "matches": ["http://127.0.0.1/*"],
+          "js": ["marker.js"],
+          "run_at": "document_end"
+        }]
+      }
+      """
+    try Data(manifest.utf8).write(to: fixture.appendingPathComponent("manifest.json"))
+    let marker = "document.documentElement.dataset.sightFixture = 'loaded';"
+    try Data(marker.utf8).write(to: fixture.appendingPathComponent("marker.js"))
+    let webExtension = try await WKWebExtension(resourceBaseURL: fixture)
+    let context = WKWebExtensionContext(for: webExtension)
+    context.hasAccessToPrivateData = false
+    let extensions = WKWebExtensionController(configuration: .nonPersistent())
+    try extensions.load(context)
+
+    let browser = BrowserController(
+      sessionDirectory: directory, profileDefaults: defaults,
+      extensionControllerForProfile: { $0 == nil ? extensions : nil })
+    await browser.start()
+    let address = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    let otherHost = try XCTUnwrap(URL(string: "http://localhost:8765/index.html"))
+
+    func navigate(_ url: URL) async throws -> WKWebView {
+      browser.addressText = url.absoluteString
+      XCTAssertTrue(browser.submitAddress())
+      let loaded = await waitUntil {
+        browser.status.committedURL == url && !browser.status.isLoading
+      }
+      XCTAssertTrue(loaded, "Expected the fixture page to finish")
+      return try XCTUnwrap(browser.selectedPage?.webView)
+    }
+    func isMarked(_ webView: WKWebView) async throws -> Bool {
+      try await webView.evaluateJavaScript(
+        "document.documentElement.dataset.sightFixture === 'loaded'") as? Bool == true
+    }
+
+    XCTAssertFalse(context.hasAccess(to: address))
+    let denied = try await navigate(address)
+    XCTAssertTrue(denied.configuration.webExtensionController === extensions)
+    let markedBeforeGrant = try await isMarked(denied)
+    XCTAssertFalse(markedBeforeGrant)
+
+    context.setPermissionStatus(.grantedExplicitly, for: address)
+    XCTAssertTrue(context.hasAccess(to: address))
+    XCTAssertFalse(context.hasAccess(to: otherHost))
+    browser.openRegularTab()
+    let granted = try await navigate(address)
+    let markedAfterGrant = try await isMarked(granted)
+    XCTAssertTrue(markedAfterGrant)
+
+    browser.openPrivateTab()
+    let privatePage = try await navigate(address)
+    XCTAssertNil(privatePage.configuration.webExtensionController)
+    let markedInPrivate = try await isMarked(privatePage)
+    XCTAssertFalse(markedInPrivate)
+
+    await browser.createProfile("Fixture")
+    let otherProfile = try await navigate(address)
+    XCTAssertNil(otherProfile.configuration.webExtensionController)
+    let markedInOtherProfile = try await isMarked(otherProfile)
+    XCTAssertFalse(markedInOtherProfile)
+
+    context.setPermissionStatus(.deniedExplicitly, for: address)
+    XCTAssertFalse(context.hasAccess(to: address))
+    await browser.selectProfile(nil)
+    browser.openRegularTab()
+    let revoked = try await navigate(address)
+    let markedAfterRevocation = try await isMarked(revoked)
+    XCTAssertFalse(markedAfterRevocation)
+    try extensions.unload(context)
+    XCTAssertTrue(extensions.extensionContexts.isEmpty)
+    await browser.flush()
+  }
+
+  @MainActor
   func testRestoringATabDoesNotRecreateDeletedHistoryButVisitingDoes() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -50,4 +50,15 @@ Epic: [**Daily-driver fundamentals (#10)**](https://github.com/Shreyasdbz/sight-
 | [Site permissions (#25)](https://github.com/Shreyasdbz/sight-browser/issues/25) | Explicit current-origin consent for supported capabilities; reject ambiguous origins and verify allow, deny, revocation, OS denial, and navigation during the request. |
 | [Native downloads (#26)](https://github.com/Shreyasdbz/sight-browser/issues/26) | User-selected destinations, safe names, progress and cancellation; fixture evidence for authenticated files, duplicates, failure paths, and no auto-open. |
 | [History, bookmarks, find and zoom (#27)](https://github.com/Shreyasdbz/sight-browser/issues/27) | Local regular-profile history, explicit bookmarks and deletion, plus keyboard-accessible Find in Page and zoom. Verify durability, corruption handling, and private exclusion. |
-| [Feature 3 exit verification (#28)](https://github.com/Shreyasdbz/sight-browser/issues/28) | Run the site/file/permission fixture and keyboard/VoiceOver matrix on Apple silicon. Document actual passkey, media, and DRM behavior separately from supported browser workflows. |
+| [Feature 3 hardware follow-up (#28)](https://github.com/Shreyasdbz/sight-browser/issues/28) | Verify real camera and microphone permission, capture, revocation, and re-prompt behavior on physical Apple silicon hardware. |
+
+## GitHub Project: Feature 4
+
+Epic: [**Chrome extensions (#11)**](https://github.com/Shreyasdbz/sight-browser/issues/11). The [extension ADR](../adr/0003-extensions.md) defines the Store policy gate and must-have workflows. First-party fixtures can run independently of policy approval; neither fixtures nor signature verification prove Store or vendor compatibility.
+
+| Sub-issue | Acceptance evidence |
+| --- | --- |
+| [Store policy and verified package lifecycle (#30)](https://github.com/Shreyasdbz/sight-browser/issues/30) | Approved direct install and update path, signed identity, bounded staging, rollback, and re-consent on expanded permissions. |
+| [Runtime isolation and permission lifecycle (#31)](https://github.com/Shreyasdbz/sight-browser/issues/31) | Public WebKit integration and fixture evidence for default denial, scoped grants, profile isolation, private exclusion, and unload. |
+| [Installation, management, and action UI (#32)](https://github.com/Shreyasdbz/sight-browser/issues/32) | User-initiated install and permission review, accessible controls, and required extension action/tab/window adapters. Depends on #30 and #31. |
+| [Native compatibility evidence (#33)](https://github.com/Shreyasdbz/sight-browser/issues/33) | Compare all seven versioned workflows against Chrome on both supported macOS test targets; escalate gaps. Depends on #30–#32. |

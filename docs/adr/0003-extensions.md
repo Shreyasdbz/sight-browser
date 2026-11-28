@@ -4,6 +4,12 @@
 
 **Decision:** A first-party Chrome Web Store install flow on macOS is a release gate. Prefer locally verified CRX3 ingestion and public WKWebExtension APIs with no intermediary mirror. Disclose versioned compatibility; give users per-site grants and enforce permission re-approval on expansion. Store selection is opt-in; “out of the box” means no separate browser or loader, not preinstalled extensions.
 
+## Store distribution decision pending
+
+The [Chrome Web Store Developer Agreement](https://developer.chrome.com/docs/webstore/program-policies/terms) (§4.4.2) limits access outside Google's provided interface absent separate permission; its default publisher-to-user license (§5.2) refers to use in connection with Google Chrome and allows publisher-specific terms. These provisions are not approval for a third-party WebKit browser. [#30](https://github.com/Shreyasdbz/sight-browser/issues/30) must document an approved install and update interface and applicable publisher rights before Sight requests a Store package. A valid CRX3 signature authenticates a package under the selected trust policy; it does not authorize distribution or use.
+
+Until that gate clears, Sight may normalize public listing URLs without fetching packages and exercise public WebKit APIs with first-party fixtures. Do not scrape, impersonate Chrome, mirror, repackage, or treat an unpacked loader as the Store install solution. If approval is unavailable, return to the product/engine decision with the affected workflows and alternatives rather than weakening this gate.
+
 ## Must-have launch extensions
 
 | Extension | Required workflow to demonstrate |

@@ -75,6 +75,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   init(
     dataStore: WKWebsiteDataStore, instanceID: UUID = UUID(),
+    extensionController: WKWebExtensionController? = nil,
     isSelected: @escaping () -> Bool = { false },
     onDownload: @escaping (WKDownload, NSWindow?) -> Void = { download, _ in download.cancel(nil) },
     publish: @escaping (Change) -> Void
@@ -85,6 +86,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     self.onDownload = onDownload
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = dataStore
+    configuration.webExtensionController = extensionController
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     webView = WKWebView(frame: .zero, configuration: configuration)
     super.init()

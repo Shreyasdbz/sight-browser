@@ -35,7 +35,9 @@ final class BrowserController {
   private var store: SessionStore
   private var libraryStore: BrowsingLibraryStore
   private let saveOverride: ((BrowserSession) async throws -> Void)?
+  private let extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)?
   private var regularDataStore: WKWebsiteDataStore = .default()
+  private var regularExtensionController: WKWebExtensionController?
   let downloads: DownloadCenter
   private(set) var profiles: [Profile]
   private(set) var profile = Profile(id: nil, name: "Default")
@@ -60,6 +62,7 @@ final class BrowserController {
   init(
     store: SessionStore? = nil, sessionDirectory: URL? = nil,
     profileDefaults: UserDefaults? = nil, downloads: DownloadCenter? = nil,
+    extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)? = nil,
     saveSession: ((BrowserSession) async throws -> Void)? = nil
   ) {
     let directory = sessionDirectory ?? Self.defaultSessionDirectory()
@@ -72,6 +75,8 @@ final class BrowserController {
     self.downloads = downloads ?? DownloadCenter()
     libraryStore = BrowsingLibraryStore(directory: directory)
     saveOverride = saveSession
+    self.extensionControllerForProfile = extensionControllerForProfile
+    regularExtensionController = extensionControllerForProfile?(nil)
     let saved =
       defaults.data(forKey: "local-profiles").flatMap {
         try? JSONDecoder().decode([Profile].self, from: $0)
@@ -124,6 +129,7 @@ final class BrowserController {
     libraryPanel = nil
     allowsWrites = true
     profile = target
+    regularExtensionController = extensionControllerForProfile?(id)
     if let id {
       regularDataStore = WKWebsiteDataStore(forIdentifier: id)
       let directory = sessionDirectory.appendingPathComponent("Profiles", isDirectory: true)
@@ -453,7 +459,8 @@ final class BrowserController {
     let interval = Self.signposter.beginInterval("RealizePage")
     defer { Self.signposter.endInterval("RealizePage", interval) }
     let dataStore: WKWebsiteDataStore
-    if session.tab(id)?.isPrivate == true {
+    let isPrivate = session.tab(id)?.isPrivate == true
+    if isPrivate {
       let ephemeral = privateDataStore ?? .nonPersistent()
       privateDataStore = ephemeral
       dataStore = ephemeral
@@ -463,6 +470,7 @@ final class BrowserController {
     let instance = UUID()
     let page = PageDriver(
       dataStore: dataStore, instanceID: instance,
+      extensionController: isPrivate ? nil : regularExtensionController,
       isSelected: { [weak self] in
         self?.ready == true && self?.session.selectedID == id
           && self?.pages[id]?.instanceID == instance
