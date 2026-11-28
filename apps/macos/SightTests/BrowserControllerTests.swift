@@ -52,7 +52,7 @@ final class BrowserControllerTests: XCTestCase {
 
   #if DEBUG
     @MainActor
-    func testExtensionRollbackRetainsOriginConsentOnlyOnReplacementPaths() async throws {
+    func testExtensionRollbackRetainsOnlyWholeSiteGrantsAuthorizedByBothPackages() async throws {
       let directory = temporaryDirectory()
       let suite = directory.lastPathComponent
       let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -93,10 +93,22 @@ final class BrowserControllerTests: XCTestCase {
       let pattern = try WKWebExtension.MatchPattern(string: previousPattern)
       XCTAssertTrue(pattern.matches(retained, options: []))
       XCTAssertFalse(pattern.matches(try XCTUnwrap(URL(string: origin)), options: []))
-      let previous = try store("1.0", hosts: [previousPattern], packageID: previousID)
-      var current = try store("2.0", hosts: ["\(origin)/*", "\(removed)/*"])
+      let common = "https://common.example"
+      let expanded = "https://expanded.example"
+      let disjoint = "https://disjoint.example"
+      let previous = try store(
+        "1.0",
+        hosts: [
+          previousPattern, "\(common)/*", "\(expanded)/*", "\(disjoint)/before/*",
+        ], packageID: previousID)
+      var current = try store(
+        "2.0",
+        hosts: [
+          "\(origin)/*", "\(removed)/*", "\(common)/*", "\(expanded)/after/*",
+          "\(disjoint)/after/*",
+        ])
       current.previous = try XCTUnwrap(ExtensionManager.Package(previous))
-      current.sites = [origin, removed]
+      current.sites = [origin, removed, common, expanded, disjoint]
       try JSONEncoder().encode(current).write(to: install.appendingPathComponent("install.json"))
 
       let browser = BrowserController(
@@ -106,18 +118,25 @@ final class BrowserControllerTests: XCTestCase {
       XCTAssertTrue(
         try XCTUnwrap(manager.controller.extensionContexts.first).hasAccess(to: excluded))
 
+      let scopedURL = try XCTUnwrap(URL(string: "\(expanded)/after/item"))
+      XCTAssertFalse(manager.canAllow(id, on: scopedURL))
+      XCTAssertFalse(manager.siteIsAllowed(current, on: scopedURL))
+      XCTAssertFalse(
+        try XCTUnwrap(manager.controller.extensionContexts.first).hasAccess(to: scopedURL))
+
       await manager.rollBack(id)
 
       let restored = try XCTUnwrap(manager.items.first)
       XCTAssertEqual(restored.version, "1.0")
-      XCTAssertEqual(restored.sites, [origin])
+      XCTAssertEqual(restored.sites, [common])
       let context = try XCTUnwrap(manager.controller.extensionContexts.first)
       XCTAssertEqual(
         context.grantedPermissionMatchPatterns.keys.map(\.string),
         [
-          "\(origin)/private/*"
+          "\(common)/*"
         ])
-      XCTAssertTrue(context.hasAccess(to: retained))
+      XCTAssertFalse(context.hasAccess(to: retained))
+      XCTAssertTrue(context.hasAccess(to: try XCTUnwrap(URL(string: "\(common)/page"))))
       XCTAssertFalse(context.hasAccess(to: excluded))
       XCTAssertFalse(context.hasAccess(to: subdomain))
       XCTAssertFalse(context.hasAccess(to: otherScheme))

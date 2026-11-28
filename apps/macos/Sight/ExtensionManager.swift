@@ -290,7 +290,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     } catch Failure.downgrade {
       error = "Sight rejected an older extension version."
     } catch {
-      error = "Sight could not verify or read this extension update."
+      self.error = "Sight could not verify or read this extension update."
     }
   }
 
@@ -508,13 +508,12 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   func canAllow(_ id: String, on url: URL?) -> Bool {
     guard let context = contexts[id], let url, let key = addressKey(url) else { return false }
     let activeTab = context.grantedPermissions.keys.contains { $0.rawValue == "activeTab" }
-    return sitePatterns(key, in: context.webExtension, activeTab: activeTab).contains {
-      $0.matches(url, options: [])
-    }
+    return sitePattern(key, in: context.webExtension, activeTab: activeTab) != nil
   }
 
   func siteIsAllowed(_ item: Item, on url: URL?) -> Bool {
-    url.flatMap(addressKey).map(item.sites.contains) ?? false
+    guard let url, let key = addressKey(url), item.sites.contains(key) else { return false }
+    return canAllow(item.id, on: url)
   }
 
   func setSite(_ allowed: Bool, for id: String, url: URL?) {
@@ -692,35 +691,33 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     return components.string
   }
 
-  /// Intersects an approved scheme and host with the package's requested paths.
-  private func sitePatterns(_ key: String, in webExtension: WKWebExtension, activeTab: Bool)
-    -> [WKWebExtension.MatchPattern]
+  /// WebKit can treat a content-script grant as host-wide. Issue only grants that
+  /// the package and the user both authorize for the entire scheme and host.
+  private func sitePattern(_ key: String, in webExtension: WKWebExtension, activeTab: Bool)
+    -> WKWebExtension.MatchPattern?
   {
     guard let url = URL(string: key), addressKey(url) == key,
       let scheme = url.scheme, let host = url.host, !host.contains("*")
-    else { return [] }
+    else { return nil }
     let requested = webExtension.requestedPermissionMatchPatterns
       .union(webExtension.optionalPermissionMatchPatterns)
       .filter { $0.matches(url, options: [.ignorePaths]) }
-    let paths =
-      requested.isEmpty && activeTab
-      ? ["/*"]
-      : requested.compactMap {
-        $0.matchesAllURLs ? "/*" : $0.path
-      }
-    return paths.compactMap {
-      try? WKWebExtension.MatchPattern(scheme: scheme, host: host, path: $0)
-    }
+    guard
+      requested.contains(where: { $0.matchesAllURLs || $0.path == "/*" })
+        || (requested.isEmpty && activeTab)
+    else { return nil }
+    return try? WKWebExtension.MatchPattern(scheme: scheme, host: host, path: "/*")
   }
 
   private func siteGrants(_ item: Item, in webExtension: WKWebExtension)
     -> [WKWebExtension.MatchPattern: Date]
   {
-    let patterns = item.sites.flatMap {
-      sitePatterns($0, in: webExtension, activeTab: item.grantsActiveTab)
-    }
-    return Dictionary(
-      patterns.map { ($0, Date.distantFuture) }, uniquingKeysWith: { first, _ in first })
+    Dictionary(
+      item.sites.compactMap { site in
+        sitePattern(site, in: webExtension, activeTab: item.grantsActiveTab).map {
+          ($0, Date.distantFuture)
+        }
+      }, uniquingKeysWith: { first, _ in first })
   }
 
   private func inspect(_ resources: URL, id: String, staging: URL?) async throws -> Review {
@@ -775,12 +772,15 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   private func retainedSites(
     from current: Item, for replacement: Item, in webExtension: WKWebExtension
   ) -> Set<String> {
-    let currentExtension = contexts[current.id]?.webExtension
+    guard let currentExtension = contexts[current.id]?.webExtension else { return [] }
     return current.sites.filter { site in
+      guard sitePattern(site, in: currentExtension, activeTab: current.grantsActiveTab) != nil
+      else { return false }
+      // A removed host declaration cannot turn into a permanent activeTab grant.
       let keepActiveTabFallback =
         current.grantsActiveTab && replacement.grantsActiveTab
-        && currentExtension.map { sitePatterns(site, in: $0, activeTab: false).isEmpty } == true
-      return !sitePatterns(site, in: webExtension, activeTab: keepActiveTabFallback).isEmpty
+        && sitePattern(site, in: currentExtension, activeTab: false) == nil
+      return sitePattern(site, in: webExtension, activeTab: keepActiveTabFallback) != nil
     }
   }
 
