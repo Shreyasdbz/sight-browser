@@ -206,16 +206,17 @@ final class BrowserController {
       extensions = manager
       await manager.restore()
     }
-    revealSelection()
-    finishWorkspaceTransition()
+    finishWorkspaceTransition(revealRestoredSelection: true)
   }
 
-  private func finishWorkspaceTransition() {
+  private func finishWorkspaceTransition(revealRestoredSelection: Bool = false) {
     ready = true
     let links = pendingExternalLinks
     pendingExternalLinks.removeAll()
+    if links.isEmpty, revealRestoredSelection { revealSelection() }
+    let restoredPrivate = isPrivateSelection
     for link in links {
-      showExternalLink(link.url, isPrivate: link.isPrivate || isPrivateSelection)
+      showExternalLink(link.url, isPrivate: link.isPrivate || restoredPrivate)
     }
   }
 
@@ -230,11 +231,10 @@ final class BrowserController {
   }
 
   private func showExternalLink(_ url: URL, isPrivate: Bool) {
-    if let tab = session.selectedID.flatMap(session.tab), tab.url == nil, tab.pin == nil,
-      selectedPage == nil, addressText.isEmpty, tab.isPrivate == isPrivate
+    let tab = session.selectedID.flatMap(session.tab)
+    if tab?.isPrivate != isPrivate || tab?.url != nil || tab?.pin != nil
+      || selectedPage != nil || !addressText.isEmpty
     {
-      // Reuse a pristine new tab, including the one created during first launch.
-    } else {
       session.open(isPrivate: isPrivate)
     }
     addressIsFocused = false
@@ -402,7 +402,8 @@ final class BrowserController {
     guard ready, allowsWrites else { return false }
     let candidate = imported.portableWorkspace()
     ready = false
-    defer { finishWorkspaceTransition() }
+    var replaced = false
+    defer { finishWorkspaceTransition(revealRestoredSelection: replaced) }
     await flush()
     let write = Task { try await writeSession(candidate) }
     pendingWrite = Task { _ = await write.result }
@@ -416,7 +417,7 @@ final class BrowserController {
     privateDataStore = nil
     downloads.clear(privateOnly: true)
     session = candidate
-    revealSelection()
+    replaced = true
     return true
   }
 

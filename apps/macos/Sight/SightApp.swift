@@ -39,24 +39,34 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
 private struct BrowserCommands: Commands {
   let browser: BrowserController
   @State private var requestingDefault = false
+  @State private var defaultBrowserResult: String?
 
   private func requestDefaultBrowser() {
     guard !requestingDefault else { return }
     requestingDefault = true
     Task { @MainActor in
       defer { requestingDefault = false }
-      do {
-        let workspace = NSWorkspace.shared
-        for scheme in ["http", "https"] {
-          let probe = URL(string: "\(scheme)://example.invalid/")!
-          if workspace.urlForApplication(toOpen: probe)?.standardizedFileURL
-            != Bundle.main.bundleURL.standardizedFileURL
-          {
-            try await workspace.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: scheme)
-          }
+      let workspace = NSWorkspace.shared
+      let application = Bundle.main.bundleURL.standardizedFileURL
+      let probes = [URL(string: "http://example.invalid/")!, URL(string: "https://example.invalid/")!]
+      func isHandled(_ url: URL) -> Bool {
+        workspace.urlForApplication(toOpen: url)?.standardizedFileURL == application
+      }
+      for url in probes where !isHandled(url) {
+        guard let scheme = url.scheme else { continue }
+        do {
+          try await workspace.setDefaultApplication(at: application, toOpenURLsWithScheme: scheme)
+        } catch {
+          break
         }
-      } catch {
-        // The system owns consent. Stop after a declined or unsuccessful request.
+        // A single system confirmation may update both web schemes.
+        guard isHandled(url) else { break }
+      }
+      let handled = probes.filter(isHandled)
+      switch handled.count {
+      case 2: defaultBrowserResult = "Sight is the default browser."
+      case 1: defaultBrowserResult = "Sight handles only " + (handled[0].scheme ?? "").uppercased() + " links."
+      default: defaultBrowserResult = "Your existing default browser was kept."
       }
     }
   }
@@ -75,6 +85,7 @@ private struct BrowserCommands: Commands {
     CommandGroup(after: .appSettings) {
       Button("Make Sight the Default Browser…", action: requestDefaultBrowser)
         .disabled(requestingDefault)
+      if let defaultBrowserResult { Text(defaultBrowserResult) }
     }
     CommandGroup(replacing: .newItem) {
       Button("New Tab", action: browser.openTab)
