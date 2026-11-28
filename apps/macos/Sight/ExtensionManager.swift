@@ -55,6 +55,11 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     let defaultID = UUID(uuid: (98, 184, 111, 224, 58, 12, 72, 11, 139, 1, 10, 38, 93, 80, 4, 2))
     profileNamespace = profileID ?? defaultID
     let configuration = WKWebExtensionController.Configuration(identifier: profileNamespace)
+    let webViewConfiguration = WKWebViewConfiguration()
+    webViewConfiguration.applicationNameForUserAgent = BrowserUserAgent.applicationName
+    // Supplying a WebView configuration also requires supplying its profile store.
+    webViewConfiguration.websiteDataStore = dataStore
+    configuration.webViewConfiguration = webViewConfiguration
     configuration.defaultWebsiteDataStore = dataStore
     controller = WKWebExtensionController(configuration: configuration)
     super.init()
