@@ -3,6 +3,18 @@ import AppKit
 import SightCore
 import WebKit
 
+/// Appends Safari's compatibility tokens while letting WebKit supply the base user agent.
+enum BrowserUserAgent {
+  static let applicationName: String = {
+    let safari = Bundle(path: "/Applications/Safari.app")
+    let version = safari?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    let safariMajor = version?.split(separator: ".").first.flatMap { Int($0) }
+    let macOSMajor = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+    let bundledSafariMajor = macOSMajor >= 26 ? macOSMajor : 18
+    return "Version/\(safariMajor ?? bundledSafariMajor) Safari/605.1.15"
+  }()
+}
+
 /// Tracks the main frame separately from WebKit's aggregate loading indicator.
 /// Requests hold retry metadata but do not start or replace the active main-frame
 /// load until WebKit sends a provisional callback. Only a matching commit may
@@ -93,6 +105,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     isExtensionPage = extensionConfiguration != nil
     let configuration = extensionConfiguration ?? WKWebViewConfiguration()
     if extensionConfiguration == nil {
+      configuration.applicationNameForUserAgent = BrowserUserAgent.applicationName
       configuration.websiteDataStore = dataStore
       configuration.webExtensionController = extensionController
     }

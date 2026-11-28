@@ -52,6 +52,95 @@ final class BrowserControllerTests: XCTestCase {
 
   #if DEBUG
     @MainActor
+    func testSafariCompatibleUserAgentMatchesAcrossPagesPopupAndWorker() async throws {
+      let directory = temporaryDirectory()
+      let suite = directory.lastPathComponent
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let fixture = directory.appendingPathComponent("Fixture", isDirectory: true)
+      try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
+      let manifest = """
+        {
+          "manifest_version": 3,
+          "name": "Sight user agent fixture",
+          "version": "1.0",
+          "description": "Checks the user agent of extension pages and workers.",
+          "action": { "default_popup": "popup.html" },
+          "background": { "service_worker": "worker.js" }
+        }
+        """
+      let worker = """
+        browser.runtime.onMessage.addListener(message => {
+          if (message === 'userAgent') return Promise.resolve(navigator.userAgent);
+        });
+        """
+      for (name, contents) in [
+        "manifest.json": manifest, "popup.html": "<title>User Agent Fixture</title>",
+        "worker.js": worker,
+      ] {
+        try Data(contents.utf8).write(to: fixture.appendingPathComponent(name))
+      }
+
+      let browser = BrowserController(
+        sessionDirectory: directory, profileDefaults: defaults, enableExtensions: true)
+      await browser.start()
+      await browser.createProfile("User agent fixture")
+      let profileID = try XCTUnwrap(browser.profile.id)
+      browser.addressText = "http://127.0.0.1:8765/index.html"
+      XCTAssertTrue(browser.submitAddress())
+      let pageReady = await waitUntil { browser.status.committedURL?.path == "/index.html" }
+      XCTAssertTrue(pageReady)
+      let page = try XCTUnwrap(browser.selectedPage?.webView)
+      let userAgent = try await page.evaluateJavaScript("navigator.userAgent") as? String
+      let regularUserAgent = try XCTUnwrap(userAgent)
+      XCTAssertNotNil(
+        regularUserAgent.range(
+          of: #" Version/[0-9]+ Safari/605\.1\.15$"#, options: .regularExpression))
+      let safariVersion =
+        Bundle(path: "/Applications/Safari.app")?.infoDictionary?["CFBundleShortVersionString"]
+        as? String
+      if let safariMajor = safariVersion?.split(separator: ".").first {
+        XCTAssertTrue(regularUserAgent.hasSuffix(" Version/\(safariMajor) Safari/605.1.15"))
+      }
+
+      let manager = try XCTUnwrap(browser.extensions)
+      await manager.prepareDeveloperInstall(from: fixture)
+      await manager.approve()
+      let context = try XCTUnwrap(manager.controller.extensionContexts.first)
+      let tab = try XCTUnwrap(manager.activeTab(for: context))
+      let popup = try XCTUnwrap(context.action(for: tab)?.popupWebView)
+      XCTAssertEqual(page.configuration.websiteDataStore.identifier, profileID)
+      XCTAssertEqual(popup.configuration.websiteDataStore.identifier, profileID)
+      let popupReady = await waitUntil { popup.title == "User Agent Fixture" }
+      XCTAssertTrue(popupReady)
+      let popupUserAgent = try await popup.evaluateJavaScript("navigator.userAgent") as? String
+      XCTAssertEqual(popupUserAgent, regularUserAgent)
+      let queryWorker = """
+        return await Promise.race([
+          browser.runtime.sendMessage('userAgent'),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Worker did not reply')), 5000))
+        ]);
+        """
+      let workerUserAgent =
+        try await popup.callAsyncJavaScript(queryWorker, contentWorld: .page) as? String
+      XCTAssertEqual(workerUserAgent, regularUserAgent)
+
+      browser.openPrivateTab()
+      browser.addressText = "http://127.0.0.1:8765/second.html"
+      XCTAssertTrue(browser.submitAddress())
+      let privatePageReady = await waitUntil { browser.status.committedURL?.path == "/second.html" }
+      XCTAssertTrue(privatePageReady)
+      let privatePage = try XCTUnwrap(browser.selectedPage?.webView)
+      let privateUserAgent =
+        try await privatePage.evaluateJavaScript("navigator.userAgent") as? String
+      XCTAssertEqual(privateUserAgent, regularUserAgent)
+      XCTAssertNil(privatePage.configuration.webExtensionController)
+    }
+
+    @MainActor
     func testExtensionOptionsAndTabRequestsStayInRegularProfile() async throws {
       let directory = temporaryDirectory()
       let suite = directory.lastPathComponent
