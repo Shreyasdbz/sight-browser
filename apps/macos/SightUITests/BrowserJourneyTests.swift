@@ -8,6 +8,44 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testAddressCompletionWaitsForCommitAndStaysOutOfPrivateTabs() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let token = UUID().uuidString
+    let url = "http://127.0.0.1:8765/address-candidate?\(token)"
+    let counter = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/address-visited?\(token)"))
+    let seed = """
+      {"version":1,"library":{"history":[{"url":"\(url)","title":"Local candidate"}],"bookmarks":[]}}
+      """
+    try Data(seed.utf8).write(to: directory.appendingPathComponent("library.json"))
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+    let field = app.textFields["address"]
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.click()
+    field.typeText("Local ca")
+    let suggestion = app.buttons["address-suggestion"].firstMatch
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+    field.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(suggestion.waitForNonExistence(timeout: 5))
+    field.typeText("n")
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+    field.typeKey(.downArrow, modifierFlags: [])
+    XCTAssertEqual(try String(contentsOf: counter, encoding: .utf8), "no")
+    field.typeKey(.return, modifierFlags: [])
+    assertAddress(url, in: app)
+    assertTab("Address candidate", at: 0, in: app)
+    XCTAssertEqual(try String(contentsOf: counter, encoding: .utf8), "yes")
+    app.typeKey("n", modifierFlags: [.command, .shift])
+    XCTAssertTrue(app.descendants(matching: .any)["private-browsing"].waitForExistence(timeout: 5))
+    field.click()
+    field.typeText("Local ca")
+    XCTAssertFalse(suggestion.exists)
+  }
+
   func testSidebarResizesWithPointerAndKeyboardAndRestores() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

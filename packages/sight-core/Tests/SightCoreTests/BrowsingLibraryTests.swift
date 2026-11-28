@@ -70,3 +70,28 @@ import Testing
     #expect(try Data(contentsOf: file) == evidence)
   }
 }
+
+@Test func addressCompletionsPreferDestinationPrefixesAndRespectRemovalAndPrivacy() throws {
+  var library = BrowsingLibrary()
+  let old = try #require(URL(string: "https://www.example.test/archive"))
+  let recent = try #require(URL(string: "https://example.test/new"))
+  let titled = try #require(URL(string: "http://reference.test"))
+  let hidden = try #require(URL(string: "https://example.test/private"))
+  library.visit(old, title: nil, isPrivate: false)
+  library.visit(recent, title: nil, isPrivate: false)
+  library.visit(titled, title: "Example notes", isPrivate: false)
+  library.visit(hidden, title: nil, isPrivate: true)
+  #expect(library.addressSuggestions(for: " ExAmPle ").map(\.url) == [recent, old, titled])
+  #expect(library.addressSuggestions(for: "WWW.example.test/a").map(\.url) == [old])
+  #expect(library.addressSuggestions(for: "https://example.test/").map(\.url) == [recent])
+  #expect(library.addressSuggestions(for: "   ").isEmpty)
+  #expect(library.addressSuggestions(for: "missing").isEmpty)
+  library.removeVisit(recent)
+  #expect(library.addressSuggestions(for: "example").map(\.url) == [old, titled])
+  for number in 1...8 {
+    let url = try #require(URL(string: "https://example.test/entry/\(number)"))
+    library.visit(url, title: nil, isPrivate: false)
+  }
+  #expect(
+    library.addressSuggestions(for: "example").map(\.url) == library.history.prefix(5).map(\.url))
+}

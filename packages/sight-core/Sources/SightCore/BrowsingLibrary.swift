@@ -21,6 +21,27 @@ public struct BrowsingLibrary: Codable, Equatable, Sendable {
   /// Creates an empty, account-free library.
   public init() {}
 
+  /// Offers up to five committed destinations from this library. Address and
+  /// host prefixes precede title prefixes; ties retain the most recent visit first.
+  public func addressSuggestions(for input: String) -> [Page] {
+    let prefix = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !prefix.isEmpty else { return [] }
+    var addresses: [Page] = []
+    var titles: [Page] = []
+    for page in history {
+      let full = page.url.absoluteString.lowercased()
+      let authority = full.range(of: "://").map { full[$0.upperBound...] } ?? full[...]
+      let bare = authority.hasPrefix("www.") ? authority.dropFirst(4) : authority
+      if full.hasPrefix(prefix) || authority.hasPrefix(prefix) || bare.hasPrefix(prefix) {
+        addresses.append(page)
+        if addresses.count == 5 { break }
+      } else if titles.count < 5, page.title?.lowercased().hasPrefix(prefix) == true {
+        titles.append(page)
+      }
+    }
+    return addresses + titles.prefix(5 - addresses.count)
+  }
+
   /// Records a committed regular visit, promoting an existing address to the front.
   public mutating func visit(_ url: URL, title: String?, isPrivate: Bool) {
     guard !isPrivate, AddressIntent.allowsNavigation(to: url) else { return }

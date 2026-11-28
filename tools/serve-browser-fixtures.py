@@ -13,6 +13,7 @@ from time import sleep
 class Handler(SimpleHTTPRequestHandler):
     """Handle explicitly scoped redirects before falling back to static fixtures."""
 
+    address_requests = set()
     history_requests = set()
     history_lock = Lock()
 
@@ -23,6 +24,14 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Location", "/second.html")
             self.send_header("Content-Length", "0")
             self.end_headers()
+        elif self.path.startswith("/address-candidate?"):
+            with self.history_lock:
+                self.address_requests.add(self.path.partition("?")[2])
+            self.send_html(b"<title>Address candidate</title>")
+        elif self.path.startswith("/address-visited?"):
+            with self.history_lock:
+                visited = self.path.partition("?")[2] in self.address_requests
+            self.send_html(b"yes" if visited else b"no")
         elif self.path.startswith("/slow-history?"):
             with self.history_lock:
                 repeat = self.path in self.history_requests
