@@ -65,6 +65,14 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     case committed(WKNavigation?)
   }
 
+  let reader = ArticleReader()
+  var displayedView: WKWebView { reader.view ?? webView }
+  var canReadArticle: Bool {
+    guard let committedURL else { return false }
+    return isSelected() && !isExtensionPage && requested == nil && !isMainFrameProvisional
+      && webView.url == committedURL && AddressIntent.allowsNavigation(to: committedURL)
+  }
+
   let webView: WKWebView
   let instanceID: UUID
   private let publish: (Change) -> Void
@@ -139,6 +147,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   {
     guard let navigation else { return false }
     retryTarget = nil
+    reader.dismiss()
     requested = Attempt(navigation: navigation, target: target, restoring: restoring)
     return true
   }
@@ -334,6 +343,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     if let stoppedNavigation, stoppedNavigation == navigation { return }
+    reader.dismiss()
     mediaConsentEpoch += 1
     let matched = requested.flatMap { $0.navigation == navigation ? $0 : nil }
     let target = matched?.target ?? webView.url.flatMap(addressTarget)
@@ -414,6 +424,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     mediaConsentEpoch += 1
+    reader.dismiss()
     committedURL = nil
     phase = .idle
     requested = nil
@@ -439,6 +450,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       else { return }
       if requested?.target?.url == url { requested = nil }
       mediaConsentEpoch += 1
+      reader.dismiss()
       committedURL = url
       retryTarget = nil
       publish(.sameDocument(url, webView.title))

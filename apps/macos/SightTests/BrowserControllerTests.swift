@@ -39,6 +39,130 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testReaderKeepsOriginalPageAndNavigationInRegularAndPrivateTabs() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 750, height: 500),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    XCTAssertFalse(browser.canToggleReader)
+    for isPrivate in [false, true] {
+      if isPrivate { browser.openPrivateTab() }
+      let address = "http://127.0.0.1:8765/article.html?private=\(isPrivate)"
+      browser.addressText = address
+      XCTAssertTrue(browser.submitAddress())
+      let loaded = await waitUntil { browser.canToggleReader }
+      XCTAssertTrue(loaded)
+      let page = try XCTUnwrap(browser.selectedPage)
+      window.contentView = page.webView
+      let initial = try await page.webView.evaluateJavaScript(
+        "document.querySelector('#notes').value='Keep these notes'; scrollTo(0, 700); scrollY")
+      let position = try XCTUnwrap(initial as? Double)
+      XCTAssertGreaterThan(position, 0)
+      let visits = browser.library.history
+      browser.toggleReader()
+      let shown = await waitUntil { page.reader.view != nil && page.reader.view?.isLoading == false }
+      XCTAssertTrue(shown)
+      let reader = try XCTUnwrap(page.reader.view)
+      window.contentView = reader
+      let text = try await reader.evaluateJavaScript("document.body.innerText") as? String ?? ""
+      XCTAssertTrue(text.contains("Restoring the orchard"))
+      XCTAssertTrue(text.contains("What the team found"))
+      XCTAssertTrue(text.contains("old trees have begun to flower"))
+      XCTAssertTrue(text.contains("contact address"))
+      for excluded in ["Journal navigation", "Field notes", "Related newsletters", "Unpublished paragraph"] {
+        XCTAssertFalse(text.contains(excluded))
+      }
+      let links = try await reader.evaluateJavaScript("Array.from(document.links, a => a.href)") as? [String]
+      XCTAssertEqual(links, ["http://127.0.0.1:8765/second.html"])
+      let interactive = try await reader.evaluateJavaScript(
+        "document.querySelectorAll('script,form,input,iframe,object,embed,[onclick]').length")
+      XCTAssertEqual(interactive as? Int, 0)
+      XCTAssertFalse(reader.configuration.websiteDataStore.isPersistent)
+      XCTAssertFalse(reader.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+      XCTAssertEqual(browser.origin, "http://127.0.0.1:8765")
+      XCTAssertEqual(browser.addressText, address)
+      XCTAssertEqual(browser.library.history, visits)
+      browser.zoom(by: 0.2)
+      XCTAssertEqual(reader.pageZoom, 1.2, accuracy: 0.001)
+      XCTAssertEqual(page.webView.pageZoom, 1)
+      await page.reader.toggle(for: page)
+      XCTAssertTrue(page.displayedView === page.webView)
+      window.contentView = page.displayedView
+      let restored = try await page.webView.evaluateJavaScript(
+        "[document.querySelector('#notes').value, String(scrollY)]") as? [String]
+      XCTAssertEqual(restored, ["Keep these notes", String(Int(position))])
+
+      await page.reader.toggle(for: page)
+      browser.addressText = "http://127.0.0.1:8765/index.html"
+      XCTAssertTrue(browser.submitAddress())
+      let changed = await waitUntil { browser.canToggleReader && page.committedURL?.path == "/index.html" }
+      XCTAssertTrue(changed)
+      XCTAssertNil(page.reader.view)
+      await page.reader.toggle(for: page)
+      XCTAssertTrue(page.reader.unavailable)
+      XCTAssertTrue(page.displayedView === page.webView)
+    }
+    await browser.flush()
+    XCTAssertFalse(browser.library.history.contains { $0.url.query == "private=true" })
+  }
+
+  @MainActor
+  func testReaderDistinguishesArticleFromIndexAndRecoversItsSource() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    browser.addressText = "http://127.0.0.1:8765/article.html"
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.canToggleReader }
+    XCTAssertTrue(loaded)
+    let page = try XCTUnwrap(browser.selectedPage)
+    let prose = String(repeating: "The field crew checked the planting dates and recorded the rain. ", count: 3)
+    func setBody(_ html: String) async throws {
+      _ = try await page.webView.callAsyncJavaScript("document.body.innerHTML = html; return true",
+        arguments: ["html": html], in: nil, contentWorld: .defaultClient)
+    }
+
+    let card = "<article><h2><a href='/second.html'>Weekly report</a></h2><p>\(prose)</p></article>"
+    let wrappedCard = "<article><a href='/second.html'><h2>Weekly report</h2></a><p>\(prose)</p></article>"
+    for teaser in [card, wrappedCard] {
+      try await setBody(String(repeating: teaser, count: 4))
+      await page.reader.toggle(for: page)
+      XCTAssertTrue(page.reader.unavailable)
+    }
+    try await setBody("<article><p>\(String(repeating: " ", count: 400))<a href='/'>Index</a></p></article>")
+    await page.reader.toggle(for: page)
+    XCTAssertNil(page.reader.view)
+
+    try await setBody("""
+      <main><header><h1>Planting calendar</h1></header><section><p>\(prose)</p><p>\(prose)</p>
+      <figure><a href="/second.html"><img alt="Regional planting table"></a></figure>
+      <details><summary>Field appendix</summary><p>Closed discussion</p></details></section></main>
+      """)
+    await page.reader.toggle(for: page)
+    let visible = await waitUntil { page.reader.view != nil && page.reader.view?.isLoading == false }
+    XCTAssertTrue(visible)
+    let reader = try XCTUnwrap(page.reader.view)
+    let heading = try await reader.evaluateJavaScript("document.querySelector('h1').textContent")
+    XCTAssertEqual(heading as? String, "Planting calendar")
+    let link = try await reader.evaluateJavaScript("document.querySelector('a').textContent")
+    XCTAssertEqual(link as? String, "Regional planting table")
+    let text = try await reader.evaluateJavaScript("document.body.innerText") as? String ?? ""
+    XCTAssertTrue(text.contains("Field appendix"))
+    XCTAssertFalse(text.contains("Closed discussion"))
+    page.reader.webViewWebContentProcessDidTerminate(reader)
+    XCTAssertTrue(page.displayedView === page.webView)
+    try await setBody("<article><h1>Harvest log</h1><div>\(prose)</div><div>\(prose)</div></article>")
+    await page.reader.toggle(for: page)
+    XCTAssertNotNil(page.reader.view)
+    await browser.flush()
+  }
+
+  @MainActor
   func testPrintUsesSelectedPageAndSavesPaginatedPDFInRegularAndPrivateTabs() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

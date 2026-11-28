@@ -106,7 +106,7 @@ private struct BrowserCommands: Commands {
     }
     CommandGroup(replacing: .printItem) {
       Button("Print…") {
-        guard let window = browser.selectedPage?.webView.window,
+        guard let window = browser.selectedPage?.displayedView.window,
           let operation = browser.printOperation()
         else { return }
         operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
@@ -174,6 +174,9 @@ private struct BrowserCommands: Commands {
       Button("Stop Loading", action: browser.stop)
         .keyboardShortcut(".", modifiers: .command)
       Divider()
+      Button(browser.selectedPage?.reader.view == nil ? "Show Reader" : "Hide Reader", action: browser.toggleReader)
+        .keyboardShortcut("r", modifiers: [.command, .shift])
+        .disabled(!browser.canToggleReader)
       Button("Zoom In") { browser.zoom(by: 0.1) }
         .keyboardShortcut("=", modifiers: .command)
       Button("Zoom Out") { browser.zoom(by: -0.1) }
