@@ -2398,3 +2398,158 @@ extension BrowserControllerTests {
     await browser.flush()
   }
 }
+
+extension BrowserControllerTests {
+  @MainActor
+  func testSharePageUsesCommittedURLFromFileActionAndNotesOrRemindersPaletteMatches() async throws {
+    let browser = try await makeShareBrowser()
+    var presented: [URL] = []
+    // Returning without choosing a service models dismissing the picker. No data leaves this test.
+    browser.presentPageShare = { url, _ in presented.append(url) }
+    let base = "http://127.0.0.1:8765"
+    let final = try XCTUnwrap(URL(string: base + "/second.html"))
+    browser.addressText = base + "/redirect"
+    XCTAssertTrue(browser.submitAddress())
+    let settled = await waitUntil {
+      browser.shareablePageURL == final && browser.library.history.first?.title == "Second Fixture"
+    }
+    XCTAssertTrue(settled)
+    let library = browser.library
+    let session = browser.session
+    browser.addressText = "https://draft.example.test/unsent"
+    browser.shareSelectedPage()
+    XCTAssertEqual(presented, [final])
+    XCTAssertEqual(browser.addressText, "https://draft.example.test/unsent")
+
+    for query in ["Notes", "Reminders"] {
+      browser.togglePalette()
+      let palette = try XCTUnwrap(browser.palette)
+      palette.query = query
+      let searched = await waitUntil { !palette.searching }
+      XCTAssertTrue(searched)
+      let actions = palette.rows.compactMap { row -> CommandPalette.Action? in
+        guard case .action(let action) = row.id else { return nil }
+        return action
+      }
+      XCTAssertEqual(actions, [.sharePage])
+      palette.activate(.action(.sharePage))
+      XCTAssertNil(browser.palette)
+    }
+    XCTAssertEqual(presented, [final, final, final])
+    XCTAssertEqual(browser.session, session)
+    XCTAssertEqual(browser.library, library)
+    XCTAssertEqual(browser.addressText, "https://draft.example.test/unsent")
+    await browser.flush()
+  }
+
+  @MainActor
+  func testSharePageRejectsBlankPrivateAndRetiredPaletteChoices() async throws {
+    let browser = try await makeShareBrowser()
+    var presented: [URL] = []
+    browser.presentPageShare = { url, _ in presented.append(url) }
+    browser.addressText = "https://unused.example.test/"
+    XCTAssertNil(browser.shareablePageURL)
+    browser.shareSelectedPage()
+    XCTAssertTrue(presented.isEmpty)
+    XCTAssertEqual(browser.realizedPageCount, 0)
+
+    let publicTab = try XCTUnwrap(browser.session.selectedID)
+    let address = "http://127.0.0.1:8765/index.html"
+    browser.addressText = address
+    XCTAssertTrue(browser.submitAddress())
+    let available = await waitUntil { browser.shareablePageURL?.absoluteString == address }
+    XCTAssertTrue(available)
+    browser.togglePalette()
+    let previous = try XCTUnwrap(browser.palette)
+    previous.query = "Notes"
+    let matched = await waitUntil { previous.rows.contains { $0.id == .action(.sharePage) } }
+    XCTAssertTrue(matched)
+    browser.openPrivateTab()
+    browser.addressText = "http://127.0.0.1:8765/article.html"
+    XCTAssertTrue(browser.submitAddress())
+    let privateLoaded = await waitUntil {
+      browser.status.committedURL?.path == "/article.html" && !browser.status.isLoading
+    }
+    XCTAssertTrue(privateLoaded)
+    XCTAssertNil(browser.shareablePageURL)
+    browser.shareSelectedPage()
+    previous.activate(.action(.sharePage))
+    browser.togglePalette()
+    let privatePalette = try XCTUnwrap(browser.palette)
+    privatePalette.query = "Reminders"
+    let searched = await waitUntil { !privatePalette.searching }
+    XCTAssertTrue(searched)
+    XCTAssertFalse(privatePalette.rows.contains { $0.id == .action(.sharePage) })
+    privatePalette.activate(.action(.sharePage))
+    browser.selectTab(publicTab)
+    previous.activate(.action(.sharePage))
+    XCTAssertTrue(presented.isEmpty)
+    XCTAssertEqual(browser.shareablePageURL?.absoluteString, address)
+    await browser.flush()
+  }
+
+  @MainActor
+  func testSharePageRejectsCredentialsAndPendingOrFailedNavigation() async throws {
+    let browser = try await makeShareBrowser()
+    var presented: [URL] = []
+    browser.presentPageShare = { url, _ in presented.append(url) }
+    browser.addressText = "http://fixture:fixture@127.0.0.1:8765/index.html"
+    XCTAssertFalse(browser.submitAddress())
+    XCTAssertNil(browser.shareablePageURL)
+    browser.shareSelectedPage()
+    let original = "http://127.0.0.1:8765/index.html?fixture=public#anchor"
+    browser.addressText = original
+    XCTAssertTrue(browser.submitAddress())
+    let available = await waitUntil { browser.shareablePageURL?.absoluteString == original }
+    XCTAssertTrue(available)
+    browser.shareSelectedPage()
+    XCTAssertEqual(presented.map(\.absoluteString), [original])
+    browser.togglePalette()
+    let prior = try XCTUnwrap(browser.palette)
+    prior.query = "Notes"
+    let found = await waitUntil { prior.rows.contains { $0.id == .action(.sharePage) } }
+    XCTAssertTrue(found)
+    browser.addressText = "http://127.0.0.1:8765/slow-frame"
+    XCTAssertTrue(browser.submitAddress())
+    let pending = await waitUntil { browser.status.isLoading }
+    XCTAssertTrue(pending)
+    XCTAssertNil(browser.shareablePageURL)
+    browser.shareSelectedPage()
+    prior.activate(.action(.sharePage))
+    browser.addressText = "https://127.0.0.1:8766/index.html"
+    XCTAssertTrue(browser.submitAddress())
+    let failed = await waitUntil { browser.status.error != nil }
+    XCTAssertTrue(failed)
+    XCTAssertNil(browser.shareablePageURL)
+    browser.shareSelectedPage()
+    XCTAssertEqual(presented.map(\.absoluteString), [original])
+    await browser.flush()
+  }
+
+  @MainActor
+  private func makeShareBrowser() async throws -> BrowserController {
+    let directory = temporaryDirectory()
+    let suite = "Sight.ShareTests." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    addTeardownBlock {
+      UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+      if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
+    }
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await browser.start()
+    await browser.createProfile("Share fixture")
+    let id = try XCTUnwrap(browser.profile.id)
+    addTeardownBlock {
+      for attempt in 0...20 {
+        do {
+          try await WKWebsiteDataStore.remove(forIdentifier: id)
+          return
+        } catch {
+          if attempt == 20 { throw error }
+          try await Task.sleep(for: .milliseconds(200))
+        }
+      }
+    }
+    return browser
+  }
+}
