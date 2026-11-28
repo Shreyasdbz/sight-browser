@@ -63,7 +63,7 @@
   if (!root) return null;
   // A row of similarly sized article cards is an index. A single substantial
   // article may still contain links to other reports.
-  const linkedTitle = node => node.querySelector("h1 a[href],h2 a[href],h3 a[href]");
+  const linkedTitle = node => node.querySelector(":is(h1,h2,h3) a[href],a[href] :is(h1,h2,h3)");
   if (root.matches("article,[role=article]") && linkedTitle(root)) {
     for (const [other, score] of scores) {
       if (other !== root && other.matches("article,[role=article]") && linkedTitle(other)

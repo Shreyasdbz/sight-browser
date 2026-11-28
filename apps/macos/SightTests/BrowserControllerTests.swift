@@ -128,9 +128,12 @@ final class BrowserControllerTests: XCTestCase {
     }
 
     let card = "<article><h2><a href='/second.html'>Weekly report</a></h2><p>\(prose)</p></article>"
-    try await setBody(String(repeating: card, count: 4))
-    await page.reader.toggle(for: page)
-    XCTAssertTrue(page.reader.unavailable)
+    let wrappedCard = "<article><a href='/second.html'><h2>Weekly report</h2></a><p>\(prose)</p></article>"
+    for teaser in [card, wrappedCard] {
+      try await setBody(String(repeating: teaser, count: 4))
+      await page.reader.toggle(for: page)
+      XCTAssertTrue(page.reader.unavailable)
+    }
     try await setBody("<article><p>\(String(repeating: " ", count: 400))<a href='/'>Index</a></p></article>")
     await page.reader.toggle(for: page)
     XCTAssertNil(page.reader.view)
