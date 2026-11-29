@@ -108,3 +108,10 @@ Timing starts at process launch and uses native accessibility readiness. Footpri
 - **Local Xcode at `e2e7859`.** 25 unit tests and six XCUITests passed with zero failures or skips, including `testBackgroundAttachmentEndsLoadingWithoutStartingADownload`, repeated attachment clicks, restored-history deletion, and private-tab relaunch. The first run passed all unit tests but timed out waiting for macOS to authorize UI automation. The full rerun passed after approval. Xcode reported 75.99% line coverage for `Sight.app`.
 - **Local SightCore.** 25 tests passed. Line coverage was 99.58% overall and 99.46% on lines changed relative to `origin/main`. Strict Swift format checks passed for the package.
 - **Hosted checks.** GitHub Actions billing blocked Linux and macOS CI for [PR #29](https://github.com/Shreyasdbz/sight-browser/pull/29). The local results above use the latest code from the PR for this verification.
+
+
+## Full-vertical workspace
+
+Choose **Settings → General → Browser layout → Full Vertical**. With a fixed rail, the traffic lights and navigation share the top row. Click the compact address or press Cmd+L to edit. The committed origin stays visible. Root pins appear as tiles above ordinary tabs and collapsible pin groups. The current Space, library and settings sit below the scrolling list. The workspace menu includes profiles, new Spaces and groups, selected-tab actions, export and import.
+
+A tile uses the pin’s saved label or hostname for its initial. Once a regular WebKit pin visits its home origin, it can display the page’s declared raster icon. Sight caps image input and resolution, omits request credentials and referrers, and skips third-party URLs, redirects, private pages and dormant tabs. Cmd+B toggles rail auto-hide. Cmd+Shift+D toggles bookmarks.

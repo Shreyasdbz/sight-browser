@@ -2,6 +2,11 @@
 import SightCore
 import SwiftUI
 
+/// Initial content area for new browser windows and ordinary desktop test fixtures.
+enum BrowserWindowSize {
+  static let standard = CGSize(width: 1280, height: 840)
+}
+
 typealias BrowserLayout = SharedWorkspaceIndex.Layout
 
 extension BrowserLayout {

@@ -1,5 +1,8 @@
 # Quality gates
 
+Use a 1280 × 840-point browser window for standard desktop visual checks. Record the actual window and page viewport when layout affects a result. Use the 640-point minimum and a 190-point rail for dedicated narrow-width regressions. Compare like-sized captures when reviewing design changes.
+
+
 This policy applies as each feature lands. For each change test the nearest public behavior and add a regression reproducing any failure. Never lower a coverage floor silently.
 
 | Layer | Required checks and fixtures |
@@ -252,3 +255,10 @@ App-hosted fixtures also round-trip Sight’s Save Page As result after the orig
 SightCore’s shared profile encoder projects a regular profile’s identity, ordered Spaces, nested groups, saved pins, bookmarks and Reading List into versioned JSON. Only a pin’s saved home and label travel. A pin created before labels were stored keeps its home and falls back to the destination for display. Device restore and explicit workspace export continue to use the session archive.
 
 A separate index preserves profile order and the four Mac layout preferences. The Mac shell uses those same typed settings and reads existing defaults. Two synthetic device directories share one temporary folder containing only the profile file. The fixture checks that private activity, ordinary tabs, history, closed tabs and navigation away from a pin leave the shared bytes identical. A second session reads the saved pin and opens its home while the first session restores its own live URL. The reader rejects malformed records, unknown versions, unsafe addresses and dangling group membership. This qualifies the data format. Applying remote records to the running Mac shell, folder selection, coordinated updates and two-Mac iCloud propagation are tracked in [the workspace epic](https://github.com/Shreyasdbz/sight-browser/issues/12).
+
+
+## Full-vertical rail
+
+On physical Apple silicon macOS 27.2.1 the rail showed four distinct, locally served site icons after visiting their pin homes, five ordinary tabs, a nested group and a Space switcher anchored below the list. A fresh launch opened at 1280 × 840 points. With a 222-point rail, the page measured 1044 × 777 CSS pixels at device-pixel ratio 2. Light and dark captures also covered a 640-point window with a 190-point rail. [Standard-size Mac capture](full-vertical-macos.jpg) Accessibility exposed pin names and the full text of truncated tab labels. Cmd+L accepted a draft, Escape kept the current page and Cmd+B hid the rail while retaining the origin. Private mode kept its indicator. Mixed and horizontal layouts retained their address fields and navigation.
+
+An initial design placed content underneath the native title bar. At 190 points the title intercepted clicks on navigation and covered the first painted pixels of a web page. The revised layout uses native toolbar items and the system content area. Physical clicks navigated Back and Forward, reloaded a counted loopback page and opened Home. A private fixture received clicks at page coordinates 1, 7 and 25 points from its top edge. With either the address overlay or command palette open, physical clicks on Back and Home had no effect. Escape restored navigation. Spoken VoiceOver and increased-contrast appearance remain unqualified in this pass. [Full-vertical layout](feature-3-daily-driver.md#full-vertical-workspace)

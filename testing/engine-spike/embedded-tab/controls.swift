@@ -287,8 +287,12 @@ case "accessible-document":
 case "press":
   guard let element = find(value), AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
   else { exit(4) }
+case "window-width":
+  guard let bounds = frame(of: window) else { exit(4) }
+  print(Int(bounds.width.rounded()))
 case "resize":
-  var size = CGSize(width: Int(value)!, height: 680)
+  guard let width = Int(value), width > 0 else { exit(2) }
+  var size = CGSize(width: width, height: 840)
   guard AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!) == .success
   else { exit(4) }
 case "edit":

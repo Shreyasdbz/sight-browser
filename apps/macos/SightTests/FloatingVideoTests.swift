@@ -228,7 +228,7 @@ final class FloatingVideoTests: XCTestCase {
         }
       }
     }
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 500),
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: BrowserWindowSize.standard),
                           styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = NSHostingView(rootView: BrowserView(browser: browser))

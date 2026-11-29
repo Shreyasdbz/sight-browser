@@ -2,6 +2,7 @@
 """Serve deterministic loopback pages and an optional untrusted TLS fixture."""
 
 import argparse
+import base64
 from collections import Counter, defaultdict
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -28,8 +29,49 @@ class Handler(SimpleHTTPRequestHandler):
         r"/tracker-test/([0-9a-f]{32})/(page|counts|first|listed|script|unlisted|redirect-a|redirect-b)"
     )
 
+    pin_icon_route = re.compile(r"/pin-icon-test/([0-9a-f]{32})/(page|icon|redirect|target|oversize|counts)")
+    pin_icon_targets = Counter()
+    pin_lock = Lock()
+
+    def pin_icon(self, case, action):
+        # Only an anonymous, referrer-free fetch can obtain the synthetic icon.
+        mime = "image/png"
+        if action == "page":
+            self.send_response(200)
+            self.send_header("Set-Cookie", f"pin_fixture=yes; Path=/pin-icon-test/{case}/")
+            mime, body = "text/html", b"<title>Icon fixture</title>"
+        elif action == "redirect":
+            self.send_response(302)
+            self.send_header("Location", "target")
+            self.end_headers()
+            return
+        elif action == "counts":
+            with self.pin_lock:
+                body = str(self.pin_icon_targets[case]).encode()
+            self.send_response(200)
+            mime = "text/plain"
+        else:
+            if action == "target" and self.headers.get("Sec-Fetch-Dest") != "image":
+                with self.pin_lock:
+                    self.pin_icon_targets[case] += 1
+            if self.headers.get("Cookie") or self.headers.get("Referer"):
+                self.send_error(403)
+                return
+            self.send_response(200)
+            body = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMInRkKAAKKAUTzptazAAAAAElFTkSuQmCC")
+            if action == "oversize":
+                body += b" " * (128 * 1024)
+        self.send_header("Content-Type", mime)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         """Serve a fixture or redirect to the second fixture."""
+        if match := self.pin_icon_route.fullmatch(self.path):
+            self.pin_icon(*match.groups())
+            return
         if match := self.archive_route.fullmatch(self.path):
             self.archive_fixture(*match.groups())
         elif match := self.tracker_route.fullmatch(self.path):

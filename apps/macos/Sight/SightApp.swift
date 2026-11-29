@@ -43,7 +43,7 @@ struct SightApp: App {
         .onDisappear { delegate.browser.endFloatingVideo() }
         .onOpenURL { delegate.browser.openDocumentOrLink($0) }
     }
-    .defaultSize(width: 1000, height: 680)
+    .defaultSize(BrowserWindowSize.standard)
     .commands { BrowserCommands(browser: delegate.browser, settingsPage: $settingsPage) }
 
     Settings {
