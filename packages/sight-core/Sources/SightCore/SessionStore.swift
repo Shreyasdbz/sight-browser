@@ -63,6 +63,7 @@ public actor SessionStore {
   /// saved homes. Supply the existing window ID when it first enters another profile.
   /// An existing record is never replaced. The UUID is returned after the initial tab is durable.
   public func createWindow(from source: BrowserSession, id: UUID = UUID()) throws -> UUID {
+    try finishPendingTabMove()
     var fresh = BrowserSession()
     fresh.applySharedSpaces(source.sharedSpaces)
     fresh.selectSpace(source.selectedSpaceID)
@@ -110,6 +111,7 @@ public actor SessionStore {
   /// Atomically retires an additional window and its recovery file. A late save cannot
   /// recreate it. A retry or the next enumeration finishes interrupted cleanup.
   public func closeWindow(_ id: UUID) throws {
+    try finishPendingTabMove()
     let files = FileManager.default
     let active = windowsDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
     let retired = windowsDirectory.appendingPathComponent(
@@ -138,6 +140,14 @@ public actor SessionStore {
       var session = try WorkspaceArchive.decodeSnapshot(data)
       if !allowExtensionPages { session.discardUnavailableExtensionPages { _ in false } }
       return session
+    }
+    if let move = try pendingTabMove() {
+      // The journal is the commit point. Both windows can restore even on a full volume.
+      try? install(move)
+      if move.source.window == window { return .restored(try decode(move.source.snapshot)) }
+      if move.destination.window == window {
+        return .restored(try decode(move.destination.snapshot))
+      }
     }
     let bytes = try read(primary)
     if let bytes {
@@ -176,6 +186,7 @@ public actor SessionStore {
     _ session: BrowserSession, window: UUID? = nil, uninstallingExtensionHost host: String? = nil,
     updatingPrimarySpaces: Bool = false
   ) throws {
+    try finishPendingTabMove()
     let (primary, backup) = try files(for: window)
     var session = session
     if let host { session.discardUninstalledExtensionPages(host: host) }
@@ -217,6 +228,7 @@ public actor SessionStore {
   /// browsing another profile. Edits each valid snapshot in place to preserve its recovery history.
   /// Unreadable snapshots stay intact. Other windows are cleaned before the error is reported.
   public func discardUninstalledExtensionPages(host: String) throws {
+    try finishPendingTabMove()
     var firstError: Error?
     for window in [nil] + (try additionalWindows()).map(Optional.some) {
       let (primary, backup) = try files(for: window)
@@ -264,6 +276,85 @@ public actor SessionStore {
     }
   }
 
+}
+
+extension SessionStore {
+  private struct MovedWindow: Codable {
+    let window: UUID?
+    let snapshot: Data
+  }
+
+  private struct TabMove: Codable {
+    let version: Int
+    let tab: UUID
+    let source: MovedWindow
+    let destination: MovedWindow
+  }
+
+  private var moveFile: URL { directory.appendingPathComponent("pending-tab-move.json") }
+
+  /// Moves an ordinary tab between two windows in this profile. Pass the live sessions after
+  /// draining their save queue. A nil result leaves both sessions untouched when the tab is
+  /// ineligible, the participants coincide, or either persisted session has changed.
+  /// Throws for an unavailable window, unreadable state or a failed commit. Once committed,
+  /// both new snapshots are recoverable together. Live private and document tabs stay in memory.
+  public func moveTab(
+    _ id: UUID, from sourceWindow: UUID?, session source: BrowserSession,
+    to destinationWindow: UUID?, session destination: BrowserSession,
+    replacingBlank blank: UUID? = nil
+  ) throws -> (source: BrowserSession, destination: BrowserSession)? {
+    var outgoing = source
+    var incoming = destination
+    guard sourceWindow != destinationWindow,
+      outgoing.moveTab(id, toWindow: &incoming, replacingBlank: blank)
+    else { return nil }
+    try finishPendingTabMove()
+    for (window, expected) in [(sourceWindow, source), (destinationWindow, destination)] {
+      switch try load(window: window, allowExtensionPages: true) {
+      case .restored(let current):
+        guard
+          try WorkspaceArchive.encodeSnapshot(current) == WorkspaceArchive.encodeSnapshot(expected)
+        else { return nil }
+      case .empty: return nil
+      case .recovered: throw SessionStoreError.corruptSnapshot
+      }
+    }
+    let move = try TabMove(
+      version: 1, tab: id,
+      source: MovedWindow(
+        window: sourceWindow, snapshot: WorkspaceArchive.encodeSnapshot(outgoing)),
+      destination: MovedWindow(
+        window: destinationWindow, snapshot: WorkspaceArchive.encodeSnapshot(incoming)))
+    try write(JSONEncoder().encode(move), moveFile)
+    try? install(move)
+    return (outgoing, incoming)
+  }
+
+  private func pendingTabMove() throws -> TabMove? {
+    guard let data = try read(moveFile) else { return nil }
+    let move = try JSONDecoder().decode(TabMove.self, from: data)
+    guard move.version == 1 else { throw SessionStoreError.unsupportedVersion(move.version) }
+    guard move.source.window != move.destination.window,
+      try WorkspaceArchive.decodeSnapshot(move.source.snapshot).tab(move.tab) == nil,
+      try WorkspaceArchive.decodeSnapshot(move.destination.snapshot).tab(move.tab)?
+        .canMoveToAnotherWindow == true
+    else { throw SessionStoreError.corruptSnapshot }
+    return move
+  }
+
+  private func finishPendingTabMove() throws {
+    if let move = try pendingTabMove() { try install(move) }
+  }
+
+  private func install(_ move: TabMove) throws {
+    for record in [move.source, move.destination] {
+      let (primary, backup) = try files(for: record.window)
+      // Independent recovery of either window must agree on the new owner.
+      try write(record.snapshot, backup)
+      try write(record.snapshot, primary)
+    }
+    try FileManager.default.removeItem(at: moveFile)
+  }
 }
 
 /// The versioned, offline workspace format used for snapshots and explicit interchange.
