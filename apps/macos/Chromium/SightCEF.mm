@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #import "SightCEF.h"
+#import "ChromiumPaletteText.h"
 #import "ChromiumDownloads.h"
 #import "ChromiumStorage.h"
 #import <crt_externs.h>
@@ -313,6 +314,8 @@ struct PageFindStep {
 @implementation SightCEFPage {
   SightCEFContext *_context;
   CefRefPtr<CefBrowser> _browser;
+  CefRefPtr<CefRegistration> _paletteReader;
+  NSUInteger _paletteGeneration;
   CefRefPtr<ChromiumDownloads> _downloads;
   NSURL *_pending;
   BOOL _creating;
@@ -408,6 +411,37 @@ struct PageFindStep {
   if (ignoringCache) _browser->ReloadIgnoreCache();
   else _browser->Reload();
 }
+- (void)cancelPaletteText {
+  ++_paletteGeneration;
+  if (!_paletteReader) return;
+  // CEF observers on this browser share a protocol session. End our short subscription
+  // even when navigation cancels the reader before its result arrives.
+  if (_browser && _browser->IsValid())
+    _browser->GetHost()->ExecuteDevToolsMethod(0, "Runtime.disable", nullptr);
+  _paletteReader = nullptr;
+}
+- (void)readPaletteText:(NSString *)reader completion:(void (^)(NSString *))completion {
+  [self cancelPaletteText];
+  NSURL *url = self.settledDocumentURL;
+  if (!url || !_context || _context->context->GetCachePath().empty()) return;
+  auto entry = _browser->GetHost()->GetVisibleNavigationEntry();
+  if (!entry || entry->GetHttpStatusCode() < 200 || entry->GetHttpStatusCode() >= 300) return;
+  NSUInteger generation = _paletteGeneration;
+  __weak SightCEFPage *weakPage = self;
+  _paletteReader = ReadChromiumPaletteText(_browser, reader, ^(NSString *text) {
+    // Drop the registration after the CEF observer has returned to its caller.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      SightCEFPage *page = weakPage;
+      if (!page || generation != page->_paletteGeneration) return;
+      [page cancelPaletteText];
+      if ([page.settledDocumentURL isEqual:url]) completion(text);
+    });
+  });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    SightCEFPage *page = weakPage;
+    if (page && generation == page->_paletteGeneration) [page cancelPaletteText];
+  });
+}
 - (void)findText:(NSString *)text backwards:(BOOL)backwards completion:(void (^)(NSInteger, NSInteger))completion {
   // FindTabHelper removes CR before deciding whether to start a new session. A CR-only
   // query produces no OnFindResult and must complete here.
@@ -473,6 +507,7 @@ struct PageFindStep {
 - (BOOL)closing { return _closed; }
 - (void)closePage {
   _closed = YES;
+  [self cancelPaletteText];
   [self clearPageFind];
   _pending = nil;
   self.changed = nil;

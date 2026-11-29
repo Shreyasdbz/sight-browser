@@ -58,7 +58,7 @@ enum NavigationChange {
   case sameDocument(URL, String?)
   case titleChanged(URL, String?)
   case failed(String)
-  case loadEnded
+  case loadEnded(settledURL: URL?)
   case terminated
 }
 
@@ -69,6 +69,9 @@ protocol NavigationPage: AnyObject {
   var contentView: NSView { get }
   /// Live main-frame address for page actions after the engine has settled.
   var settledDocumentURL: URL? { get }
+  var paletteText: String? { get }
+  func invalidatePaletteText()
+  func capturePaletteText(for url: URL, updated: @escaping @MainActor () -> Void)
   var canGoBack: Bool { get }
   var canGoForward: Bool { get }
   func open(_ url: URL, restoring: Bool)
@@ -112,6 +115,22 @@ final class ChromiumPage: NavigationPage {
   private var restoring = false
   private var committed: URL?
   private var lastAddress: URL?
+  private(set) var paletteText: String?
+
+  func invalidatePaletteText() {
+    native.cancelPaletteText()
+    paletteText = nil
+  }
+
+  func capturePaletteText(for url: URL, updated: @escaping @MainActor () -> Void) {
+    guard url == settledDocumentURL else { return }
+    native.readPaletteText(PalettePageText.reader) { [weak self] text in
+      guard let self, let text, url == settledDocumentURL else { return }
+      paletteText = text
+      updated()
+    }
+  }
+
   var contentView: NSView { native }
   var settledDocumentURL: URL? { native.settledDocumentURL }
   var canGoBack: Bool { native.canGoBack }
@@ -128,14 +147,15 @@ final class ChromiumPage: NavigationPage {
       switch event {
       case .committed:
         guard let value, let url = URL(string: value), url != committed else { return }
+        let withinDocument = !restoring && committed != nil && native.settledDocumentURL == url
         committed = url
         lastAddress = url
-        publish(.committed(url, nil, restoring: restoring))
+        publish(withinDocument ? .sameDocument(url, nil) : .committed(url, nil, restoring: restoring))
         restoring = false
       case .title:
         if let committed { publish(.titleChanged(committed, value)) }
       case .loading: publish(.started)
-      case .idle: publish(.loadEnded)
+      case .idle: publish(.loadEnded(settledURL: native.settledDocumentURL))
       case .failed: publish(.failed("The Chromium development tab could not load this fixture."))
       case .terminated:
         committed = nil

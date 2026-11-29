@@ -267,7 +267,7 @@ final class BrowserController {
   private func refreshPalette() {
     guard let palette else { return }
     palette.rebuild(session: session, library: isPrivateSelection ? BrowsingLibrary() : library,
-                    text: isPrivateSelection ? [:] : pages.compactMapValues { ($0 as? PageDriver)?.paletteText })
+                    text: isPrivateSelection ? [:] : pages.compactMapValues { $0.paletteText })
   }
 
   func saveSelectedForReading() {
@@ -1667,7 +1667,7 @@ final class BrowserController {
     case .started, .committed, .sameDocument, .failed, .terminated:
       stopFloatingVideo(for: id)
       if id == session.selectedID { floatingVideoMessage = nil }
-      page(for: id)?.invalidatePaletteText()
+      pages[id]?.invalidatePaletteText()
       if id == session.selectedID {
         clearPageFind()
         findDocumentRevision += 1
@@ -1721,12 +1721,14 @@ final class BrowserController {
       state = PageState(error: "This page stopped unexpectedly. Reload to recover it.")
     }
     pageState[id] = state
+    let captureURL: URL?
     switch change {
-    case .finished(let url, _), .sameDocument(let url, _):
-      if !tab.isPrivate, state.error == nil, WebOrigin(url) != nil {
-        page(for: id)?.capturePaletteText(for: url) { [weak self] in self?.refreshPalette() }
-      }
-    default: break
+    case .finished(let url, _), .sameDocument(let url, _): captureURL = url
+    case .loadEnded(let settledURL): captureURL = settledURL
+    default: captureURL = nil
+    }
+    if !tab.isPrivate, state.error == nil, let url = captureURL, url == state.committedURL, WebOrigin(url) != nil {
+      pages[id]?.capturePaletteText(for: url) { [weak self] in self?.refreshPalette() }
     }
     refreshPalette()
   }

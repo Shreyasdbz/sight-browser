@@ -202,6 +202,15 @@ case "address-is":
 case "zoom-in": key(24, .maskCommand)
 case "zoom-out": key(27, .maskCommand)
 case "actual-size": key(29, .maskCommand)
+case "palette-open": key(40, .maskCommand)
+case "palette-query":
+  guard find("palette-query") != nil else { exit(4) }
+  key(0, .maskCommand)
+  key(0, text: value)
+case "palette-rows":
+  for row in descendants(window) where attr(row, "AXIdentifier") as? String == "palette-result" {
+    print(attr(row, "AXDescription") as? String ?? attr(row, "AXTitle") as? String ?? "")
+  }
 case "find-open": key(3, .maskCommand)
 case "find-type", "find-type-and-next":
   guard let field = find("find-in-page"), attr(field, "AXFocused") as? Bool == true else { exit(4) }
