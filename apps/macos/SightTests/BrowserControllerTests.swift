@@ -867,6 +867,11 @@ final class BrowserControllerTests: XCTestCase {
         sessionDirectory: directory, profileDefaults: defaults, enableExtensions: true)
       await browser.start()
       let manager = try XCTUnwrap(browser.extensions)
+      let device = browser.deviceStorage
+      let windowID = try await device.stores(for: nil).session.createWindow(from: browser.session)
+      let secondary = BrowserController(deviceStorage: device, windowID: windowID, enableExtensions: true)
+      await secondary.start()
+      let sibling = try XCTUnwrap(secondary.extensions)
       let stored = try JSONDecoder().decode(
         ExtensionManager.Item.self, from: Data(contentsOf: record))
       let pin = try XCTUnwrap(stored.keyHash)
@@ -883,7 +888,7 @@ final class BrowserControllerTests: XCTestCase {
       XCTAssertEqual(manager.items.first?.version, "1.0")
 
       await manager.checkForUpdate(id) { listing, pin in
-        await manager.setEnabled(false, for: id)
+        await sibling.setEnabled(false, for: id)
         XCTAssertTrue(Task.isCancelled)
         return try VerifiedCRX(data: updateBytes, listing: listing, developerKeyHash: pin)
       }
@@ -907,7 +912,8 @@ final class BrowserControllerTests: XCTestCase {
         try VerifiedCRX(data: updateBytes, listing: listing, developerKeyHash: pin)
       }
       await manager.approve()
-      XCTAssertEqual(manager.items.first?.packageVersion, "2.0")
+      XCTAssertEqual(sibling.items.first?.packageVersion, "2.0")
+      XCTAssertTrue(sibling.controller.extensionContexts.first === manager.controller.extensionContexts.first)
       XCTAssertEqual(manager.items.first?.previous?.packageVersion, "1.0")
       await manager.checkForUpdate(id) { listing, pin in
         try VerifiedCRX(data: updateBytes, listing: listing, developerKeyHash: pin)
@@ -927,6 +933,8 @@ final class BrowserControllerTests: XCTestCase {
       }
       XCTAssertNil(manager.review)
       XCTAssertEqual(manager.items.first?.version, "3.0")
+      // A fresh restore reads disk only after every default-profile window has left.
+      await secondary.createProfile("Secondary restart fixture")
       let interrupted = install.appendingPathComponent(".package-\(UUID().uuidString)")
       try FileManager.default.createDirectory(at: interrupted, withIntermediateDirectories: false)
       await browser.createProfile("Other profile")
@@ -1104,7 +1112,7 @@ final class BrowserControllerTests: XCTestCase {
       let context = try XCTUnwrap(manager.controller.extensionContexts.first)
       let optionsURL = try XCTUnwrap(context.optionsPageURL)
       let originalCount = browser.session.tabs.count
-      manager.webExtensionController(manager.controller, openOptionsPageFor: context) {
+      manager.host.webExtensionController(manager.controller, openOptionsPageFor: context) {
         XCTAssertNil($0)
       }
       let loaded = await waitUntil {
@@ -1149,7 +1157,7 @@ final class BrowserControllerTests: XCTestCase {
 
       browser.openPrivateTab()
       let count = browser.session.tabs.count
-      manager.webExtensionController(manager.controller, openOptionsPageFor: context) {
+      manager.host.webExtensionController(manager.controller, openOptionsPageFor: context) {
         XCTAssertNotNil($0)
       }
       XCTAssertEqual(browser.session.tabs.count, count)
@@ -1372,6 +1380,137 @@ final class BrowserControllerTests: XCTestCase {
       XCTAssertTrue(manager.controller.extensionContexts.isEmpty)
       await browser.selectProfile(nil)
       XCTAssertTrue(browser.extensions?.items.isEmpty == true)
+    }
+  #endif
+
+  #if DEBUG
+    @MainActor
+    func testProfileExtensionHostSharesGrantsAndKeepsPinnedTabHandlesWindowLocal() async throws {
+      let directory = temporaryDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      func cleanUpProfile(_ id: UUID) {
+        addTeardownBlock {
+          // WebKit can briefly retain the named store in its network process after the window leaves.
+          for attempt in 0...20 {
+            do { try await WKWebsiteDataStore.remove(forIdentifier: id); return }
+            catch {
+              if attempt == 20 { throw error }
+              try await Task.sleep(for: .milliseconds(200))
+            }
+          }
+        }
+      }
+      let device = DeviceProfileStorage(directory: directory)
+      let first = BrowserController(deviceStorage: device, windowID: nil, enableExtensions: true)
+      await first.start()
+      await first.createProfile("Shared")
+      let shared = try XCTUnwrap(first.profile.id)
+      cleanUpProfile(shared)
+      let address = URL(string: "http://127.0.0.1:8765/index.html")!
+      func visit(_ window: BrowserController, _ path: String) async throws -> WKWebView {
+        let url = address.appending(queryItems: [.init(name: "visit", value: path)])
+        window.addressText = url.absoluteString
+        XCTAssertTrue(window.submitAddress())
+        let loaded = await waitUntil { window.status.committedURL == url && !window.status.isLoading }
+        XCTAssertTrue(loaded)
+        return try XCTUnwrap(window.selectedPage?.webView)
+      }
+      func marked(_ page: WKWebView) async throws -> Bool {
+        try await page.evaluateJavaScript("document.documentElement.dataset.sightFixture === 'loaded'") as? Bool == true
+      }
+      _ = try await visit(first, "home")
+      first.toggleSelectedPin()
+      let pin = try XCTUnwrap(first.session.selectedID)
+      let id = try await device.stores(for: shared).session.createWindow(from: first.session)
+      let second = BrowserController(deviceStorage: device, windowID: id, profile: first.profile, enableExtensions: true)
+      await second.start()
+      second.selectTab(pin)
+      let a = try XCTUnwrap(first.extensions)
+      let b = try XCTUnwrap(second.extensions)
+      XCTAssertTrue(a.controller === b.controller)
+      let fixture = directory.appendingPathComponent("Fixture", isDirectory: true)
+      try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
+      try Data("""
+        {"manifest_version":3,"name":"Two windows","version":"1",
+         "options_ui":{"page":"options.html"},"host_permissions":["http://127.0.0.1/*"],"content_scripts":[
+         {"matches":["http://127.0.0.1/*"],"js":["marker.js"],"run_at":"document_end"}]}
+        """.utf8).write(to: fixture.appendingPathComponent("manifest.json"))
+      try Data("document.documentElement.dataset.sightFixture = 'loaded';".utf8)
+        .write(to: fixture.appendingPathComponent("marker.js"))
+      try Data("<title>Two windows</title>".utf8).write(to: fixture.appendingPathComponent("options.html"))
+      await b.prepareDeveloperInstall(from: fixture)
+      await a.approve()
+      XCTAssertTrue(a.items.isEmpty)
+      await b.approve()
+      let item = try XCTUnwrap(a.items.first)
+      let context = try XCTUnwrap(b.controller.extensionContexts.first)
+      XCTAssertEqual(a.host.webExtensionController(a.controller, openWindowsFor: context).count, 2)
+      device.lastKeyBrowser = second
+      XCTAssertTrue(a.host.webExtensionController(a.controller, focusedWindowFor: context) === b)
+      let firstHandle = try XCTUnwrap(a.activeTab(for: context))
+      let secondHandle = try XCTUnwrap(b.activeTab(for: context))
+      XCTAssertFalse(firstHandle === secondHandle)
+      XCTAssertTrue(firstHandle.window?(for: context) === a)
+      XCTAssertTrue(secondHandle.window?(for: context) === b)
+      let denied = try await marked(visit(second, "before-grant"))
+      XCTAssertFalse(denied)
+      a.setSite(true, for: item.id, url: address)
+      let granted = try await marked(visit(second, "after-grant"))
+      XCTAssertTrue(granted)
+      b.setSite(false, for: item.id, url: address)
+      let revoked = try await marked(visit(first, "after-revoke"))
+      XCTAssertFalse(revoked)
+      b.setSite(true, for: item.id, url: address)
+      first.openPrivateTab()
+      let privatePage = try await visit(first, "private")
+      XCTAssertNil(privatePage.configuration.webExtensionController)
+      let privateMark = try await marked(privatePage)
+      XCTAssertFalse(privateMark)
+      XCTAssertNil(a.activeTab(for: context))
+      XCTAssertTrue(b.activeTab(for: context) === secondHandle)
+      first.closeSelected()
+      await a.setEnabled(false, for: item.id)
+      XCTAssertTrue(b.controller.extensionContexts.isEmpty)
+      let disabled = try await marked(visit(second, "disabled"))
+      XCTAssertFalse(disabled)
+      await b.setEnabled(true, for: item.id)
+      let reenabled = try await marked(visit(first, "enabled"))
+      XCTAssertTrue(reenabled)
+      await first.createProfile("Other")
+      cleanUpProfile(try XCTUnwrap(first.profile.id))
+      XCTAssertFalse(first.extensions?.controller === b.controller)
+      XCTAssertTrue(first.extensions?.items.isEmpty == true)
+      XCTAssertNil(firstHandle.webView?(for: context))
+      let retained = try await marked(visit(second, "sibling-departed"))
+      XCTAssertTrue(retained)
+      await first.selectProfile(shared)
+      XCTAssertTrue(first.extensions?.controller === b.controller)
+      device.lastKeyBrowser = second
+      let enabledContext = try XCTUnwrap(b.controller.extensionContexts.first)
+      let options = try XCTUnwrap(enabledContext.optionsPageURL)
+      b.host.webExtensionController(b.controller, openOptionsPageFor: enabledContext) { XCTAssertNil($0) }
+      let opened = await waitUntil { second.status.committedURL == options && !second.status.isLoading }
+      XCTAssertTrue(opened)
+      let optionsPage = try XCTUnwrap(second.selectedPage?.webView)
+      let windowCount = try await optionsPage.callAsyncJavaScript(
+        "return (await browser.windows.getAll()).length", contentWorld: .page)
+      XCTAssertEqual(windowCount as? Int, 2)
+      let before = first.session.tabs.count
+      let routed = try await optionsPage.callAsyncJavaScript(
+        """
+        const current = await browser.windows.getCurrent();
+        const other = (await browser.windows.getAll()).find(w => w.id !== current.id);
+        const tab = await browser.tabs.create({windowId: other.id, active: false});
+        return tab.windowId === other.id;
+        """, contentWorld: .page)
+      XCTAssertEqual(routed as? Bool, true)
+      XCTAssertEqual(first.session.tabs.count, before + 1)
+      await b.remove(item.id)
+      XCTAssertTrue(first.extensions?.items.isEmpty == true)
+      let removed = try await marked(visit(first, "uninstalled"))
+      XCTAssertFalse(removed)
+      await first.selectProfile(nil)
+      await second.selectProfile(nil)
     }
   #endif
 

@@ -147,6 +147,10 @@ node testing/engine-spike/check-native-messaging.mjs "$CEF_APP/Contents/MacOS/ce
 
 This qualifies CEF’s host discovery and origin check. Profiles sharing a user-data root share this manifest lookup location. The fixture uses its own identity and never invokes Apple’s helper. The next vendor check is **Passwords → Get Browser Extension** and a synthetic sign-in in an isolated macOS account, first in a browser Apple offers there. Establish a supported handoff for Sight, then repeat pair, cancel, fill, revoke, restart and private exclusion using Apple’s original extension and helper. Capture outcome and versions only. [Apple’s Mac guide](https://support.apple.com/en-asia/guide/passwords/mchlf7ac261e/mac) · [Apple Passwords #39](https://github.com/Shreyasdbz/sight-browser/issues/39)
 
+## Ownership across WebKit windows
+
+Each open regular profile has one WebKit extension controller, catalog of installed packages and set of site grants. Each window supplies separate WebKit tab objects, including for pins whose saved IDs are shared. Install and update reviews belong to the initiating window. A revoke, disable or uninstall cancels a pending update for that extension across the profile. Private and local document pages are excluded from the tab adapter. Switching profiles retires that window’s old handles. The remaining regular windows retain the controller until the last one leaves. [Two-window verification](quality.md#webkit-extension-grants-across-windows)
+
 ## Native acceptance checks
 
 | Check | Result |

@@ -4,10 +4,10 @@ import Observation
 import SightCore
 import WebKit
 
-/// Owns one regular profile's WebKit contexts, install review, and persisted grants.
+/// A regular browser window's extension tabs, review UI and user actions on its profile host.
 @MainActor
 @Observable
-final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebExtensionWindow {
+final class ExtensionManager: NSObject, WKWebExtensionWindow {
   struct Item: Codable, Identifiable {
     let id: String
     let name: String
@@ -60,17 +60,15 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     fileprivate(set) var reenrolling = false
   }
 
-  private enum Failure: Error {
+  enum Failure: Error {
     case inactive, unsupportedManifest, noPopup, tabUnavailable, downgrade
   }
 
-  let controller: WKWebExtensionController
-  private let profileNamespace: UUID
+  let host: ProfileExtensionHost
+  var controller: WKWebExtensionController { host.controller }
   private let directory: URL
   private let files = FileManager.default
-  private weak var browser: BrowserController?
-  private var contexts: [String: WKWebExtensionContext] = [:]
-  private var developerExtensions: [String: WKWebExtension] = [:]
+  private(set) weak var browser: BrowserController?
   private var tabs: [UUID: ExtensionTab] = [:]
   private var activeTab: ExtensionTab?
   private var running = true
@@ -79,32 +77,26 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   private weak var popup: NSPopover?
   private var popupRequest: (id: String, tab: UUID, time: Date)?
   var needsPopupAnchor: Bool { popupRequest != nil || popup != nil }
-  private(set) var items: [Item] = []
+  var items: [Item] { host.items }
   private(set) var review: Review?
-  private(set) var busy = false
+  var busy: Bool { host.busy }
   private(set) var error: String?
   private(set) var updateStatus: String?
   var isCheckingUpdate: Bool { updateCheck != nil }
 
-  init(directory: URL, profileID: UUID?, dataStore: WKWebsiteDataStore, browser: BrowserController)
-  {
+  init(directory: URL, host: ProfileExtensionHost, browser: BrowserController) {
     self.directory = directory
+    self.host = host
     self.browser = browser
-    let defaultID = UUID(uuid: (98, 184, 111, 224, 58, 12, 72, 11, 139, 1, 10, 38, 93, 80, 4, 2))
-    profileNamespace = profileID ?? defaultID
-    let configuration = WKWebExtensionController.Configuration(identifier: profileNamespace)
-    let webViewConfiguration = WKWebViewConfiguration()
-    webViewConfiguration.applicationNameForUserAgent = BrowserUserAgent.applicationName
-    // Supplying a WebView configuration also requires supplying its profile store.
-    webViewConfiguration.websiteDataStore = dataStore
-    configuration.webViewConfiguration = webViewConfiguration
-    configuration.defaultWebsiteDataStore = dataStore
-    controller = WKWebExtensionController(configuration: configuration)
     super.init()
-    controller.delegate = self
+    host.attach(self)
   }
 
   func restore() async {
+    await host.restoreOnce { await self.readInstallations() }
+  }
+
+  private func readInstallations() async {
     guard files.fileExists(atPath: directory.path) else { return }
     do {
       for child in try files.contentsOfDirectory(
@@ -133,33 +125,37 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
               }
             }
           }
+          guard !host.retired else { return }
           prunePackages(for: item)
-          items.append(item)
-          if item.enabled { try await loadInstalled(item) }
+          host.items.append(item)
+          if item.enabled { try load(item, using: await readInstalled(item)) }
         } catch {
           self.error = "An installed extension could not be opened. Check its status in Extensions."
         }
       }
-      items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+      host.items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     } catch {
       self.error = "Sight could not read this profile’s extensions."
     }
   }
 
   func stop() {
+    guard running else { return }
     running = false
     cancelUpdateCheck()
     discardReview()
     closePopup()
-    for context in contexts.values { try? controller.unload(context) }
-    contexts.removeAll()
-    for tab in tabs.values { tab.retire() }
+    for tab in tabs.values {
+      tab.retire()
+      controller.didCloseTab(tab, windowIsClosing: true)
+    }
     tabs.removeAll()
     activeTab = nil
+    host.detach(self)
   }
 
   func prepareStoreInstall(_ text: String) async {
-    guard running, !busy, updateCheck == nil, review == nil, browser?.isPrivateSelection == false
+    guard running, !busy, !host.hasPendingReview, browser?.isPrivateSelection == false
     else { return }
     guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
       let listing = ChromeWebStoreListing(url: url)
@@ -171,9 +167,9 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
       error = "This extension is already installed in this profile."
       return
     }
-    busy = true
+    host.busy = true
     error = nil
-    defer { busy = false }
+    defer { host.busy = false }
     let staging = directory.appendingPathComponent(".stage-\(UUID().uuidString)", isDirectory: true)
     do {
       let package = try await ChromeStoreFetcher().fetch(listing)
@@ -200,7 +196,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
 
   #if DEBUG
     func prepareDeveloperInstall() async {
-      guard running, !busy, updateCheck == nil, review == nil, browser?.isPrivateSelection == false
+      guard running, !busy, !host.hasPendingReview, browser?.isPrivateSelection == false
       else { return }
       let picker = NSOpenPanel()
       picker.canChooseDirectories = true
@@ -211,11 +207,11 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     }
 
     func prepareDeveloperInstall(from folder: URL) async {
-      guard running, !busy, updateCheck == nil, review == nil, browser?.isPrivateSelection == false
+      guard running, !busy, !host.hasPendingReview, browser?.isPrivateSelection == false
       else { return }
-      busy = true
+      host.busy = true
       error = nil
-      defer { busy = false }
+      defer { host.busy = false }
       do {
         let candidate = try await inspect(folder, id: UUID().uuidString, staging: nil)
         try Task.checkCancellation()
@@ -240,7 +236,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
         try await ChromeStoreFetcher().fetch($0, developerKeyHash: $1)
       }
   ) async {
-    guard running, !busy, updateCheck == nil, review == nil, browser?.isPrivateSelection == false,
+    guard running, !busy, !host.hasPendingReview, browser?.isPrivateSelection == false,
       let item = items.first(where: { $0.id == id && !$0.developer && $0.enabled }),
       let url = URL(string: "https://chromewebstore.google.com/detail/\(id)"),
       let listing = ChromeWebStoreListing(url: url)
@@ -310,15 +306,15 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
 
   /// Restores the single previously approved package without restoring old grants.
   func rollBack(_ id: String) async {
-    guard running, !busy, updateCheck == nil, review == nil, browser?.isPrivateSelection == false,
+    guard running, !busy, !host.hasPendingReview, browser?.isPrivateSelection == false,
       let index = items.firstIndex(where: { $0.id == id && $0.enabled }),
       let previous = items[index].previous, previous.keyHash == items[index].keyHash
     else { return }
     let current = items[index]
-    busy = true
+    host.busy = true
     error = nil
     updateStatus = nil
-    defer { busy = false }
+    defer { host.busy = false }
     do {
       var replacement = Item(
         id: id, name: previous.name, version: previous.version, permissions: previous.permissions,
@@ -350,6 +346,10 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   }
 
   private func invalidateUpdate(for id: String) {
+    for window in host.windows { window.invalidateLocalUpdate(for: id) }
+  }
+
+  private func invalidateLocalUpdate(for id: String) {
     if updateCheck?.id == id { cancelUpdateCheck() }
     if review?.replacingVersion != nil, review?.item.id == id { discardReview() }
   }
@@ -358,37 +358,36 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     throws
   {
     let id = replacement.id
-    closePopup()
-    let old = contexts[id]
+    closeProfilePopups()
+    let old = host.contexts[id]
     if let old { try controller.unload(old) }
-    contexts[id] = nil
+    host.contexts[id] = nil
     do {
       try load(replacement, using: webExtension)
       try write(replacement, to: installedFolder(replacement))
     } catch {
-      if let context = contexts.removeValue(forKey: id) { try? controller.unload(context) }
+      if let context = host.contexts.removeValue(forKey: id) { try? controller.unload(context) }
       if let old {
         do {
-          try controller.load(old)
-          contexts[id] = old
+          try host.load(old, for: id)
         } catch {
-          browser?.refreshExtensionPages()
+          refreshProfilePages()
         }
       }
       throw error
     }
-    items[index] = replacement
-    browser?.refreshExtensionPages()
+    host.items[index] = replacement
+    refreshProfilePages()
   }
 
   func approve() async {
     guard running, !busy, browser?.isPrivateSelection == false, let candidate = review else {
       return
     }
-    busy = true
+    host.busy = true
     review = nil
     error = nil
-    defer { busy = false }
+    defer { host.busy = false }
     let item = candidate.item
     if candidate.replacingVersion != nil {
       defer {
@@ -406,7 +405,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
         replacement.sites =
           candidate.reenrolling
           ? [] : retainedSites(from: current, for: replacement, in: candidate.webExtension)
-        if !candidate.reenrolling, contexts[current.id] != nil {
+        if !candidate.reenrolling, host.contexts[current.id] != nil {
           replacement.previous = Package(current)
         }
         try activate(replacement, using: candidate.webExtension, at: index)
@@ -423,7 +422,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
         try files.moveItem(at: staging, to: destination)
         moved = true
         try await loadInstalled(item)
-        items.append(item)
+        host.items.append(item)
       } catch {
         try? files.removeItem(at: moved ? destination : staging)
         if running { self.error = "Sight could not activate this verified extension." }
@@ -432,8 +431,8 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     }
     do {
       try load(item, using: candidate.webExtension)
-      developerExtensions[item.id] = candidate.webExtension
-      items.append(item)
+      host.developerExtensions[item.id] = candidate.webExtension
+      host.items.append(item)
     } catch {
       self.error = "Sight could not activate this unpacked extension."
     }
@@ -444,60 +443,67 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
       let index = items.firstIndex(where: { $0.id == id && $0.enabled != enabled })
     else { return }
     invalidateUpdate(for: id)
-    busy = true
+    host.busy = true
     error = nil
-    defer { busy = false }
+    defer { host.busy = false }
     var item = items[index]
     item.enabled = enabled
     do {
       if enabled {
         if item.developer {
-          guard let webExtension = developerExtensions[id] else {
+          guard let webExtension = host.developerExtensions[id] else {
             throw Failure.unsupportedManifest
           }
           try load(item, using: webExtension)
         } else {
           try await loadInstalled(item)
           do { try write(item, to: installedFolder(item)) } catch {
-            if let context = contexts.removeValue(forKey: id) { try? controller.unload(context) }
+            if let context = host.contexts.removeValue(forKey: id) { try? controller.unload(context) }
             throw error
           }
         }
       } else {
-        closePopup()
-        let context = contexts[id]
-        if let context { try controller.unload(context) }
-        do {
-          if !item.developer { try write(item, to: installedFolder(item)) }
-        } catch {
-          if let context { try? controller.load(context) }
-          throw error
-        }
-        contexts[id] = nil
+        try disable(item)
       }
-      items[index] = item
-      browser?.refreshExtensionPages()
+      host.items[index] = item
+      refreshProfilePages()
     } catch {
       if running { self.error = "Sight could not change this extension’s enabled state." }
     }
   }
 
-  func remove(_ id: String) async {
-    guard running, !busy, browser?.isPrivateSelection == false else { return }
-    invalidateUpdate(for: id)
-    await setEnabled(false, for: id)
-    guard running, browser?.isPrivateSelection == false,
-      let index = items.firstIndex(where: { $0.id == id && !$0.enabled })
-    else {
-      return
-    }
-    busy = true
-    error = nil
-    defer { busy = false }
+  /// The caller holds the profile's mutation lease and passes the disabled record.
+  private func disable(_ item: Item) throws {
+    closeProfilePopups()
+    let context = host.contexts[item.id]
+    if let context { try controller.unload(context) }
     do {
-      let item = items[index]
+      if !item.developer { try write(item, to: installedFolder(item)) }
+    } catch {
+      if let context { try host.load(context, for: item.id) }
+      throw error
+    }
+    host.contexts[item.id] = nil
+  }
+
+  func remove(_ id: String) async {
+    guard running, !busy, browser?.ready == true, browser?.isPrivateSelection == false,
+      let index = items.firstIndex(where: { $0.id == id })
+    else { return }
+    invalidateUpdate(for: id)
+    host.busy = true
+    error = nil
+    defer { host.busy = false }
+    do {
+      var item = items[index]
+      if item.enabled {
+        item.enabled = false
+        try disable(item)
+        host.items[index] = item
+        refreshProfilePages()
+      }
       let webExtension: WKWebExtension?
-      if let developer = developerExtensions[id] {
+      if let developer = host.developerExtensions[id] {
         webExtension = developer
       } else {
         webExtension = try? await readInstalled(item)
@@ -512,16 +518,24 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
       }
       guard running else { return }
       if !item.developer { try files.removeItem(at: installedFolder(item)) }
-      items.remove(at: index)
-      developerExtensions[id] = nil
-      browser?.discardUninstalledExtensionPages(host: extensionPageHost(for: id))
+      host.items.remove(at: index)
+      host.developerExtensions[id] = nil
+      for window in host.windows { window.browser?.discardUninstalledExtensionPages(host: extensionPageHost(for: id)) }
     } catch {
-      self.error = "Sight disabled the extension but could not remove its files."
+      self.error = "Sight could not finish removing this extension."
     }
   }
 
+  private func refreshProfilePages() {
+    for window in host.windows { window.browser?.refreshExtensionPages() }
+  }
+
+  private func closeProfilePopups() {
+    for window in host.windows { window.closePopup() }
+  }
+
   func canAllow(_ id: String, on url: URL?) -> Bool {
-    guard let context = contexts[id], let url, let key = addressKey(url) else { return false }
+    guard running, let context = host.contexts[id], let url, let key = addressKey(url) else { return false }
     let activeTab = context.grantedPermissions.keys.contains { $0.rawValue == "activeTab" }
     return sitePattern(key, in: context.webExtension, activeTab: activeTab) != nil
   }
@@ -545,25 +559,25 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     if allowed { item.sites.insert(key) } else { item.sites.remove(key) }
     do {
       if !item.developer { try write(item, to: installedFolder(item)) }
-      if let context = contexts[id] {
+      if let context = host.contexts[id] {
         context.grantedPermissionMatchPatterns = siteGrants(item, in: context.webExtension)
       }
-      items[index] = item
-      if !allowed { closePopup() }
+      host.items[index] = item
+      if !allowed { closeProfilePopups() }
     } catch {
       self.error = "Sight could not save this site permission."
     }
   }
 
   func hasAction(_ id: String) -> Bool {
-    contexts[id]?.action(for: activeTab) != nil
+    running && host.contexts[id]?.action(for: activeTab) != nil
   }
 
   func runAction(_ id: String, anchoredAt view: NSView) {
-    guard running, let tab = activeTab, let context = contexts[id],
+    guard running, let tab = activeTab, let context = host.contexts[id],
       browser?.isPrivateSelection == false
     else { return }
-    closePopup()
+    closeProfilePopups()
     popupAnchor = view
     let issued = Date.now
     popupRequest = (id, tab.id, issued)
@@ -576,12 +590,12 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     }
   }
 
-  func webExtensionController(
-    _ controller: WKWebExtensionController, presentActionPopup action: WKWebExtension.Action,
+  func presentPopup(
+    _ action: WKWebExtension.Action,
     for context: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void
   ) {
     guard running, let request = popupRequest, activeTab?.id == request.tab,
-      contexts[request.id] === context, Date().timeIntervalSince(request.time) < 5,
+      host.contexts[request.id] === context, Date().timeIntervalSince(request.time) < 5,
       let anchor = popupAnchor, anchor.window != nil, let popover = action.popupPopover
     else {
       completionHandler(Failure.noPopup)
@@ -596,46 +610,11 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     completionHandler(nil)
   }
 
-  func webExtensionController(
-    _ controller: WKWebExtensionController, openWindowsFor context: WKWebExtensionContext
-  ) -> [any WKWebExtensionWindow] { running ? [self] : [] }
-
-  func webExtensionController(
-    _ controller: WKWebExtensionController, focusedWindowFor context: WKWebExtensionContext
-  ) -> (any WKWebExtensionWindow)? { running ? self : nil }
-
-  func webExtensionController(
-    _ controller: WKWebExtensionController,
-    openNewTabUsing configuration: WKWebExtension.TabConfiguration,
-    for context: WKWebExtensionContext,
-    completionHandler: @escaping ((any WKWebExtensionTab)?, Error?) -> Void
-  ) {
-    guard configuration.window == nil || configuration.window === self,
-      let tab = openTab(configuration.url, active: configuration.shouldBeActive, for: context)
-    else {
-      completionHandler(nil, Failure.tabUnavailable)
-      return
-    }
-    completionHandler(tab, nil)
-  }
-
-  func webExtensionController(
-    _ controller: WKWebExtensionController, openOptionsPageFor context: WKWebExtensionContext,
-    completionHandler: @escaping (Error?) -> Void
-  ) {
-    guard let url = context.optionsPageURL, self.controller.extensionContext(for: url) === context,
-      openTab(url, active: true, for: context) != nil
-    else {
-      completionHandler(Failure.tabUnavailable)
-      return
-    }
-    completionHandler(nil)
-  }
-
-  private func openTab(
+  func openTab(
     _ url: URL?, active: Bool, for context: WKWebExtensionContext
-  ) -> ExtensionTab? {
-    guard running, contexts.values.contains(where: { $0 === context }), let browser else {
+  ) -> (any WKWebExtensionTab)? {
+    guard running, host.contexts.values.contains(where: { $0 === context }), let browser,
+      browser.ready, !browser.isPrivateSelection else {
       return nil
     }
     let pageContext: WKWebExtensionContext?
@@ -653,9 +632,9 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   }
 
   func pageContext(for url: URL) -> WKWebExtensionContext? {
-    guard url.user == nil, url.password == nil,
+    guard running, url.user == nil, url.password == nil,
       let context = controller.extensionContext(for: url), context.isLoaded,
-      contexts.values.contains(where: { $0 === context })
+      host.contexts.values.contains(where: { $0 === context })
     else { return nil }
     let base = context.baseURL
     return url.scheme == base.scheme && url.host == base.host && url.port == base.port
@@ -707,7 +686,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     popupAnchor = nil
   }
 
-  private func closePopup() {
+  func closePopup() {
     if let popup {
       NotificationCenter.default.removeObserver(self, name: NSPopover.didCloseNotification, object: popup)
       popup.close()
@@ -808,7 +787,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   private func retainedSites(
     from current: Item, for replacement: Item, in webExtension: WKWebExtension
   ) -> Set<String> {
-    guard let currentExtension = contexts[current.id]?.webExtension else { return [] }
+    guard let currentExtension = host.contexts[current.id]?.webExtension else { return [] }
     return current.sites.filter { site in
       guard sitePattern(site, in: currentExtension, activeTab: current.grantsActiveTab) != nil
       else { return false }
@@ -832,7 +811,9 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   }
 
   private func loadInstalled(_ item: Item) async throws {
-    try load(item, using: await readInstalled(item))
+    let package = try await readInstalled(item)
+    guard running, browser?.isPrivateSelection == false else { throw Failure.inactive }
+    try load(item, using: package)
   }
 
   private func readInstalled(_ item: Item) async throws -> WKWebExtension {
@@ -840,7 +821,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   }
 
   private func load(_ item: Item, using webExtension: WKWebExtension) throws {
-    guard running, contexts[item.id] == nil, webExtension.manifestVersion == 3,
+    guard !host.retired, host.contexts[item.id] == nil, webExtension.manifestVersion == 3,
       webExtension.displayVersion == item.version,
       webExtension.version == item.packageVersion,
       webExtension.requestedPermissions.map(\.rawValue).sorted() == item.permissions,
@@ -848,8 +829,8 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     else { throw Failure.unsupportedManifest }
     let context = WKWebExtensionContext(for: webExtension)
     context.uniqueIdentifier = item.id
-    let host = extensionPageHost(for: item.id)
-    guard let baseURL = URL(string: "webkit-extension://\(host)/") else {
+    let pageHost = extensionPageHost(for: item.id)
+    guard let baseURL = URL(string: "webkit-extension://\(pageHost)/") else {
       throw Failure.unsupportedManifest
     }
     context.baseURL = baseURL
@@ -859,12 +840,11 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
       uniqueKeysWithValues: (item.grantedCapabilities ?? item.permissions)
         .filter(item.permissions.contains)
         .map { (WKWebExtension.Permission(rawValue: $0), Date.distantFuture) })
-    try controller.load(context)
-    contexts[item.id] = context
+    try host.load(context, for: item.id)
   }
 
   private func extensionPageHost(for id: String) -> String {
-    "\(id.lowercased()).\(profileNamespace.uuidString.lowercased())"
+    "\(id.lowercased()).\(host.namespace.uuidString.lowercased())"
   }
 }
 

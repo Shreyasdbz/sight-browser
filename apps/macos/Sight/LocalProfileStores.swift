@@ -2,6 +2,7 @@
 import Foundation
 import Observation
 import SightCore
+import WebKit
 
 /// All windows currently presenting a profile publish catalog edits and queue disk writes here.
 @MainActor
@@ -22,7 +23,17 @@ final class DeviceProfileStorage {
   @ObservationIgnored private var stores: [UUID?: LocalProfileStores]
 
   let windows = NSHashTable<BrowserController>.weakObjects()
-  weak var lastKeyBrowser: BrowserController?
+  weak var lastKeyBrowser: BrowserController? {
+    didSet {
+      guard lastKeyBrowser !== oldValue else { return }
+      oldValue?.extensions?.closePopup()
+      if let old = oldValue?.extensions, old.host !== lastKeyBrowser?.extensions?.host {
+        old.controller.didFocusWindow(nil)
+      }
+      if let current = lastKeyBrowser?.extensions { current.host.didFocus(current) }
+    }
+  }
+  private let extensionHosts = NSMapTable<NSString, ProfileExtensionHost>.strongToWeakObjects()
   @ObservationIgnored var inactiveWrite: Task<Bool, Error>?
 
   init(directory: URL, defaultSession: SessionStore? = nil, defaults provided: UserDefaults? = nil,
@@ -65,6 +76,21 @@ final class DeviceProfileStorage {
     windows.allObjects.filter { $0 !== current && $0.profile.id == profile }.min {
       ($0.windowID?.uuidString ?? "") < ($1.windowID?.uuidString ?? "")
     }
+  }
+
+  func openExtensions(for browser: BrowserController, dataStore: WKWebsiteDataStore) async -> ExtensionManager {
+    let profile = browser.profile.id
+    let folder = directory(for: profile).appendingPathComponent("Extensions", isDirectory: true)
+    let key = (profile?.uuidString ?? "default") as NSString
+    while let existing = extensionHosts.object(forKey: key) {
+      if !existing.retired { return ExtensionManager(directory: folder, host: existing, browser: browser) }
+      if !existing.busy { break }
+      // Let a retired writer finish cleaning up its staged files before a new host reads them.
+      await existing.waitUntilIdle()
+    }
+    let host = ProfileExtensionHost(profile: profile, dataStore: dataStore, device: self)
+    extensionHosts.setObject(host, forKey: key)
+    return ExtensionManager(directory: folder, host: host, browser: browser)
   }
 
   func openSitePreferences(for profile: UUID?, excluding current: BrowserController? = nil) -> ProfileSitePreferences {
