@@ -24,15 +24,20 @@ struct WorkspaceDirectoryID: Codable, Equatable, Sendable {
 actor WorkspaceLocation {
   struct CloudDrive {
     let url: URL
-    let account: NSObject
+    let account: NSObject?
 
-    static func current() -> Self? {
+    static func current() -> Self {
       let files = FileManager.default
-      guard let account = files.ubiquityIdentityToken as? NSObject else { return nil }
       return Self(
         url: files.homeDirectoryForCurrentUser
           .appendingPathComponent(
-            "Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true), account: account)
+            "Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true),
+        account: files.ubiquityIdentityToken as? NSObject)
+    }
+
+    func contains(_ folder: URL) -> Bool {
+      folder.resolvingSymlinksInPath().standardizedFileURL.pathComponents.starts(
+        with: url.resolvingSymlinksInPath().standardizedFileURL.pathComponents)
     }
   }
 
@@ -74,7 +79,7 @@ actor WorkspaceLocation {
     do {
       binding = try JSONDecoder().decode(Binding.self, from: Data(contentsOf: record))
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-      guard let drive = cloud() else { return nil }
+      guard let drive = cloud(), drive.account != nil else { return nil }
       return try bindCloud(drive, initial: initial, index: index)
     }
     guard binding.version == 1 else { throw CocoaError(.fileReadUnknown) }
@@ -82,29 +87,32 @@ actor WorkspaceLocation {
       try WorkspaceIndexCheckpoint.stageJoin(index, in: stateDirectory(binding.generation))
     }
     let previousURL = URL(fileURLWithPath: binding.path, isDirectory: true)
-    var defaultURL = previousURL
-    if binding.account != nil {
-      guard let drive = cloud() else {
-        return try destination(previousURL, binding, unavailable: .needsDrive)
-      }
-      defaultURL = drive.url.appendingPathComponent("Sight", isDirectory: true)
-      if try !Self.matches(drive.account, archived: binding.account) {
-        return try destination(previousURL, binding, unavailable: .differentAccount)
-      }
+    let drive = cloud()
+    if let reason = try Self.accountIssue(binding.account, at: previousURL, drive: drive) {
+      return try destination(previousURL, binding, unavailable: reason)
     }
     var stale = false
     let url: URL
     do {
-      url =
-        binding.custom
-        ? try URL(
+      if binding.custom {
+        url = try URL(
           resolvingBookmarkData: binding.bookmark, options: [.withoutUI, .withoutMounting],
-          relativeTo: nil, bookmarkDataIsStale: &stale) : defaultURL
+          relativeTo: nil, bookmarkDataIsStale: &stale)
+      } else {
+        guard let drive, binding.account != nil else { throw CocoaError(.fileReadCorruptFile) }
+        url = drive.url.appendingPathComponent("Sight", isDirectory: true)
+      }
       guard try WorkspaceDirectoryID(url) == binding.directory else {
         return try destination(previousURL, binding, unavailable: .differentDirectory)
       }
     } catch {
       return try destination(previousURL, binding, unavailable: .missingFolder)
+    }
+    // A bookmark can follow a directory moved from local storage into Drive.
+    if url.path != previousURL.path,
+      let reason = try Self.accountIssue(binding.account, at: url, drive: drive)
+    {
+      return try destination(url, binding, unavailable: reason)
     }
     let resolved = try destination(url, binding)
     if stale || resolved.url.path != binding.path {
@@ -120,11 +128,9 @@ actor WorkspaceLocation {
     _ url: URL, joiningFrom initial: SharedProfile? = nil, index: SharedWorkspaceIndex? = nil
   ) throws -> Destination {
     var account: NSObject?
-    if let drive = cloud(),
-      url.resolvingSymlinksInPath().standardizedFileURL.pathComponents.starts(
-        with: drive.url.resolvingSymlinksInPath().standardizedFileURL.pathComponents)
-    {
-      account = drive.account
+    if let drive = cloud(), drive.contains(url) {
+      guard let identity = drive.account else { throw LocationError.needsDrive }
+      account = identity
     }
     return try bind(url, account: account, custom: true, initial: initial, index: index)
   }
@@ -139,6 +145,7 @@ actor WorkspaceLocation {
   private func bindCloud(_ drive: CloudDrive, initial: SharedProfile?, index: SharedWorkspaceIndex?)
     throws -> Destination
   {
+    guard let account = drive.account else { throw LocationError.needsDrive }
     _ = try WorkspaceDirectoryID(drive.url)
     let url = drive.url.appendingPathComponent("Sight", isDirectory: true)
     // Never manufacture an unavailable Drive or re-create a previously bound workspace.
@@ -148,7 +155,7 @@ actor WorkspaceLocation {
     guard try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
       throw LocationError.differentDirectory
     }
-    return try bind(url, account: drive.account, custom: false, initial: initial, index: index)
+    return try bind(url, account: account, custom: false, initial: initial, index: index)
   }
 
   private func bind(
@@ -184,6 +191,18 @@ actor WorkspaceLocation {
     return target
   }
 
+  private static func accountIssue(_ archived: Data?, at url: URL, drive: CloudDrive?) throws
+    -> LocationError?
+  {
+    if let archived {
+      guard let account = drive?.account else { return .needsDrive }
+      return try matches(account, archived: archived) ? nil : .differentAccount
+    }
+    guard let drive, drive.contains(url) else { return nil }
+    // An older manual selection has no evidence of which Drive account it belonged to.
+    return drive.account == nil ? .needsDrive : .differentAccount
+  }
+
   private static func matches(_ current: NSObject?, archived: Data?) throws -> Bool {
     guard let current, let archived else { return current == nil && archived == nil }
     let previous = try NSKeyedUnarchiver.unarchivedObject(
@@ -215,11 +234,8 @@ actor WorkspaceLocation {
     return try Destination(
       url: url, generation: binding.generation, custom: binding.custom, unavailable: unavailable,
       folder: SharedProfileFolder(root: url, stateDirectory: state) { [cloud] in
-        if let archived = binding.account {
-          guard let drive = cloud() else { throw LocationError.needsDrive }
-          guard try Self.matches(drive.account, archived: archived) else {
-            throw LocationError.differentAccount
-          }
+        if let reason = try Self.accountIssue(binding.account, at: url, drive: cloud()) {
+          throw reason
         }
         guard try WorkspaceDirectoryID(url) == binding.directory else {
           throw LocationError.differentDirectory

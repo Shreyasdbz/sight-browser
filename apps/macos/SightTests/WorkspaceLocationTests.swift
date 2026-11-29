@@ -77,6 +77,81 @@ final class WorkspaceLocationTests: XCTestCase {
     XCTAssertEqual(unchanged?.generation, chosen.generation)
   }
 
+  func testCachedDriveWithoutIdentityKeepsTheExistingLocalSelection() async throws {
+    let drive = try directory()
+    let local = try directory()
+    let folder = try directory()
+    let child = drive.appendingPathComponent("Research", isDirectory: true)
+    try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+    let location = WorkspaceLocation(local: local) {
+      WorkspaceLocation.CloudDrive(url: drive, account: nil)
+    }
+    let automatic = try await location.resolve()
+    XCTAssertNil(automatic)
+    let chosen = try await location.choose(folder)
+    for target in [drive, child] {
+      do {
+        _ = try await location.choose(target)
+        XCTFail("A cached Drive needs a current account")
+      } catch WorkspaceLocation.LocationError.needsDrive {}
+    }
+    do {
+      _ = try await location.useCloud()
+      XCTFail("An explicit switch needs an available Drive")
+    } catch WorkspaceLocation.LocationError.needsDrive {}
+    let restored = try await location.resolve()
+    XCTAssertEqual(restored?.generation, chosen.generation)
+    XCTAssertNil(restored?.unavailable)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: drive.path), ["Research"])
+  }
+
+  func testExistingUnboundDriveSelectionWaitsForExplicitAccountConfirmation() async throws {
+    let drive = try directory()
+    let selected = drive.appendingPathComponent("Workspace", isDirectory: true)
+    try FileManager.default.createDirectory(at: selected, withIntermediateDirectories: false)
+    let local = try directory()
+    // Older builds stored a manual selection without an account when Drive was signed out.
+    let previous = try await WorkspaceLocation(local: local, cloud: { nil }).choose(selected)
+    let location = WorkspaceLocation(local: local) {
+      WorkspaceLocation.CloudDrive(url: drive, account: "Returned account" as NSString)
+    }
+    let restored = try await location.resolve()
+    XCTAssertEqual(restored?.unavailable, .differentAccount)
+    let held = try XCTUnwrap(restored)
+    let profile = SharedProfile(
+      id: nil, name: "Default", session: BrowserSession(), library: BrowsingLibrary())
+    do {
+      _ = try await held.folder.prepare(profile)
+      XCTFail("An unconfirmed selection must reject publication")
+    } catch WorkspaceLocation.LocationError.differentAccount {}
+    XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: selected.path).isEmpty)
+    let confirmed = try await location.choose(selected)
+    XCTAssertNil(confirmed.unavailable)
+    XCTAssertNotEqual(confirmed.generation, previous.generation)
+    _ = try await confirmed.folder.prepare(profile)
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: selected.path).count, 1)
+  }
+
+  func testMovingLocalWorkspaceIntoDriveRequiresReselection() async throws {
+    let parent = try directory()
+    let source = parent.appendingPathComponent("Workspace", isDirectory: true)
+    try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false)
+    let drive = try directory()
+    let location = WorkspaceLocation(local: try directory()) {
+      WorkspaceLocation.CloudDrive(url: drive, account: "A" as NSString)
+    }
+    let original = try await location.choose(source)
+    let moved = drive.appendingPathComponent("Workspace", isDirectory: true)
+    try FileManager.default.moveItem(at: source, to: moved)
+    let restored = try await location.resolve()
+    let held = try XCTUnwrap(restored)
+    XCTAssertEqual(held.unavailable, .differentAccount)
+    XCTAssertEqual(held.url, moved.resolvingSymlinksInPath())
+    let confirmed = try await location.choose(moved)
+    XCTAssertNotEqual(confirmed.generation, original.generation)
+    XCTAssertNil(confirmed.unavailable)
+  }
+
   func testDriveIsRecheckedBeforeUsingAnAlreadyResolvedFolder() async throws {
     let drive = try directory()
     let local = try directory()
