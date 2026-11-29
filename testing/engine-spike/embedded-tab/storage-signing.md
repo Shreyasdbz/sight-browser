@@ -9,6 +9,8 @@ testing/engine-spike/embedded-tab/build.sh --storage-qualification "$TEAM_ID" \
   "$CEF_SDK" "$CEF_CLIENT_APP" "$BUILD_DIRECTORY"
 ```
 
+Use candidates with the same storage layout version for the replacement and rollback test.
+
 Assign distinct `CFBundleVersion` values to the first build and its replacement before final signing. When the two source revisions share a build number, the signing workflow can set its assigned number on each staged copy.
 
 ```sh

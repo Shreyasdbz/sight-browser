@@ -94,9 +94,18 @@ case "address":
   key(0, .maskCommand)
   key(0, text: value)
   key(36)
+case "zoom-in": key(24, .maskCommand)
+case "zoom-out": key(27, .maskCommand)
+case "actual-size": key(29, .maskCommand)
 case "private": key(45, [.maskCommand, .maskShift])
 case "close": key(13, .maskCommand)
 case "quit": guard app.terminate() else { exit(4) }
+case "menu-state":
+  guard let menuBar = attr(root, "AXMenuBar"),
+    let item = descendants(menuBar as! AXUIElement).first(where: {
+      attr($0, "AXRole") as? String == "AXMenuItem" && attr($0, "AXTitle") as? String == value
+    }), let enabled = attr(item, "AXEnabled") as? Bool else { exit(4) }
+  print(enabled ? "enabled" : "disabled")
 case "exists": guard find(value) != nil else { exit(4) }
 case "accessible-document":
   guard let page = find("chromium-page-alloy"), fixtureField(in: page) != nil else { exit(4) }

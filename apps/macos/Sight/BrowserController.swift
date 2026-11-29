@@ -141,7 +141,8 @@ final class BrowserController {
   func document(for id: UUID) -> (any LocalDocument)? { documents[id] }
   func displayedView(for id: UUID) -> NSView? { documents[id]?.webView ?? pages[id]?.contentView }
   var selectedDisplayedView: NSView? { session.selectedID.flatMap(displayedView(for:)) }
-  var canFindAndZoom: Bool { selectedDisplayedView is WKWebView }
+  var canFind: Bool { selectedDisplayedView is WKWebView }
+  var zoomTarget: (any PageZooming)? { selectedDisplayedView as? any PageZooming }
   func status(for id: UUID) -> PageState { pageState[id] ?? PageState() }
 
   var selectedNavigationPage: (any NavigationPage)? { session.selectedID.flatMap { pages[$0] } }
@@ -1142,7 +1143,7 @@ final class BrowserController {
   func requestFind() {
     pendingPaneFocus = nil
     dismissPalette()
-    if canFindAndZoom { findRequest += 1 }
+    if canFind { findRequest += 1 }
   }
 
   func find(_ text: String, backwards: Bool) async -> Bool {
@@ -1157,13 +1158,6 @@ final class BrowserController {
     }
     return view === selectedDisplayedView && matched
   }
-
-  func zoom(by change: Double) {
-    guard let view = selectedDisplayedView as? WKWebView else { return }
-    view.pageZoom = min(3, max(0.5, view.pageZoom + change))
-  }
-
-  func resetZoom() { (selectedDisplayedView as? WKWebView)?.pageZoom = 1 }
 
   func revokePagePermissions() {
     selectedPage?.revokeMediaPermissions()
@@ -1262,7 +1256,9 @@ final class BrowserController {
       chromiumPrivateContext = context
       return context
     }
-    let context = chromiumRegularContext ?? SightCEFContext(profile: profile.id?.uuidString ?? "Default")
+    // CEF's off-the-record contexts inherit preferences from Chromium's Default profile.
+    // Keep every regular Sight tab, including the default workspace, out of that parent.
+    let context = chromiumRegularContext ?? SightCEFContext(profile: profile.id?.uuidString ?? "Sight Default")
     chromiumRegularContext = context
     return context
   }

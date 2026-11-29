@@ -27,6 +27,10 @@ typedef NS_ENUM(NSInteger, SightCEFEvent) {
 - (void)goBack;
 - (void)goForward;
 - (void)reloadPage;
+/// Apply Chromium's native zoom commands to the displayed page on the AppKit thread.
+- (void)increasePageZoom NS_SWIFT_NAME(increasePageZoom());
+- (void)decreasePageZoom;
+- (void)resetPageZoom;
 - (void)stop;
 - (void)closePage;
 @end

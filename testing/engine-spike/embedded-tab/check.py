@@ -5,6 +5,7 @@ import argparse
 import ctypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -26,7 +27,7 @@ if (page==='regular' || page==='private') {
 }
 document.title=page+' / '+previous;
 function report(what) {
-  fetch('/events?'+new URLSearchParams({page,what,previous,width:innerWidth,
+  fetch('/events?'+new URLSearchParams({page,what,previous,width:innerWidth,ratio:devicePixelRatio,
       engine:navigator.userAgent.includes('Chrome/')?'Chromium':'other'}));
 }
 report('load');
@@ -134,23 +135,57 @@ def verify(app, controls, server, events, observer_port, observed):
             step('edit', 'survey', 'second', marker, what='survey')
             print('PASS native host, stable tab ID, navigation history, reload, resize and keyboard input', flush=True)
 
+            def zoom(action, page, matches):
+                start = len(events)
+                control(action)
+                event = until(lambda: next((e for e in events[start:] if e.get('page') == page
+                              and e.get('what') == 'resize' and matches(float(e['ratio']))), None),
+                              f'{action} changed rendered scale on {page}')
+                return event
+
+            for command in ('Zoom In', 'Zoom Out', 'Actual Size'):
+                assert control('menu-state', command).stdout.strip() == 'enabled', command
+            default_ratio = float(first['ratio'])
+            regular_zoom = zoom('zoom-in', 'second', lambda ratio: ratio > default_ratio)
+            actual = zoom('zoom-out', 'second', lambda ratio: math.isclose(ratio, default_ratio))
+            assert int(regular_zoom['width']) < int(actual['width'])
+            regular_ratio = float(zoom('zoom-in', 'second', lambda r: r > default_ratio)['ratio'])
+            same_site = step('address', base + '/zoomed', 'zoomed', marker)
+            assert math.isclose(float(same_site['ratio']), regular_ratio)
+
             private()
-            step('address', base + '/private', 'private', 'empty,empty')
+            private_load = step('address', base + '/private', 'private', 'empty,empty')
+            assert math.isclose(float(private_load['ratio']), default_ratio)
+            private_ratio = float(zoom('zoom-out', 'private', lambda r: r < default_ratio)['ratio'])
+            control('press', 'tab-0')
+            zoom('actual-size', 'zoomed', lambda r: math.isclose(r, default_ratio))
+            zoom('zoom-in', 'zoomed', lambda r: math.isclose(r, regular_ratio))
+            control('press', 'tab-1')
+            existing = step('press', 'reload', 'private', 'mode=private,private')
+            assert math.isclose(float(existing['ratio']), private_ratio)
             assert present('chromium-page-alloy')
             for page in ('regular', 'private'):
                 until(lambda: any(e.get('page') == page and e.get('what') == 'external-blocked'
                                   for e in events), 'off-fixture image rejection in ' + page)
             assert observed == ['/control']
             private()
-            step('address', base + '/read-private', 'read-private', 'mode=private,private')
+            shared = step('address', base + '/read-private', 'read-private', 'mode=private,private')
+            assert math.isclose(float(shared['ratio']), private_ratio)
             close(2)
             accessible_document()
             close(1)
             accessible_document()
             private()
-            step('address', base + '/fresh-private', 'fresh-private', 'empty,empty')
+            fresh = step('address', base + '/fresh-private', 'fresh-private', 'empty,empty')
+            assert math.isclose(float(fresh['ratio']), default_ratio)
             close(1)
-            step('press', 'reload', 'second', marker)
+            restored = step('press', 'go-back', 'second', marker)
+            assert math.isclose(float(restored['ratio']), regular_ratio)
+            reset = zoom('actual-size', 'second', lambda ratio: math.isclose(ratio, default_ratio))
+            assert int(reset['width']) == int(actual['width'])
+            print(f"PASS native page zoom: scale {default_ratio:g} → {regular_ratio:g}, CSS width "
+                  f"{actual['width']} → {regular_zoom['width']} → {reset['width']} after Actual Size; "
+                  f"private scale {private_ratio:g} → {float(fresh['ratio']):g} after last close", flush=True)
             assert all(b'private' not in path.read_bytes() for path in snapshot.parent.glob('*.json'))
             print('PASS two private tabs shared a session, last close disposed it, regular data stayed separate', flush=True)
 

@@ -32,7 +32,9 @@ static constexpr char kProvider[] = "mock";
 // Opening a Chromium cookie DB with a different key can delete rows as it reads them.
 // Claim an empty run once. Preserve unknown and mismatched profiles for recovery.
 static bool claimStorage(NSString *directory) {
-  NSString *identity = [NSString stringWithFormat:@"1\n%s\n%s\n%s\n", kProvider, kService, kAccount];
+  // Layout 1 put regular browsing data in CEF's parent for private sessions.
+  // Refuse those study profiles before CEF can load them with the new layout.
+  NSString *identity = [NSString stringWithFormat:@"2\n%s\n%s\n%s\n", kProvider, kService, kAccount];
   NSData *expected = [identity dataUsingEncoding:NSUTF8StringEncoding];
   NSString *binding = [directory stringByAppendingPathComponent:@"SightStorageIdentity"];
   NSArray *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:directory error:nil];
