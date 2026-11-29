@@ -20,6 +20,23 @@ const profile = await mkdtemp(join(tmpdir(), 'sight-origin-storage-'));
 const servers = [];
 let requests = 0;
 
+// The child is a normal cross-site web document. Its parent only receives fixture booleans.
+const partitionFrame = `<!doctype html><script>
+(async () => {
+  if (location.hash === '#seed') {
+    localStorage.setItem('partition', 'kept');
+    await new Promise((yes, no) => {
+      const db = indexedDB.open('partition', 1);
+      db.onupgradeneeded = () => db.result.createObjectStore('notes').put('kept', 'key');
+      db.onsuccess = () => { db.result.close(); yes(); };
+      db.onerror = no;
+    });
+  }
+  return [localStorage.getItem('partition') === 'kept', (await indexedDB.databases()).some(db => db.name === 'partition')];
+})().then(state => parent.postMessage(state, new URL(document.referrer).origin),
+          () => parent.postMessage([], new URL(document.referrer).origin));
+</script>`;
+
 async function fixtureOrigin(host = '127.0.0.1') {
   const server = createServer((request, response) => {
     requests++;
@@ -28,7 +45,7 @@ async function fixtureOrigin(host = '127.0.0.1') {
       response.end("self.addEventListener('activate', e => e.waitUntil(clients.claim()));");
     } else {
       response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
-      response.end('<!doctype html><title>Origin storage fixture</title>');
+      response.end(request.url === '/partition-frame' ? partitionFrame : '<!doctype html><title>Origin storage fixture</title>');
     }
   });
   servers.push(server);
@@ -67,6 +84,21 @@ async function inPage(cdp, url, run, browserContextId) {
     await until(async () => !(await cdp.send('Target.getTargets')).targetInfos.some(t => t.targetId === targetId),
       'Fixture tab did not close');
   }
+}
+
+async function checkPartition(cdp, top, embedded, seed = false) {
+  await inPage(cdp, top + '/', async session => {
+    const frameURL = embedded + '/partition-frame' + (seed ? '#seed' : '');
+    const probe = `new Promise(resolve => {
+      const frame = document.createElement('iframe');
+      frame.src = ${JSON.stringify(frameURL)};
+      addEventListener('message', event => {
+        if (event.source === frame.contentWindow && event.origin === new URL(frame.src).origin) resolve(event.data);
+      });
+      document.body.append(frame);
+    })`;
+    assert.deepEqual(await evaluate(cdp, session, probe), [true, true], 'Cross-site partition lost data');
+  });
 }
 
 async function withBrowser(run) {
@@ -138,6 +170,7 @@ try {
   const localOnly = await fixtureOrigin('localhost');
   const databaseOnly = await fixtureOrigin('localhost');
   const privateOnly = await fixtureOrigin();
+  const embeddingSite = await fixtureOrigin('localhost');
   const sources = { target, sibling, localOnly, databaseOnly };
   const inspect = (cdp, origin) => inPage(cdp, origin + '/', session => evaluate(cdp, session, state));
 
@@ -154,6 +187,13 @@ try {
     await inPage(cdp, databaseOnly + '/', async session => {
       assert.equal(await evaluate(cdp, session, 'document.cookie'), '');
       await evaluate(cdp, session, seedDatabase);
+    });
+    await checkPartition(cdp, embeddingSite, target, true);
+    await inPage(cdp, target + '/', async session => {
+      const markers = await evaluate(cdp, session, `(async () => [
+        localStorage.getItem('partition'), (await indexedDB.databases()).some(db => db.name === 'partition')
+      ])()`);
+      assert.deepEqual(markers, [null, false], 'Fixture did not create a separate storage partition');
     });
   });
 
@@ -212,12 +252,13 @@ try {
 
   await withBrowser(async cdp => {
     assert.deepEqual(await inspect(cdp, target), [false, false, false, false, true]);
+    await checkPartition(cdp, embeddingSite, target);
     assert.deepEqual(await inspect(cdp, sibling), full);
     assert.equal(await inPage(cdp, localOnly + '/', session => evaluate(cdp, session, "localStorage.getItem('fixture')")), 'kept');
     assert.equal(await inPage(cdp, databaseOnly + '/', session =>
       evaluate(cdp, session, "indexedDB.databases().then(dbs => dbs.some(db => db.name === 'fixture'))")), true);
   });
-  console.log('PASS exact first-party storage-key removal, cookie, sibling and private isolation, and restart');
+  console.log('PASS exact first-party storage-key removal, cookie, sibling, private and cross-site partition isolation, and restart');
 } finally {
   for (const server of servers) server.close();
   await rm(profile, { recursive: true, force: true, maxRetries: 3 });
