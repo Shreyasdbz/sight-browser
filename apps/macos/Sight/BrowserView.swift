@@ -45,6 +45,9 @@ struct BrowserView: View {
   @Bindable var browser: BrowserController
   @Environment(\.openWindow) private var openWindow
   @Environment(\.controlActiveState) private var windowActivity
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var showAddressOverlay = false
   @State private var overlayFocusRequest = 0
   @State private var transferredAddressSelection: NSRange?
@@ -125,7 +128,8 @@ struct BrowserView: View {
       : nil
     return WorkspaceSplitView(
       hasRail: browser.appearance.layout != .horizontal,
-      autoHide: browser.appearance.autoHidesRail, revealed: $railRevealed,
+      autoHide: browser.appearance.autoHidesRail, frostedRail: usesOverlayWindowControls,
+      revealed: $railRevealed,
       keepsRailOpen: keyboardRail || draggedRow != nil || browser.showsDownloads || showExtensions || browser.extensions?.needsPopupAnchor == true,
       revealWithKeyboard: revealRail
     ) {
@@ -754,7 +758,9 @@ struct BrowserView: View {
     .padding(.top, usesIntegratedTitlebar ? 4 : railInset)
     .padding(.top, zenMode ? 24 : 0)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background(.regularMaterial)
+    .background {
+      if !usesOverlayWindowControls { Rectangle().fill(.regularMaterial) }
+    }
     .onExitCommand { if railRevealed { dismissRail() } }
     .disabled(!browser.ready)
     .onChange(
@@ -834,7 +840,10 @@ struct BrowserView: View {
         ForEach(space.groups.filter { $0.parentID == nil }) { group in
           groupRow(group, in: space)
             .padding(7)
-            .background(.tint.opacity(0.09), in: .rect(cornerRadius: 9))
+            .background(
+              .tint.opacity(expandedGroups.contains(group.id) ? 0.10 : 0.04),
+              in: .rect(cornerRadius: 9)
+            )
         }
         if browser.appearance.showsBookmarks && !browser.isPrivateSelection {
           WorkspaceBookmarks(browser: browser, inRail: true)
@@ -901,8 +910,15 @@ struct BrowserView: View {
   private func groupRow(_ group: PinnedGroup, in space: BrowserSpace, depth: Int = 0) -> AnyView {
     let isExpanded = Binding(
       get: { expandedGroups.contains(group.id) },
-      set: { expanded in
-        if expanded { expandedGroups.insert(group.id) } else { expandedGroups.remove(group.id) }
+      set: { expanded, transaction in
+        var change = transaction
+        if usesOverlayWindowControls {
+          change.disablesAnimations = change.disablesAnimations || reduceMotion
+          change.animation = change.disablesAnimations ? nil : .easeOut(duration: 0.16)
+        }
+        withTransaction(change) {
+          if expanded { expandedGroups.insert(group.id) } else { expandedGroups.remove(group.id) }
+        }
       }
     )
     return AnyView(
@@ -952,6 +968,11 @@ struct BrowserView: View {
     let pinTitle = tab.customName ?? tab.pin.map(PinTile.label) ?? title
     let index = space.tabs.firstIndex { $0.id == tab.id } ?? 0
     let selected = browser.session.selectedID == tab.id
+    let neutralSelection = usesOverlayWindowControls
+    let rowShape = RoundedRectangle(cornerRadius: neutralSelection ? 7 : 5)
+    let selection = neutralSelection
+      ? Color.white.opacity(colorScheme == .dark ? 0.15 : 0.55)
+      : Color.accentColor.opacity(0.22)
     let select = Button {
       browser.selectTab(tab.id, focusPane: true)
       if browser.selectedDisplayedView != nil { addressFocused = false }
@@ -963,8 +984,12 @@ struct BrowserView: View {
         Label(title, systemImage: tab.isPrivate ? "eye.slash" : tab.isLocalDocument ? "doc.text" : (tab.pin == nil ? "globe" : "pin"))
           .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 5)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .background(
-            selected ? Color.accentColor.opacity(0.22) : Color.clear, in: .rect(cornerRadius: 5))
+          .background(selected ? selection : Color.clear, in: rowShape)
+          .overlay {
+            if selected && neutralSelection && contrast == .increased {
+              rowShape.strokeBorder(.primary, lineWidth: 1).allowsHitTesting(false)
+            }
+          }
       }
     }
     .buttonStyle(.plain)

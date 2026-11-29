@@ -1246,6 +1246,21 @@ final class BrowserJourneyTests: XCTestCase {
     app.typeKey(.rightArrow, modifierFlags: [.command, .option])
     assertAddress(second, in: app)
     assertTab("Second Fixture", at: 1, in: app)
+
+    app.menuBars.menuBarItems["View"].click()
+    app.menuItems["Browser Layout"].hover()
+    app.menuItems["Full Vertical"].click()
+    guard app.buttons["compact-address"].waitForExistence(timeout: 5), parentLabel.exists else {
+      return XCTFail("Expected the selected pin's group in Full Vertical")
+    }
+    let verticalDisclosure = window.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: 24, dy: parentLabel.frame.midY - window.frame.minY))
+    verticalDisclosure.click()
+    XCTAssertTrue(siblingRow.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.webViews.staticTexts["Second fixture page"].exists)
+    app.typeKey(.leftArrow, modifierFlags: [.command, .option])
+    assertTab("First Fixture", at: 0, in: app)
+    XCTAssertTrue(app.webViews.staticTexts["First fixture page"].waitForExistence(timeout: 5))
   }
 
   func testNavigationHistoryAndBlockedSchemeKeepCommittedOrigin() {
