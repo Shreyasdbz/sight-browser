@@ -195,6 +195,8 @@ The scratch lifecycle check uses separate native processes. The next launch remo
 
 The [native Find check](../research/chromium.md#find-in-the-displayed-chromium-tab) passed keyboard stepping and wrap, private-term retention checks, split-pane targeting, same-address reload and renderer recovery on physical arm64 macOS 27.2.1. All five measured scroll offsets were zero across three separated headings. The strict check fails on that final assertion.
 
+On the same Mac, the [live Find check](https://github.com/Shreyasdbz/sight-browser/issues/127) used a 1280 × 840 window. Typing alone produced feedback on both engines. WebKit revealed headings 1, 2, 3, 1 and 3 while stepping forward, wrapping and stepping back. Replacing the query showed “No matches,” clearing removed the result, and reopening after Escape gave an empty field. Typing a unique query in a WebKit private tab left the macOS Find pasteboard generation unchanged and the saved workspace free of the marker after Quit. In the Chromium study, Return during a fresh edit reached result 2 of 3. Split focus, same-address reload, renderer recovery and private-query checks passed. The viewport assertion still fails.
+
 ## Side-by-side tabs
 
 The portable suite restores regular pairs in their original Space, with the divider position and focused tab intact. It checks that private tab IDs, a private URL marker and private split metadata are absent from the workspace export and both session snapshots. Malformed pairs with repeated, missing or cross-Space members are rejected. An older workspace with no pairs still writes the v2 format.

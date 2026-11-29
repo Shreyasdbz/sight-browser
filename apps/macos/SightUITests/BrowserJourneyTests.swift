@@ -249,10 +249,14 @@ final class BrowserJourneyTests: XCTestCase {
     app.typeKey("f", modifierFlags: .command)
     let find = app.textFields["find-in-page"]
     find.typeText("Second fixture page")
-    find.typeKey(.return, modifierFlags: [])
     let found = app.staticTexts["find-result"]
-    XCTAssertTrue(found.waitForExistence(timeout: 8))
-    XCTAssertTrue(found.label == "Match found" || found.value as? String == "Match found")
+    func expectFeedback(_ message: String) {
+      let feedback = NSPredicate(format: "label == %@ OR value == %@", message, message)
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: feedback, object: found)], timeout: 8), .completed)
+    }
+    expectFeedback("Match found")
+    find.typeText(" missing")
+    expectFeedback("No matches")
     find.typeKey(.escape, modifierFlags: [])
     app.menuBars.menuBarItems["Browser"].click()
     app.menuItems["Separate Split Tabs"].click()
