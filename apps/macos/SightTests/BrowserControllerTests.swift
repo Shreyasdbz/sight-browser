@@ -108,6 +108,95 @@ final class BrowserControllerTests: XCTestCase {
     try await WKWebsiteDataStore.remove(forIdentifier: workID)
   }
 
+  @MainActor
+  func testBulkCloseRespectsLayoutSplitPinsAndBrowsingMode() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var session = BrowserSession()
+    let originalSpace = session.selectedSpaceID
+    let first = session.open()
+    let pin = session.open(url: URL(string: "http://127.0.0.1:8765/index.html"))
+    session.pinTab(pin)
+    let group = try XCTUnwrap(session.createGroup("Notes"))
+    session.groupTab(pin, in: group)
+    let anchor = session.open()
+    let middle = session.open()
+    let partner = session.open()
+    let last = session.open()
+    session.select(anchor)
+    XCTAssertTrue(session.pairSelected(with: partner))
+    let elsewhere = try XCTUnwrap(session.createSpace("Other"))
+    session.selectSpace(elsewhere)
+    let externalTab = session.open()
+    session.selectSpace(originalSpace)
+    let store = SessionStore(directory: directory)
+    try await store.save(session)
+    let browser = BrowserController(store: store, sessionDirectory: directory)
+    await browser.start()
+    browser.openPrivateTab()
+    let privateTab = try XCTUnwrap(browser.session.selectedID)
+    browser.openPrivateTab()
+    let otherPrivate = try XCTUnwrap(browser.session.selectedID)
+    browser.selectTab(last)
+
+    browser.appearance.layout = .horizontal
+    XCTAssertEqual(browser.closeTargets(.following, relativeTo: pin, expanded: []), [anchor, middle, partner, last])
+    browser.appearance.layout = .mixed
+    XCTAssertEqual(browser.closeTargets(.following, relativeTo: pin, expanded: [group]), [first, anchor, middle, partner, last])
+    browser.appearance.layout = .vertical
+    XCTAssertTrue(browser.closeTargets(.following, relativeTo: pin, expanded: [group]).isEmpty)
+    XCTAssertEqual(browser.closeTargets(.following, relativeTo: anchor, expanded: []), [last])
+    browser.closeRelated(.following, to: anchor, expanded: [])
+    XCTAssertEqual(browser.session.selectedID, anchor)
+    XCTAssertEqual(browser.session.activeSplit?.tabs, [anchor, partner])
+    XCTAssertNil(browser.session.tab(last))
+    browser.closeRelated(.others, to: anchor, expanded: [])
+    XCTAssertEqual(browser.session.tabs.map(\.id), [pin, anchor, partner, privateTab, otherPrivate])
+    XCTAssertNotNil(browser.session.tab(externalTab))
+    browser.closeRelated(.others, to: externalTab, expanded: [])
+    XCTAssertEqual(browser.session.selectedSpaceID, originalSpace)
+    browser.closeRelated(.others, to: privateTab, expanded: [])
+    XCTAssertNil(browser.session.tab(otherPrivate))
+    XCTAssertEqual(browser.session.selectedID, anchor)
+    for id in [first, middle, last] {
+      browser.reopenTab()
+      XCTAssertEqual(browser.session.selectedID, id)
+    }
+    XCTAssertFalse(browser.session.canReopen)
+    XCTAssertEqual(browser.session.tabs.map(\.id), [first, pin, anchor, middle, partner, last, privateTab])
+    await browser.flush()
+  }
+
+  @MainActor
+  func testBulkClosePersistsOneFinalSnapshotAndRestoresTheClosedTabs() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SessionStore(directory: directory)
+    var session = BrowserSession()
+    let ids = (0..<5).map { _ in session.open() }
+    try await store.save(session)
+    var writes = 0
+    let browser = BrowserController(store: store, sessionDirectory: directory, saveSession: { session in
+      writes += 1
+      try await store.save(session)
+    })
+    await browser.start()
+    await browser.flush()
+    let before = writes
+    browser.closeRelated(.others, to: ids[0], expanded: [])
+    await browser.flush()
+    XCTAssertEqual(writes, before + 1)
+    let restored = BrowserController(store: store, sessionDirectory: directory)
+    await restored.start()
+    XCTAssertEqual(restored.session.tabs.map(\.id), [ids[0]])
+    for id in ids.dropFirst() {
+      restored.reopenTab()
+      XCTAssertEqual(restored.session.selectedID, id)
+    }
+    XCTAssertEqual(restored.session.tabs.map(\.id), ids)
+    await restored.flush()
+  }
+
   func testNumberedTabsFollowDisplayedRowsAndSkipFoldedDescendants() throws {
     var session = BrowserSession()
     let url = try XCTUnwrap(URL(string: "https://example.test/note"))
@@ -124,7 +213,7 @@ final class BrowserControllerTests: XCTestCase {
 
     func check(_ layout: BrowserLayout, expanded: Set<UUID>, expected: [UUID],
                line: UInt = #line) {
-      let targets = NumberedTabs(space: session.selectedSpace, layout: layout, expanded: expanded)
+      let targets = DisplayedTabs(space: session.selectedSpace, layout: layout, expanded: expanded)
       XCTAssertEqual((1...8).compactMap { targets[$0] }, Array(expected.prefix(8)), line: line)
       XCTAssertEqual(targets[9], expected.last, line: line)
       XCTAssertNil(targets[0], line: line)
