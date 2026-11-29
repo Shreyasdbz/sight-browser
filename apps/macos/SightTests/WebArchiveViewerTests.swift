@@ -80,8 +80,8 @@ final class WebArchiveViewerTests: LocalDocumentTestCase {
     let base = URL(string: "http://127.0.0.1:8765/archive-test/\(run)/")!
     let url = base.appendingPathComponent("page")
     browser.openDocumentOrLink(url)
-    try await waitFor { browser.status.committedURL == url && browser.pageArchiveSource() != nil }
-    let source = try XCTUnwrap(browser.pageArchiveSource())
+    try await waitFor { browser.status.committedURL == url && browser.pageExportSource(.webArchive) != nil }
+    let source = try XCTUnwrap(browser.pageExportSource(.webArchive))
     let file = files.documents.appendingPathComponent(source.suggestedFilename)
     try await source.save(to: file)
     let saved = try Data(contentsOf: file)
@@ -176,7 +176,7 @@ final class WebArchiveViewerTests: LocalDocumentTestCase {
       XCTAssertNil(handle?.webView?(for: context) ?? nil)
       XCTAssertEqual(manager.tabs(for: context).count, 1)
       XCTAssertNil(browser.shareablePageURL)
-      XCTAssertNil(browser.pageArchiveSource())
+      XCTAssertNil(browser.pageExportSource(.webArchive))
       XCTAssertTrue(browser.addressText.isEmpty)
       browser.togglePalette()
       let palette = try XCTUnwrap(browser.palette)

@@ -29,7 +29,7 @@ final class FloatingVideoTests: XCTestCase {
       let panel = try XCTUnwrap(view.window as? NSPanel)
       XCTAssertEqual(panel.identifier?.rawValue, "floating-video")
       XCTAssertTrue(panel.isFloatingPanel)
-      XCTAssertNotNil(browser.pageArchiveSource())
+      XCTAssertNotNil(browser.pageExportSource(.webArchive))
       XCTAssertTrue(browser.pageActionAnchor?.window === window)
       var shared = false
       browser.presentPageShare = { url, anchor in

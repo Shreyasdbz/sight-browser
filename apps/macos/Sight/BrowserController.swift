@@ -275,23 +275,26 @@ final class BrowserController {
     Task { await page.reader.toggle(for: page) }
   }
 
-  var archivablePageURL: URL? {
+  var exportablePageURL: URL? {
     guard ready, !status.isLoading, status.error == nil, let url = selectedPage?.settledWebURL,
       url == status.committedURL else { return nil }
     return url
   }
 
-  func pageArchiveSource() -> PageArchiveSource? {
-    guard let id = session.selectedID, let page = page(for: id), let url = archivablePageURL else { return nil }
+  func pageExportSource(_ format: PageExportSource.Format) -> PageExportSource? {
+    guard let id = session.selectedID, let page = page(for: id), let url = exportablePageURL else { return nil }
     let generation = page.documentGeneration
     let title = (page.webView.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let name = isPrivateSelection ? "Private Page" : (title.isEmpty ? url.host ?? "Page" : title)
     let stem = DownloadCenter.safeName(name)
-    let filename = stem.lowercased().hasSuffix(".webarchive") ? stem : stem + ".webarchive"
-    return PageArchiveSource(suggestedFilename: filename) { [weak self, weak page] in
+    let suffix = "." + format.rawValue
+    let filename = stem.lowercased().hasSuffix(suffix) ? stem : stem + suffix
+    let view = format == .pdf ? page.displayedView : page.webView
+    return PageExportSource(format: format, suggestedFilename: filename) { [weak self, weak page, weak view] in
       guard let self, let page, ready, pages[id] === page, page.documentGeneration == generation,
-        page.settledWebURL == url, status(for: id).error == nil else { return nil }
-      return page.webView
+        page.settledWebURL == url, status(for: id).error == nil, let view,
+        format != .pdf || (page.displayedView === view && !view.isLoading) else { return nil }
+      return view
     }
   }
 

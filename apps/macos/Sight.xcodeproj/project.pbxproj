@@ -23,7 +23,7 @@
 		0000000000000000000000B7 /* WebArchiveViewerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000B8; };
 		0000000000000000000000B9 /* WebArchiveContentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000BA; };
 		0000000000000000000000BB /* LocalDocumentTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000BC; };
-		0000000000000000000000AF /* PageArchiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000B0; };
+		0000000000000000000000AF /* PageExportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000B0; };
 		0000000000000000000000D5 /* DownloadPublicationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000D4; };
 		0000000000000000000000A5 /* LocalMarkdownTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A6; };
 		000000000000000000000019 /* BrowserJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000011; };
@@ -58,7 +58,7 @@
 		00000000000000000000009F /* TrackerPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A0; };
 		0000000000000000000000A3 /* LocalMarkdownDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A4; };
 		0000000000000000000000B3 /* LocalWebArchiveDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000B4; };
-		0000000000000000000000AD /* PageArchiveSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AE; };
+		0000000000000000000000AD /* PageExportSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AE; };
 		0000000000000000000000D3 /* DownloadPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000D2; };
 		0000000000000000000000A1 /* LocalDocumentFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A2; };
 		0000000000000000000000B1 /* WebArchiveContents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000B2; };
@@ -98,7 +98,7 @@
 		0000000000000000000000B8 /* WebArchiveViewerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebArchiveViewerTests.swift; sourceTree = "<group>"; };
 		0000000000000000000000BA /* WebArchiveContentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebArchiveContentsTests.swift; sourceTree = "<group>"; };
 		0000000000000000000000BC /* LocalDocumentTestCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalDocumentTestCase.swift; sourceTree = "<group>"; };
-		0000000000000000000000B0 /* PageArchiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageArchiveTests.swift; sourceTree = "<group>"; };
+		0000000000000000000000B0 /* PageExportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageExportTests.swift; sourceTree = "<group>"; };
 		0000000000000000000000D4 /* DownloadPublicationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadPublicationTests.swift; sourceTree = "<group>"; };
 		0000000000000000000000A6 /* LocalMarkdownTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalMarkdownTests.swift; sourceTree = "<group>"; };
 		000000000000000000000011 /* BrowserJourneyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserJourneyTests.swift; sourceTree = "<group>"; };
@@ -132,7 +132,7 @@
 		0000000000000000000000A0 /* TrackerPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerPreferences.swift; sourceTree = "<group>"; };
 		0000000000000000000000A4 /* LocalMarkdownDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalMarkdownDocument.swift; sourceTree = "<group>"; };
 		0000000000000000000000B4 /* LocalWebArchiveDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalWebArchiveDocument.swift; sourceTree = "<group>"; };
-		0000000000000000000000AE /* PageArchiveSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageArchiveSource.swift; sourceTree = "<group>"; };
+		0000000000000000000000AE /* PageExportSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageExportSource.swift; sourceTree = "<group>"; };
 		0000000000000000000000D2 /* DownloadPublication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadPublication.swift; sourceTree = "<group>"; };
 		0000000000000000000000A2 /* LocalDocumentFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalDocumentFile.swift; sourceTree = "<group>"; };
 		0000000000000000000000B2 /* WebArchiveContents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebArchiveContents.swift; sourceTree = "<group>"; };
