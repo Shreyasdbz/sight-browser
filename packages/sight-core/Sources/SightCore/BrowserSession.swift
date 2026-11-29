@@ -30,14 +30,44 @@ public struct BrowserTab: Equatable, Identifiable, Sendable {
 /// A durable destination, independent of the tab's current page.
 public struct BrowserPin: Equatable, Sendable {
   public internal(set) var home: URL
+  /// The title captured when pinned. Older pins can use the home destination as their label.
+  public internal(set) var savedTitle: String?
   public internal(set) var groupID: UUID?
 }
 
 /// An ordered folder for pins and child folders in the same Space.
-public struct PinnedGroup: Equatable, Identifiable, Sendable {
+public struct PinnedGroup: Codable, Equatable, Identifiable, Sendable {
   public let id: UUID
   public internal(set) var name: String
   public internal(set) var parentID: UUID?
+}
+
+extension PinnedGroup {
+  static func validate(_ groups: [Self]) throws -> Set<UUID> {
+    let groupIDs = Set(groups.map(\.id))
+    guard groupIDs.count == groups.count else { throw SessionStoreError.corruptSnapshot }
+    var parents: [UUID: UUID] = [:]
+    for group in groups {
+      guard BrowserSession.cleanName(group.name) == group.name else {
+        throw SessionStoreError.corruptSnapshot
+      }
+      if let parent = group.parentID {
+        guard groupIDs.contains(parent) else { throw SessionStoreError.corruptSnapshot }
+        parents[group.id] = parent
+      }
+    }
+    var validated: Set<UUID> = []
+    for group in groups {
+      var path: Set<UUID> = []
+      var cursor: UUID? = group.id
+      while let id = cursor, !validated.contains(id) {
+        guard path.insert(id).inserted else { throw SessionStoreError.corruptSnapshot }
+        cursor = parents[id]
+      }
+      validated.formUnion(path)
+    }
+    return groupIDs
+  }
 }
 
 /// Local organization; Spaces do not isolate browsing data or site permissions.
@@ -331,7 +361,8 @@ public struct BrowserSession: Equatable, Sendable {
     guard tab.isRestorable, tab.pin == nil, let url = tab.url,
       AddressIntent.allowsNavigation(to: url)
     else { return }
-    spaces[location.space].tabs[location.tab].pin = BrowserPin(home: url, groupID: nil)
+    spaces[location.space].tabs[location.tab].pin = BrowserPin(
+      home: url, savedTitle: tab.title, groupID: nil)
   }
 
   /// Removes pin and group membership while retaining the tab and current page.
@@ -527,7 +558,7 @@ public struct BrowserSession: Equatable, Sendable {
     id.map { id in spaces[space].groups.contains { $0.id == id } } ?? true
   }
 
-  private static func cleanName(_ name: String) -> String? {
+  static func cleanName(_ name: String) -> String? {
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? nil : trimmed
   }
@@ -542,11 +573,13 @@ extension BrowserSession {
     struct Tab: Codable {
       let metadata: LegacySnapshot.Tab
       let home: URL?
+      let savedTitle: String?
       let groupID: UUID?
 
       init(_ tab: BrowserTab) {
         metadata = LegacySnapshot.Tab(tab)
         home = tab.pin?.home
+        savedTitle = tab.pin?.savedTitle
         groupID = tab.pin?.groupID
       }
 
@@ -557,18 +590,12 @@ extension BrowserSession {
           guard AddressIntent.allowsNavigation(to: home),
             groupID.map(groupIDs.contains) ?? true
           else { throw SessionStoreError.corruptSnapshot }
-          tab.pin = BrowserPin(home: home, groupID: groupID)
-        } else if groupID != nil {
+          tab.pin = BrowserPin(home: home, savedTitle: savedTitle, groupID: groupID)
+        } else if groupID != nil || savedTitle != nil {
           throw SessionStoreError.corruptSnapshot
         }
         return tab
       }
-    }
-
-    struct Group: Codable {
-      let id: UUID
-      let name: String
-      let parentID: UUID?
     }
 
     struct Split: Codable {
@@ -606,7 +633,7 @@ extension BrowserSession {
       let id: UUID
       let name: String
       let tabs: [Tab]
-      let groups: [Group]
+      let groups: [PinnedGroup]
       let splits: [Split]?
       let selectedID: UUID?
 
@@ -623,37 +650,17 @@ extension BrowserSession {
             BrowserSplit(tabs: kept.map { split.tabs[$0] }, sizes: kept.map { split.sizes[$0] }))
         }
         splits = regularSplits.isEmpty ? nil : regularSplits
-        groups = space.groups.map { Group(id: $0.id, name: $0.name, parentID: $0.parentID) }
+        groups = space.groups
         selectedID =
           tabs.first { $0.metadata.id == space.selectedID }?.metadata.id
           ?? tabs.first?.metadata.id
       }
 
       func restore(version: Int, allowExtensionPages: Bool) throws -> BrowserSpace {
-        let groupIDs = Set(groups.map(\.id))
-        guard groupIDs.count == groups.count, BrowserSession.cleanName(name) == name,
+        let groupIDs = try PinnedGroup.validate(groups)
+        guard BrowserSession.cleanName(name) == name,
           selectedID.map({ id in tabs.contains { $0.metadata.id == id } }) ?? tabs.isEmpty
         else { throw SessionStoreError.corruptSnapshot }
-        var parents: [UUID: UUID] = [:]
-        for group in groups {
-          guard BrowserSession.cleanName(group.name) == group.name else {
-            throw SessionStoreError.corruptSnapshot
-          }
-          if let parent = group.parentID {
-            guard groupIDs.contains(parent) else { throw SessionStoreError.corruptSnapshot }
-            parents[group.id] = parent
-          }
-        }
-        var validated: Set<UUID> = []
-        for group in groups {
-          var path: Set<UUID> = []
-          var cursor: UUID? = group.id
-          while let id = cursor, !validated.contains(id) {
-            guard path.insert(id).inserted else { throw SessionStoreError.corruptSnapshot }
-            cursor = parents[id]
-          }
-          validated.formUnion(path)
-        }
         let tabIDs = Set(tabs.map(\.metadata.id))
         var occupied: Set<UUID> = []
         let restoredSplits = try (splits ?? []).map { record in
@@ -670,7 +677,7 @@ extension BrowserSession {
           tabs: try tabs.map {
             try $0.restore(groupIDs: groupIDs, allowExtensionPages: allowExtensionPages)
           },
-          groups: groups.map { PinnedGroup(id: $0.id, name: $0.name, parentID: $0.parentID) },
+          groups: groups,
           splits: restoredSplits,
           selectedID: selectedID)
       }

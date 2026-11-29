@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
+import SightCore
 import SwiftUI
 
-enum BrowserLayout: String, CaseIterable, Identifiable {
-  case horizontal, mixed, vertical
-  var id: Self { self }
+typealias BrowserLayout = SharedWorkspaceIndex.Layout
+
+extension BrowserLayout {
   var title: String {
     switch self {
     case .horizontal: "Horizontal"
@@ -18,25 +19,40 @@ enum BrowserLayout: String, CaseIterable, Identifiable {
 @Observable
 final class BrowserAppearance {
   private let defaults: UserDefaults
+  var settings: SharedWorkspaceIndex.Appearance {
+    didSet {
+      defaults.set(settings.layout.rawValue, forKey: "browser-layout")
+      defaults.set(settings.showsBookmarks, forKey: "shows-bookmark-bar")
+      defaults.set(settings.autoHidesRail, forKey: "auto-hide-tab-rail")
+      defaults.set(settings.expandsBookmarks, forKey: "expand-rail-bookmarks")
+    }
+  }
+
   var layout: BrowserLayout {
-    didSet { defaults.set(layout.rawValue, forKey: "browser-layout") }
+    get { settings.layout }
+    set { settings.layout = newValue }
   }
   var showsBookmarks: Bool {
-    didSet { defaults.set(showsBookmarks, forKey: "shows-bookmark-bar") }
+    get { settings.showsBookmarks }
+    set { settings.showsBookmarks = newValue }
   }
   var autoHidesRail: Bool {
-    didSet { defaults.set(autoHidesRail, forKey: "auto-hide-tab-rail") }
+    get { settings.autoHidesRail }
+    set { settings.autoHidesRail = newValue }
   }
   var expandsBookmarks: Bool {
-    didSet { defaults.set(expandsBookmarks, forKey: "expand-rail-bookmarks") }
+    get { settings.expandsBookmarks }
+    set { settings.expandsBookmarks = newValue }
   }
 
   init(defaults: UserDefaults) {
     self.defaults = defaults
-    layout = defaults.string(forKey: "browser-layout").flatMap(BrowserLayout.init) ?? .mixed
-    showsBookmarks = defaults.object(forKey: "shows-bookmark-bar") as? Bool ?? true
-    autoHidesRail = defaults.bool(forKey: "auto-hide-tab-rail")
-    expandsBookmarks = defaults.object(forKey: "expand-rail-bookmarks") as? Bool ?? true
+    settings = .init(
+      layout: defaults.string(forKey: "browser-layout").flatMap(BrowserLayout.init) ?? .mixed,
+      showsBookmarks: defaults.object(forKey: "shows-bookmark-bar") as? Bool ?? true,
+      expandsBookmarks: defaults.object(forKey: "expand-rail-bookmarks") as? Bool ?? true,
+      autoHidesRail: defaults.bool(forKey: "auto-hide-tab-rail")
+    )
   }
 }
 
