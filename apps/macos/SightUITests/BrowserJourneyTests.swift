@@ -774,6 +774,49 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertEqual(field.value as? String, "abcd")
   }
 
+  func testZenWindowControlsLeaveThePageButtonClickable() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    let origin = "http://127.0.0.1:8765"
+    visit("\(origin)/vertical-page-controls.html", in: app)
+    app.menuBars.menuBarItems["View"].click()
+    app.menuItems["Browser Layout"].hover()
+    app.menuItems["Full Vertical"].click()
+    app.typeKey("b", modifierFlags: .command)
+    let reveal = app.buttons["reveal-rail"]
+    guard reveal.waitForExistence(timeout: 5) else { return XCTFail("Expected the hidden Zen rail") }
+
+    let control = app.webViews.buttons["Top edge control"]
+    guard control.waitForExistence(timeout: 8) else { return XCTFail("Expected the fixture button") }
+    let frame = control.frame
+    XCTAssertGreaterThanOrEqual(frame.minY - app.windows.firstMatch.frame.minY, 30)
+    control.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.15)).click()
+    let activated = app.webViews.buttons["Top control activated"]
+    XCTAssertTrue(activated.waitForExistence(timeout: 5))
+
+    let field = app.webViews.textFields["Page draft"]
+    field.click()
+    field.typeText("a")
+    app.typeKey("b", modifierFlags: [.option, .command])
+    XCTAssertTrue(app.buttons["hide-rail"].waitForExistence(timeout: 5))
+    assertCommittedOrigin(origin, in: app)
+    XCTAssertEqual(activated.frame.minX, frame.minX, accuracy: 1)
+    XCTAssertEqual(activated.frame.minY, frame.minY, accuracy: 1)
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(reveal.waitForExistence(timeout: 5))
+    app.typeText("b")
+    XCTAssertEqual(field.value as? String, "ab")
+    app.typeKey("b", modifierFlags: .command)
+    XCTAssertTrue(app.buttons["compact-address"].waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "ab")
+  }
+
   func testReaderShortcutReturnsToTheSourceAndKeepsItsAddress() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
