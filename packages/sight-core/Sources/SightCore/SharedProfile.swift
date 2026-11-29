@@ -75,20 +75,24 @@ public struct SharedProfile: Equatable, Sendable {
   /// Reads and validates a shared document before the platform host uses any record.
   public static func decode(_ data: Data) throws -> Self {
     let file = try SharedFolderFile.decode(File.self, from: data)
-    let profile = Self(file: file)
-    try profile.validate()
-    return profile
+    return try Self(
+      id: file.id, name: file.name, spaces: file.spaces,
+      bookmarks: file.bookmarks, readingList: file.readingList)
   }
 
-  private init(file: File) {
-    id = file.id
-    name = file.name
-    spaces = file.spaces
-    bookmarks = file.bookmarks
-    readingList = file.readingList
+  init(
+    id: UUID?, name: String, spaces: [Space], bookmarks: [BrowsingLibrary.Page],
+    readingList: [BrowsingLibrary.Page]
+  ) throws {
+    self.id = id
+    self.name = name
+    self.spaces = spaces
+    self.bookmarks = bookmarks
+    self.readingList = readingList
+    try validate()
   }
 
-  private func validate() throws {
+  func validate() throws {
     guard BrowserSession.cleanName(name) == name, !spaces.isEmpty,
       Set(spaces.map(\.id)).count == spaces.count, BrowsingLibrary.valid(bookmarks),
       BrowsingLibrary.valid(readingList)
