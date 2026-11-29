@@ -10,6 +10,12 @@ Command-click a web link to open it in the current Space and continue reading th
 
 Use **⌘1–8** to select a tab by position in the current Space. **⌘9** selects the last tab, including when more than nine are open. These commands are also under **Browser → Select Tab by Number**. In horizontal layout, count from the left. In either vertical layout, follow the rail from top to bottom, including pin tiles and tabs inside expanded groups. Collapsed groups, group headings and bookmarks do not take a number. Zen uses the same order with the rail hidden. [Orbit’s sidebar order](https://github.com/emilnator/orbit/blob/8dec3ea3f90287b77f262d2fe5a9bbd2c6bb7658/app/src/browser/folders.rs#L505-L515)
 
+## Returning to recent tabs
+
+Tap **Control-Tab** to return to the last tab used in this Space. Tap it again to switch back. Hold Control to see the chooser, then use Tab or Shift-Tab to move forward or backward. Release Control to open the highlighted tab or press Escape to keep reading the current one. **Browser → Switch to Last Used Tab** performs a single switch.
+
+The chooser uses titles already in memory. Previously visited tabs come first, followed by other open tabs in the Space. A pin received from another device joins the list after you open it here. From a regular tab, private entries appear as “Private Tab.” Recency stays on this Mac for the life of the app. [Search’s held-key gesture](https://github.com/driceroland/Search/blob/10ed7b29db4b90f60fd9abf31355b073d2d5bec4/Sources/Search/TabSwitcher.swift) · [Orbit’s previous-tab command](https://github.com/emilnator/orbit/blob/8dec3ea3f90287b77f262d2fe5a9bbd2c6bb7658/app/src/browser.rs#L5010-L5020)
+
 ## Links from other Mac apps
 
 Sight accepts HTTP and HTTPS links from macOS. Use **Sight → Make Sight the Default Browser…** to ask the system to send web links to this copy of Sight. The command checks both scheme handlers after the request. A first launch otherwise uses the usual startup workspace. A running window opens links in its selected Space and profile. Selecting a private tab also makes incoming links private.

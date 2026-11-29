@@ -189,6 +189,15 @@ case "address":
   key(0, .maskCommand)
   key(0, text: value)
   key(36)
+case "page-key": key(6, text: "z")
+case "recent-forward": key(48, .maskControl)
+case "recent-release":
+  guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 59, keyDown: false) else { exit(4) }
+  event.type = .flagsChanged
+  event.flags = []
+  event.postToPid(pid)
+case "address-is":
+  guard let address = find("address"), attr(address, "AXValue") as? String == value else { exit(4) }
 case "zoom-in": key(24, .maskCommand)
 case "zoom-out": key(27, .maskCommand)
 case "actual-size": key(29, .maskCommand)

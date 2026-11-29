@@ -34,13 +34,18 @@ struct AddressSuggestionKeys: View {
 
 /// Give the owning browser window first refusal before a WebKit page or field editor consumes a key.
 struct WindowKeyMonitor: NSViewRepresentable {
+  var onControlRelease: (() -> Void)? = nil
   let consume: (NSEvent, NSWindow) -> Bool
 
   func makeNSView(context: Context) -> Observer { Observer() }
-  func updateNSView(_ view: Observer, context: Context) { view.consume = consume }
+  func updateNSView(_ view: Observer, context: Context) {
+    view.consume = consume
+    view.onControlRelease = onControlRelease
+  }
 
   final class Observer: NSView {
     var consume: ((NSEvent, NSWindow) -> Bool)?
+    var onControlRelease: (() -> Void)?
     private var monitor: Any?
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -48,10 +53,17 @@ struct WindowKeyMonitor: NSViewRepresentable {
       if let monitor { NSEvent.removeMonitor(monitor) }
       monitor = nil
       guard let newWindow else { return }
-      monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+      monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) {
         [weak self, weak newWindow] event in
-        guard let newWindow, event.window === newWindow, newWindow.isKeyWindow,
+        guard let newWindow, newWindow.isKeyWindow,
           newWindow.attachedSheet == nil else { return event }
+        if event.type == .flagsChanged {
+          if !event.modifierFlags.contains(.control), event.keyCode == 59 || event.keyCode == 62 {
+            self?.onControlRelease?()
+          }
+          return event
+        }
+        guard event.window === newWindow else { return event }
         return self?.consume?(event, newWindow) == true ? nil : event
       }
     }
