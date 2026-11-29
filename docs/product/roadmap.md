@@ -31,6 +31,20 @@ As of November 29, 2026, the WebKit shell supports the three tab layouts, page-o
 
 GitHub declined to start both hosted Browser CI jobs for the November 29 checkpoint, citing billing or the account spending limit. The local macOS and Linux runs are recorded separately. [Hosted CI recovery and acceptance criteria](https://github.com/Shreyasdbz/sight-browser/issues/195)
 
+### Daily workflow priorities
+
+Use Arc for interaction, motion and copy, Search for lightweight WebKit workflows, and Orbit for vertical browsing and shortcuts. Search and Orbit’s features below are drawn from their published source and documentation. Use the existing [native quality checks](../engineering/quality.md) to verify Sight’s implementation.
+
+| Order | Workflow | First acceptance check |
+| --- | --- | --- |
+| 1 | Full Vertical and Zen | Finish [the page inset](https://github.com/Shreyasdbz/sight-browser/issues/197). Fix the existing Zen overlap before tuning rail materials and group motion. |
+| 2 | Peek | Open a linked page temporarily, dismiss with Escape, or open it as a normal tab. The original page keeps its scroll position and form contents, and receives focus again on dismissal. Cover keyboard access and profile/private isolation. [Orbit](https://github.com/emilnator/orbit/blob/77cabd65fe6d3577389350f7aff5e4d75633a937/README.md#what-it-does) |
+| 3 | Reader | Review a local article fixture for readable text at narrow widths and preserved page position when exiting Reader. [Search](https://github.com/driceroland/Search/blob/1092824b57e18382776b3ab73504f9b5c87d4156/README.md#what-it-does) |
+| 4 | Video | Qualify the existing Float Video action before testing automatic float for a site where the user has already used the command. Moving between tabs must leave calls and other media alone. [Orbit](https://github.com/emilnator/orbit/blob/77cabd65fe6d3577389350f7aff5e4d75633a937/README.md#what-it-does) |
+| 5 | External links by Space | Start with opt-in exact-host rules for links received from another app. Verify cold launch, an already open window, and safe fallback after a Space is deleted. Keep routing within the chosen profile. [Orbit’s route test](https://github.com/emilnator/orbit/blob/77cabd65fe6d3577389350f7aff5e4d75633a937/scripts/smoke_test.py#L1756) |
+
+Portable core qualification and release preparation can proceed alongside design research. The [Windows smoke test](../research/platform.md#windows-core-qualification), [signed desktop release](../engineering/release.md#desktop), and [Railway site](../engineering/release.md#railway) each have their own evidence.
+
 ## GitHub Project: Feature 1
 
 Epic: [**Navigate and recover a local desktop session (#3)**](https://github.com/Shreyasdbz/sight-browser/issues/3). Scenario: on an offline-capable Mac, open local fixtures in a couple of tabs, work keyboard-first, close one, quit or crash, and return with order, selected tab and retained work intact. Dependencies: Foundation CI and WebKit minimum OS gate; no extensions, sync, AI, profile UI or mobile UI implementation.
@@ -103,7 +117,9 @@ The WebKit shell defaults to mixed layout, with a tab rail and a visible address
 
 Use the director’s reference for the proportions and hierarchy of the full-vertical layout. The page fills an inset rounded surface beside a quiet neutral rail. A compact navigation row sits at the top, followed by the address field and new-tab button. Show the current Space’s root pins as favicon tiles, ordinary tabs as single-line rows, and pin groups as collapsible, subtly tinted lists. Anchor the Space switcher and library/settings controls at the foot. Keep the selected row legible in light, dark and increased-contrast appearances. At narrow widths, preserve the committed origin, keyboard access and room for the page. With full-vertical auto-hide enabled, the page extends to every window edge. Native traffic lights overlay its upper-left corner. The hidden rail, its origin field and its controls return on reveal. [Zen mode](https://github.com/Shreyasdbz/sight-browser/issues/113). Horizontal and mixed layouts remain selectable. [Rail implementation and visual checks](https://github.com/Shreyasdbz/sight-browser/issues/108)
 
-The next Full Vertical pass brings the page's top edge up to match its other insets and aligns navigation with the top of the rail. In the checked-in screenshots scaled to 1280 pixels wide, Sight's page starts 57 pixels from the top and the reference starts 6 pixels from the top. Verify window dragging, traffic lights, page hit testing near the top edge, and live form and focus retention when switching layouts. Once the geometry holds, tune the frost, selection contrast and group disclosure motion. [Sight visual baseline](../engineering/full-vertical-macos.jpg)
+The [Full Vertical inset change](https://github.com/Shreyasdbz/sight-browser/pull/198) brings the page up to the top of the window and aligns navigation with the top of the rail. The matched native comparison measures 58 points above the old page and 6 above the new one. Keep the keyboard, pointer, focus and width checks from that comparison for later rail polish. [Sight visual baseline](../engineering/full-vertical-macos.jpg)
+
+At the 640-point minimum, the page-only Zen traffic lights overlap the top-left edge fixture's button and can minimize the window when the user clicks the upper part of that button. This reproduced before and after the Full Vertical inset change. For the Zen follow-up, test clicks across the whole button, preserve access to all three window controls, and check that keyboard reveal shows the committed origin and Escape returns focus to the page. Capture matched light and dark views and check Reduce Motion before tuning the rail material. [Observed in the Full Vertical comparison](https://github.com/Shreyasdbz/sight-browser/pull/198)
 
 ## Search browsing workflows
 
