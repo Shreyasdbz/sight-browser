@@ -201,16 +201,16 @@ private struct BrowserCommands: Commands {
     return .general
   }
 
-  private func chooseMarkdown() {
+  private func chooseDocument() {
     guard let window = NSApp.keyWindow, window.attachedSheet == nil, window.sheetParent == nil else { return }
     let panel = NSOpenPanel()
-    panel.title = "Open Markdown"
-    panel.allowedContentTypes = [UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText)]
+    panel.title = "Open File"
+    panel.allowedContentTypes = [.webArchive, UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText)]
     panel.allowsMultipleSelection = false
     panel.canChooseDirectories = false
     panel.beginSheetModal(for: window) { result in
       guard result == .OK, let url = panel.url else { return }
-      browser.openMarkdownFile(url)
+      browser.openDocumentOrLink(url)
     }
   }
 
@@ -295,7 +295,7 @@ private struct BrowserCommands: Commands {
       Button("New Regular Tab", action: browser.openRegularTab)
         .disabled(!browser.ready || !browser.isPrivateSelection)
       Divider()
-      Button("Open Markdown…", action: chooseMarkdown)
+      Button("Open File…", action: chooseDocument)
         .keyboardShortcut("o", modifiers: .command)
         .disabled(browserWindow != true || !browser.ready)
     }
@@ -360,7 +360,7 @@ private struct BrowserCommands: Commands {
         .disabled(browser.status.committedURL == nil || browser.isPrivateSelection || browser.savingBookmarkImport)
     }
     CommandMenu("Browser") {
-      if let id = browser.session.selectedID, let document = browser.document(for: id) {
+      if let id = browser.session.selectedID, let document = browser.document(for: id) as? LocalMarkdownDocument {
         Button("Previous Document Heading") { document.moveHeading(forward: false) }
           .keyboardShortcut(.upArrow, modifiers: [.command, .control])
           .disabled(browserWindow != true)

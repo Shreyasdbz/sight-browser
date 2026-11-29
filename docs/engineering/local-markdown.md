@@ -1,6 +1,6 @@
 # Local Markdown documents on macOS
 
-Choose **File → Open Markdown…** (Cmd+O), or use Finder’s **Open With → Sight**, to read a UTF-8 `.md` or `.markdown` file. The tab shows the filename and a local-file label. A document opened from a private tab stays private. Regular and private document tabs last for the current session. Closing the tab or switching profiles releases the document. Quitting, reopening a closed tab or restoring a workspace does not reopen a local file.
+Choose **File → Open File…** (Cmd+O), or use Finder’s **Open With → Sight**, to read a UTF-8 `.md` or `.markdown` file. The tab shows the filename and a local-file label. A document opened from a private tab stays private. Regular and private document tabs last for the current session. Closing the tab or switching profiles releases the document. Quitting, reopening a closed tab or restoring a workspace does not reopen a local file.
 
 **Browser → Next Document Heading** and **Previous Document Heading** move keyboard focus to a heading. The document also supports native scrolling, text selection, copy, Find and zoom. An activated web link opens a separate browsing tab in the same profile and privacy mode. Same-document links move to the heading in place.
 

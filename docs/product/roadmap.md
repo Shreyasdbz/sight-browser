@@ -84,7 +84,7 @@ The project director owns feature requests and can veto product direction. The d
 
 [Tracker protection (#87)](https://github.com/Shreyasdbz/sight-browser/issues/87) covers a bundled WebKit network list, per-profile controls and exact-host exceptions. Private browsing has a temporary switch shared by its tabs. A private site exception needs to pass both the destination’s first-request test and the outgoing document’s beacon test while keeping private hosts out of WebKit’s rule files. [Engineering decision and test instructions](../engineering/tracker-protection.md)
 
-[Save Page As (#91)](https://github.com/Shreyasdbz/sight-browser/issues/91) exports the focused web page and the resources WebKit captured into one local web archive. Sight's [archive viewer (#92)](https://github.com/Shreyasdbz/sight-browser/issues/92) has a separate gate for reading a saved file with the original server offline and preventing requests for missing resources.
+[Save Page As (#91)](https://github.com/Shreyasdbz/sight-browser/issues/91) exports the focused web page and the resources WebKit captured into one local web archive. Sight’s [offline reader (#92)](https://github.com/Shreyasdbz/sight-browser/issues/92) opens a saved file in a session-only tab. A reachable observer verifies that missing resources stay offline. The release qualification covers Finder delivery of quarantined archives. [File commands and supported content](../engineering/web-archives.md)
 
 ## Local documents
 

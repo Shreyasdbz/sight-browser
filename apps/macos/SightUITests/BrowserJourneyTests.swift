@@ -8,6 +8,35 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testOpenWebArchiveShowsTrustedOfflineIdentityAndKeepsMarkdownCommandsScoped() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("Field survey.webarchive")
+    let main: [String: Any] = [
+      "WebResourceURL": "https://survey.invalid/index.html",
+      "WebResourceMIMEType": "text/html",
+      "WebResourceTextEncodingName": "UTF-8",
+      "WebResourceData": Data("<!doctype html><h1>Archived field survey</h1>".utf8),
+    ]
+    let bytes = try PropertyListSerialization.data(fromPropertyList: ["WebMainResource": main], format: .binary, options: 0)
+    try bytes.write(to: file)
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.appendingPathComponent("profile").path
+    app.open(file)
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    let offline = app.descendants(matching: .any)["offline-archive"].firstMatch
+    XCTAssertTrue(offline.waitForExistence(timeout: 8))
+    let identity = app.staticTexts["committed-origin"]
+    XCTAssertTrue(identity.label == "Local file · Field survey.webarchive" || identity.value as? String == "Local file · Field survey.webarchive")
+    XCTAssertTrue(app.webViews.staticTexts["Archived field survey"].waitForExistence(timeout: 8))
+    app.menuBars.menuBarItems["Browser"].click()
+    XCTAssertFalse(app.menuItems["Next Document Heading"].exists)
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertEqual(try Data(contentsOf: file), bytes)
+  }
+
   func testSavePageAsOffersAPrivateFilenameOnlyAfterAPageLoads() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -46,7 +75,7 @@ final class BrowserJourneyTests: XCTestCase {
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
     app.menuBars.menuBarItems["File"].click()
-    app.menuItems["Open Markdown…"].click()
+    app.menuItems["Open File…"].click()
     app.typeKey("g", modifierFlags: [.command, .shift])
     app.typeText(document.path)
     app.typeKey(.return, modifierFlags: [])

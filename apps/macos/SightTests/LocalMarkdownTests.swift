@@ -8,7 +8,7 @@ import XCTest
 @testable import Sight
 
 @MainActor
-final class LocalMarkdownTests: XCTestCase {
+final class LocalMarkdownTests: LocalDocumentTestCase {
   func testChosenUTF8DocumentReadHonorsExactByteLimitAndOptionalBOM() throws {
     let files = try fixture()
     let url = files.documents.appendingPathComponent("Chosen.markdown")
@@ -16,13 +16,14 @@ final class LocalMarkdownTests: XCTestCase {
     var bytes = Data([0xef, 0xbb, 0xbf])
     bytes.append(Data(repeating: 65, count: limit - bytes.count))
     try bytes.write(to: url)
-    let source = try MarkdownFile.read(url)
+    let file = try XCTUnwrap(LocalDocumentFile(url))
+    guard case .markdown(let source) = try file.read() else { return XCTFail("Expected Markdown") }
     XCTAssertEqual(source.utf8.count, limit - 3)
     XCTAssertEqual(source.first, "A")
     bytes.append(65)
     try bytes.write(to: url)
-    XCTAssertThrowsError(try MarkdownFile.read(url)) { error in
-      guard case MarkdownFile.ReadError.tooLarge = error else { return XCTFail("Expected the document size limit") }
+    XCTAssertThrowsError(try file.read()) { error in
+      guard case LocalDocumentFile.ReadError.tooLarge = error else { return XCTFail("Expected the document size limit") }
     }
   }
 
@@ -83,7 +84,7 @@ final class LocalMarkdownTests: XCTestCase {
     for isPrivate in [false, true] {
       if isPrivate { browser.openPrivateTab() }
       let file = try files.write(isPrivate ? "Private-readme.md" : "Regular-readme.md", content)
-      browser.openMarkdownFile(file)
+      browser.openDocumentOrLink(file)
       let source = try XCTUnwrap(browser.session.selectedID)
       try await waitFor { browser.document(for: source)?.isReady == true }
       let document = try XCTUnwrap(browser.document(for: source))
@@ -123,7 +124,7 @@ final class LocalMarkdownTests: XCTestCase {
     let source = try files.write("Index.md", "# Index\n\n[Read nearby](Nearby%20notes.md)")
     let panel = host(browser)
     defer { panel.orderOut(nil); panel.contentView = nil; panel.close() }
-    browser.openMarkdownFile(source)
+    browser.openDocumentOrLink(source)
     let id = try XCTUnwrap(browser.session.selectedID)
     try await waitFor { browser.document(for: id)?.isReady == true }
     let view = try XCTUnwrap(browser.document(for: id)?.webView)
@@ -165,23 +166,11 @@ final class LocalMarkdownTests: XCTestCase {
     let marker = "Copyable orchard passage"
     let paragraphs = (1...90).map { "Paragraph " + String($0) + " in the reading fixture." }
     let file = try files.write("Keyboard.md", "# Local reading\n\n" + marker + "\n\n" + paragraphs.joined(separator: "\n\n"))
-    browser.openMarkdownFile(file)
+    browser.openDocumentOrLink(file)
     let id = try XCTUnwrap(browser.session.selectedID)
     try await waitFor { browser.document(for: id)?.isReady == true }
     let view = try XCTUnwrap(browser.document(for: id)?.webView)
-    try await waitFor {
-      view.window === panel && panel.isKeyWindow && (panel.firstResponder as? NSView)?.isDescendant(of: view) == true
-    }
-    let pageDown = String(UnicodeScalar(NSPageDownFunctionKey)!)
-    let event = try XCTUnwrap(NSEvent.keyEvent(
-      with: .keyDown, location: .zero, modifierFlags: [.function], timestamp: ProcessInfo.processInfo.systemUptime,
-      windowNumber: panel.windowNumber, context: nil, characters: pageDown, charactersIgnoringModifiers: pageDown,
-      isARepeat: false, keyCode: 121))
-    NSApp.postEvent(event, atStart: false)
-    try await waitFor {
-      let offset = try await view.callAsyncJavaScript("return window.scrollY", arguments: [:], in: nil, contentWorld: .defaultClient)
-      return ((offset as? NSNumber)?.intValue ?? 0) > 0
-    }
+    try await scrollWithPageDown(in: view, panel: panel)
     XCTAssertTrue(view.tryToPerform(#selector(NSText.selectAll(_:)), with: nil))
     try await waitFor {
       let selection = try await view.callAsyncJavaScript("return String(getSelection())", arguments: [:], in: nil, contentWorld: .defaultClient)
@@ -308,10 +297,10 @@ final class LocalMarkdownTests: XCTestCase {
     try await waitFor { browser.status.committedURL == web }
     let original = try XCTUnwrap(browser.session.selectedID)
     let file = try files.write("Reservations.md", "# Reserved slot\n\n" + String(repeating: "Fixture text. ", count: 5_000))
-    browser.openMarkdownFile(file)
+    browser.openDocumentOrLink(file)
     let closed = try XCTUnwrap(browser.session.selectedID)
     browser.closeTab(closed)
-    browser.openMarkdownFile(file)
+    browser.openDocumentOrLink(file)
     let kept = try XCTUnwrap(browser.session.selectedID)
     browser.selectTab(original)
     try await waitFor { browser.document(for: kept)?.isReady == true }
@@ -326,7 +315,7 @@ final class LocalMarkdownTests: XCTestCase {
     XCTAssertNil(browser.document(for: kept))
 
     let another = try files.write("Profile-local.md", "# Scoped to the profile")
-    browser.openMarkdownFile(another)
+    browser.openDocumentOrLink(another)
     let switched = try XCTUnwrap(browser.session.selectedID)
     await browser.selectProfile(nil)
     XCTAssertNil(browser.document(for: switched))
@@ -344,7 +333,7 @@ final class LocalMarkdownTests: XCTestCase {
     try Data([0xff, 0xff, 0x00]).write(to: malformed)
     let original = try XCTUnwrap(browser.session.selectedID)
     browser.addressText = "Existing draft"
-    browser.openMarkdownFile(malformed)
+    browser.openDocumentOrLink(malformed)
     let pending = try XCTUnwrap(browser.session.selectedID)
     browser.selectTab(original)
     browser.addressText = "Unsubmitted next address"
@@ -352,114 +341,16 @@ final class LocalMarkdownTests: XCTestCase {
     XCTAssertEqual(browser.session.selectedID, original)
     XCTAssertEqual(browser.addressText, "Unsubmitted next address")
     XCTAssertNil(browser.documentOpenError)
-    browser.openMarkdownFile(malformed)
+    browser.openDocumentOrLink(malformed)
     try await waitFor { browser.documentOpenError != nil }
     XCTAssertNil(browser.document(for: pending))
     XCTAssertFalse(browser.documentOpenError?.contains(malformed.path) == true)
     let valid = try files.write("Recovered.md", "# Recovered document")
-    browser.openMarkdownFile(valid)
+    browser.openDocumentOrLink(valid)
     let read = try XCTUnwrap(browser.session.selectedID)
     try await waitFor { browser.document(for: read)?.isReady == true }
     XCTAssertEqual(browser.document(for: read)?.name, valid.lastPathComponent)
     assertAbsent([malformed.lastPathComponent, valid.lastPathComponent], from: try WorkspaceArchive.encode(browser.session))
     await browser.flush()
   }
-
-  private func clickLink(to url: URL, in webView: WKWebView, panel: NSPanel) async throws {
-    panel.makeKeyAndOrderFront(nil)
-    try await waitFor { webView.window === panel && panel.isKeyWindow && webView.bounds.width > 100 }
-    let result = try await webView.callAsyncJavaScript("""
-      const a = Array.from(document.querySelectorAll("a")).find(link => link.href === target);
-      if (!a) return [];
-      a.scrollIntoView({block: "center"});
-      const r = a.getBoundingClientRect();
-      return [r.x + r.width / 2, r.y + r.height / 2];
-      """, arguments: ["target": url.absoluteString], in: nil, contentWorld: .defaultClient)
-    let coordinates = try XCTUnwrap(result as? [Double])
-    XCTAssertEqual(coordinates.count, 2)
-    guard coordinates.count == 2 else { throw FixtureError.linkMissing }
-    let local = NSPoint(x: coordinates[0], y: webView.isFlipped ? coordinates[1] : webView.bounds.height - coordinates[1])
-    let point = webView.convert(local, to: nil)
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      let event = try XCTUnwrap(NSEvent.mouseEvent(
-        with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
-        pressure: type == .leftMouseDown ? 1 : 0))
-      NSApp.postEvent(event, atStart: false)
-    }
-  }
-
-  private func host(_ browser: BrowserController) -> NSPanel {
-    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650),
-                        styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
-    panel.isReleasedWhenClosed = false
-    panel.contentView = NSHostingView(rootView: BrowserView(browser: browser))
-    panel.makeKeyAndOrderFront(nil)
-    return panel
-  }
-
-  private func assertAbsent(_ markers: [String], from bytes: Data,
-                            file: StaticString = #filePath, line: UInt = #line) {
-    let saved = String(decoding: bytes, as: UTF8.self).lowercased()
-    for marker in markers {
-      XCTAssertFalse(saved.contains(marker.lowercased()), "Local document metadata entered saved state", file: file, line: line)
-    }
-  }
-
-  private struct Fixture {
-    let session: URL
-    let documents: URL
-    let defaults: UserDefaults
-
-    func write(_ name: String, _ content: String) throws -> URL {
-      let url = documents.appendingPathComponent(name)
-      try Data(content.utf8).write(to: url)
-      return url
-    }
-  }
-
-  private func fixture() throws -> Fixture {
-    let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    let documents = base.appendingPathComponent("Chosen documents", isDirectory: true)
-    try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
-    let suite = "Sight.LocalMarkdownTests." + UUID().uuidString
-    addTeardownBlock {
-      UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
-      try FileManager.default.removeItem(at: base)
-    }
-    return Fixture(session: base.appendingPathComponent("Session", isDirectory: true), documents: documents,
-                   defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
-  }
-
-  private func namedBrowser(_ files: Fixture, enableExtensions: Bool = false) async throws -> BrowserController {
-    let browser = BrowserController(sessionDirectory: files.session, profileDefaults: files.defaults,
-                                    enableExtensions: enableExtensions)
-    await browser.start()
-    await browser.createProfile("Document fixture")
-    let profile = try XCTUnwrap(browser.profile.id)
-    addTeardownBlock {
-      for attempt in 0...20 {
-        do {
-          try await WKWebsiteDataStore.remove(forIdentifier: profile)
-          return
-        } catch {
-          if attempt == 20 { throw error }
-          try await Task.sleep(for: .milliseconds(200))
-        }
-      }
-    }
-    return browser
-  }
-
-  private func waitFor(_ predicate: () async throws -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-    let deadline = ContinuousClock.now + .seconds(10)
-    while ContinuousClock.now < deadline {
-      if try await predicate() { return }
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    XCTFail("Timed out waiting for the local document fixture", file: file, line: line)
-    throw FixtureError.timeout
-  }
-
-  private enum FixtureError: Error { case timeout, linkMissing }
 }

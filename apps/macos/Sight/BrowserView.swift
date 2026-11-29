@@ -244,7 +244,7 @@ struct BrowserView: View {
 
   var body: some View {
     focusedWindow
-      .alert("Open Markdown", isPresented: Binding(
+      .alert("Open File", isPresented: Binding(
         get: { browser.documentOpenError != nil },
         set: { if !$0 { browser.documentOpenError = nil } }
       )) {
@@ -412,6 +412,18 @@ struct BrowserView: View {
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded { activate?() })
       } else if let id, let displayed = browser.displayedView(for: id) {
+        if browser.document(for: id) is LocalWebArchiveDocument {
+          HStack(spacing: 5) {
+            Image(systemName: "archivebox").accessibilityHidden(true)
+            Text("Offline archive · Only saved content is available.")
+              .accessibilityIdentifier("offline-archive")
+          }
+            .font(.callout)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(.bar)
+          Divider()
+        }
         if browser.page(for: id)?.reader.unavailable == true {
           Text("Reader is unavailable for this page.").font(.callout)
             .accessibilityIdentifier("reader-unavailable")
@@ -1042,7 +1054,7 @@ struct BrowserView: View {
 
   private var selectedDocumentIdentity: String? {
     guard let id = browser.session.selectedID, let tab = browser.session.tab(id), tab.isLocalDocument else { return nil }
-    return "Local file · " + (tab.title ?? "Markdown")
+    return "Local file · " + (tab.title ?? "Document")
   }
 
   private var addressBinding: Binding<String> {
