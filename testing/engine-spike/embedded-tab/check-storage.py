@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import mmap
 import os
 from pathlib import Path
@@ -68,7 +69,7 @@ class Fixture:
                 self.wfile.write(f'''<!doctype html><title>Storage check</title><p>Storage check</p><script>
 {write}
 fetch("/observed/{key}", {{method:"POST", body:JSON.stringify({{
-    stored:localStorage.getItem("sample"), scriptCookie:document.cookie
+    stored:localStorage.getItem("sample"), scriptCookie:document.cookie, ratio:devicePixelRatio
 }})}});
 </script>'''.encode())
 
@@ -137,6 +138,7 @@ def visit(control, server, fixture, private=False, write=False, empty=False):
     require(data['scriptCookie'] == '', 'HttpOnly cookie became visible to the page')
     require(data['stored'] == (None if empty else stored), 'Unexpected localStorage after navigation')
     require(cookies == ({} if empty else dict([cookie])), 'Missing, altered, or cross-context persistent cookie')
+    return data['ratio']
 
 
 def private_tab(control):
@@ -177,6 +179,8 @@ def disk_check(root, fixture):
             if count:
                 regular_db = path
     require(regular == 1, 'Expected one regular encrypted cookie row')
+    require(regular_db.is_relative_to(root / 'Sight Default'),
+            'The regular workspace wrote cookies outside its dedicated profile')
     # Chromium may encode strings as either 8-bit or UTF-16. Also scan all workspace snapshots and journals.
     markers = [*fixture.private_cookie, fixture.private_storage, *fixture.private_paths, fixture.regular_cookie[1]]
     needles = [marker.encode(encoding) for marker in markers for encoding in ('ascii', 'utf-16-le')]
@@ -190,8 +194,8 @@ def disk_check(root, fixture):
 
 def check_incompatible_store(app, root, cookie_db, env, real_team):
     binding = 'SightStorageIdentity'
-    expected = (f'1\nsystem/{real_team}\nSight Safe Storage\nSight\n' if real_team else
-                '1\nmock\nSight Development Safe Storage\nSight Development\n').encode()
+    expected = (f'2\nsystem/{real_team}\nSight Safe Storage\nSight\n' if real_team else
+                '2\nmock\nSight Development Safe Storage\nSight Development\n').encode()
     require((root / binding).read_bytes() == expected, 'Unexpected Chromium storage identity')
     run = str(uuid.uuid4()).upper()
     duplicate = root.parent / ('sight-storage-' + run)
@@ -204,22 +208,22 @@ def check_incompatible_store(app, root, cookie_db, env, real_team):
         canary = duplicate / 'canary'
         canary.write_bytes(b'preserve this fixture')
         marker = duplicate / binding
-        incompatible = expected.replace(b'Sight', b'Other', 1)
-        marker.write_bytes(incompatible)
-        for has_marker in (True, False):
-            if not has_marker:
+        for binding_bytes in (expected.replace(b'Sight', b'Other', 1), b'1' + expected[1:], None):
+            if binding_bytes is None:
                 marker.unlink()
+            else:
+                marker.write_bytes(binding_bytes)
             before = set(duplicate.rglob('*'))
             result = subprocess.run([app / 'Contents/MacOS/Sight'], capture_output=True, timeout=10,
                                     env={**env, 'SIGHT_CHROMIUM_STORAGE_RUN': run})
             require(result.returncode == os.EX_CONFIG and set(duplicate.rglob('*')) == before
                     and copied.read_bytes() == data and canary.read_bytes() == b'preserve this fixture'
-                    and (not has_marker or marker.read_bytes() == incompatible),
+                    and (binding_bytes is None or marker.read_bytes() == binding_bytes),
                     'Incompatible or missing binding did not preserve the existing storage')
     finally:
         if duplicate.exists():
             shutil.rmtree(duplicate)
-    print('PASS incompatible and unmarked cookie databases preserved, launch refused', flush=True)
+    print('PASS incompatible, old-layout and unmarked cookie databases preserved, launch refused', flush=True)
 
 
 def verify(args, root, controls, fixture, server, item_helper):
@@ -248,11 +252,14 @@ def verify(args, root, controls, fixture, server, item_helper):
     install(args.app)
     check_item(44)
     with launched(installed, controls, env, args.qualify_keychain) as control:
-        visit(control, server, fixture, empty=True)
-        visit(control, server, fixture, write=True)
+        baseline = visit(control, server, fixture, empty=True)
+        control('zoom-in')
+        zoomed = visit(control, server, fixture, write=True)
+        require(zoomed > baseline, 'Regular site zoom did not increase')
         visit(control, server, fixture)  # Keep a read-only URL in the regular workspace before Quit.
         private_tab(control)
-        visit(control, server, fixture, private=True, empty=True)
+        private_scale = visit(control, server, fixture, private=True, empty=True)
+        require(math.isclose(private_scale, baseline), 'Private tab inherited regular zoom')
         visit(control, server, fixture, private=True, write=True)
         close_private(control)
     regular_db = disk_check(root, fixture)
@@ -268,13 +275,15 @@ def verify(args, root, controls, fixture, server, item_helper):
         if label != 'relaunch':
             install(bundle)
         with launched(installed, controls, env, args.qualify_keychain) as control:
-            visit(control, server, fixture)
+            regular_scale = visit(control, server, fixture)
             private_tab(control)
-            visit(control, server, fixture, private=True, empty=True)
+            private_scale = visit(control, server, fixture, private=True, empty=True)
+            require(math.isclose(regular_scale / private_scale, zoomed / baseline),
+                    f'Regular site zoom or the private default changed after {label}')
             close_private(control)
         disk_check(root, fixture)
         check_item(0)
-        print(f'PASS {label}: original HttpOnly cookie and localStorage restored; private session empty', flush=True)
+        print(f'PASS {label}: original HttpOnly cookie, localStorage and site zoom restored; private session empty', flush=True)
 
 
 def main():

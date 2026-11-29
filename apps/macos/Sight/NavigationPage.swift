@@ -1,5 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
-import AppKit
+import WebKit
+
+/// The displayed view owns zoom, including when Reader replaces a tab's original page.
+@MainActor
+protocol PageZooming {
+  func increasePageZoom()
+  func decreasePageZoom()
+  func resetPageZoom()
+}
+
+extension WKWebView: PageZooming {
+  func increasePageZoom() { pageZoom = min(3, max(0.5, pageZoom + 0.1)) }
+  func decreasePageZoom() { pageZoom = min(3, max(0.5, pageZoom - 0.1)) }
+  func resetPageZoom() { pageZoom = 1 }
+}
 
 enum NavigationChange {
   case started
@@ -36,6 +50,8 @@ extension PageDriver: NavigationPage {
 
 #if DEBUG && SIGHT_CHROMIUM_STUDY
 import SightCEF
+
+extension SightCEFPage: PageZooming {}
 
 @MainActor
 final class ChromiumPage: NavigationPage {

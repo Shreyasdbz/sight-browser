@@ -27,6 +27,10 @@ final class WebArchiveViewerTests: LocalDocumentTestCase {
     XCTAssertEqual(browser.origin, "Local document")
     XCTAssertNil(browser.selectedPage)
     let view = document.webView
+    browser.zoomTarget?.decreasePageZoom()
+    XCTAssertEqual(view.pageZoom, 0.9, accuracy: 0.001)
+    browser.zoomTarget?.resetPageZoom()
+    XCTAssertEqual(view.pageZoom, 1)
     XCTAssertFalse(view.configuration.websiteDataStore.isPersistent)
     XCTAssertFalse(view.configuration.defaultWebpagePreferences.allowsContentJavaScript)
     let displayed = try await view.callAsyncJavaScript("""

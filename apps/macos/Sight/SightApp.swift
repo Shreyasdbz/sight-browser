@@ -365,7 +365,7 @@ private struct BrowserCommands: Commands {
     CommandGroup(after: .textEditing) {
       Button("Find in Page", action: browser.requestFind)
         .keyboardShortcut("f", modifiers: .command)
-        .disabled(!browser.canFindAndZoom)
+        .disabled(!browser.canFind)
     }
     CommandGroup(after: .toolbar) {
       Picker("Browser Layout", selection: Binding(
@@ -480,15 +480,15 @@ private struct BrowserCommands: Commands {
       Button(browser.selectedPage?.reader.view == nil ? "Show Reader" : "Hide Reader", action: browser.toggleReader)
         .keyboardShortcut("r", modifiers: [.command, .shift])
         .disabled(!browser.canToggleReader)
-      Button("Zoom In") { browser.zoom(by: 0.1) }
+      Button("Zoom In") { browser.zoomTarget?.increasePageZoom() }
         .keyboardShortcut("=", modifiers: .command)
-        .disabled(!browser.canFindAndZoom)
-      Button("Zoom Out") { browser.zoom(by: -0.1) }
+        .disabled(browser.zoomTarget == nil)
+      Button("Zoom Out") { browser.zoomTarget?.decreasePageZoom() }
         .keyboardShortcut("-", modifiers: .command)
-        .disabled(!browser.canFindAndZoom)
-      Button("Actual Size", action: browser.resetZoom)
+        .disabled(browser.zoomTarget == nil)
+      Button("Actual Size") { browser.zoomTarget?.resetPageZoom() }
         .keyboardShortcut("0", modifiers: .command)
-        .disabled(!browser.canFindAndZoom)
+        .disabled(browser.zoomTarget == nil)
       Button("Revoke Camera and Microphone Access", action: browser.revokePagePermissions)
         .disabled(browser.selectedPage == nil || browser.status.committedURL == nil)
     }

@@ -110,6 +110,9 @@ final class LocalMarkdownTests: LocalDocumentTestCase {
       }
       browser.selectTab(source)
       XCTAssertTrue(browser.document(for: source) === document)
+      browser.zoomTarget?.increasePageZoom()
+      XCTAssertEqual(document.webView.pageZoom, 1.1, accuracy: 0.001)
+      XCTAssertEqual(webView.pageZoom, 1)
       XCTAssertEqual(browser.isPrivateSelection, isPrivate)
     }
     XCTAssertEqual(browser.library.history.map(\.url), [destination])

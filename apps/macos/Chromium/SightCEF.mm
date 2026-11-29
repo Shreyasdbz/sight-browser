@@ -303,6 +303,9 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
 - (void)goBack { if (self.canGoBack) _browser->GoBack(); }
 - (void)goForward { if (self.canGoForward) _browser->GoForward(); }
 - (void)reloadPage { if (_browser) _browser->Reload(); }
+- (void)increasePageZoom { if (_browser) _browser->GetHost()->Zoom(CEF_ZOOM_COMMAND_IN); }
+- (void)decreasePageZoom { if (_browser) _browser->GetHost()->Zoom(CEF_ZOOM_COMMAND_OUT); }
+- (void)resetPageZoom { if (_browser) _browser->GetHost()->Zoom(CEF_ZOOM_COMMAND_RESET); }
 - (void)stop {
   _pending = nil;
   if (_browser) _browser->StopLoad();
