@@ -126,6 +126,34 @@ final class BrowserWindows {
     return result
   }
 
+  private(set) var draggedTab: SidebarRowPayload?
+
+  func beginDragging(_ item: SidebarRowPayload, from source: BrowserController) {
+    guard controllers[item.window] === source, eligibleDragSource(item) != nil else { return }
+    draggedTab = item
+  }
+
+  func endDragging(_ item: SidebarRowPayload) {
+    if draggedTab == item { draggedTab = nil }
+  }
+
+  func dragSource(_ item: SidebarRowPayload, droppingInto target: BrowserController? = nil) -> BrowserController? {
+    guard item == draggedTab, let source = eligibleDragSource(item) else { return nil }
+    if let target {
+      guard target !== source, target.profile.id == item.profile, target.acceptsWindowTransfer,
+        device.windows.contains(target) else { return nil }
+    }
+    return source
+  }
+
+  private func eligibleDragSource(_ item: SidebarRowPayload) -> BrowserController? {
+    guard !quitting, let source = controllers[item.window], source.acceptsWindowTransfer,
+      item.profile == source.profile.id, item.space == source.session.selectedSpaceID, item.siblings == .tabs,
+      case .tab(let id) = item.row, source.session.tabs.contains(where: { $0.id == id && $0.canMoveToAnotherWindow })
+    else { return nil }
+    return source
+  }
+
   struct TabDestination: Identifiable {
     let id: UUID
     let label: String
@@ -169,6 +197,7 @@ final class BrowserWindows {
   /// Preserve the last window on ordinary close for the next launch. Quit preserves every window.
   func close(_ id: UUID) {
     guard !quitting, let browser = controllers.removeValue(forKey: id) else { return }
+    if draggedTab?.window == id { draggedTab = nil }
     browser.didRestoreProfile = nil
     device.windows.remove(browser)
     if device.lastKeyBrowser === browser { device.lastKeyBrowser = nil }
