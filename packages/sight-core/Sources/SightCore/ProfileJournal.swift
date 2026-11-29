@@ -60,12 +60,23 @@ public struct ProfileJournal: Equatable, Sendable {
 
   /// Stamps changes against the last resolved local view. Fallback placement of orphans
   /// and cycle repairs do not become new edits when an unrelated bookmark changes.
-  public mutating func record(_ edited: SharedProfile, writer: UUID) throws {
-    guard profileID == edited.id else { throw SessionStoreError.corruptSnapshot }
+  /// Pass the last observed device snapshot when an earlier receive might have been interrupted
+  /// between the local session and library writes. An unobserved remote item is never a deletion.
+  public mutating func record(
+    _ edited: SharedProfile, since observed: SharedProfile? = nil,
+    writer: UUID
+  ) throws {
+    guard profileID == edited.id, observed.map({ $0.id == profileID }) ?? true else {
+      throw SessionStoreError.corruptSnapshot
+    }
     try edited.validate()
+    try observed?.validate()
     let before = ProfileRecord.values(of: try resolved())
+    let previous = observed.map(ProfileRecord.values) ?? before
     let after = ProfileRecord.values(of: edited)
-    var changes = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }
+    var changes = Set(previous.keys).union(after.keys).filter {
+      previous[$0] != after[$0] && before[$0] != after[$0]
+    }
     // An all-deleted catalog displays a recovery Space. If the user adds another Space
     // while keeping it, its identity must survive the transition back to a nonempty catalog.
     if changes.contains(.spaces) {

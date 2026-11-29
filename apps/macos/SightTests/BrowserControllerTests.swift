@@ -1710,32 +1710,127 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testInterruptedWorkspaceReceiveKeepsUnappliedRecordsAndLocalEditsAfterRestart() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let files = FileManager.default
+    let root = directory.appendingPathComponent("Shared")
+    try files.createDirectory(at: root, withIntermediateDirectories: true)
+    let stateB = directory.appendingPathComponent("Device B")
+    let sender = try SharedProfileFolder(root: root, stateDirectory: directory.appendingPathComponent("Device A"))
+    let receiver = try SharedProfileFolder(root: root, stateDirectory: stateB)
+    let device = directory.appendingPathComponent("Browser")
+    let saved = URL(string: "https://saved.example/")!
+    let local = URL(string: "https://local.example/")!
+    var original = BrowserSession()
+    original.createSpace("Remote Space")
+    var library = BrowsingLibrary()
+    library.bookmark(saved, title: "Remote bookmark", isPrivate: false)
+    let source = SharedProfile(id: nil, name: "Default", session: original, library: library)
+    _ = try await sender.prepare(source)
+    let initial = SharedProfile(id: nil, name: "Default", session: BrowserSession(), library: BrowsingLibrary())
+    let received = try await receiver.prepare(initial)
+    XCTAssertEqual(received, source)
+    let staleReceipt = try await receiver.acknowledge(initial)
+    XCTAssertFalse(staleReceipt)
+    // Simulate termination after saving the library but before writing the session or receipt.
+    library.bookmark(local, title: "Local edit", isPrivate: false)
+    try await BrowsingLibraryStore(directory: device).save(library)
+    let restarted = BrowserController(sessionDirectory: device)
+    await restarted.start()
+    let fresh = try SharedProfileFolder(root: root, stateDirectory: stateB)
+    let applied = try await restarted.synchronizeProfile(with: fresh)
+    XCTAssertTrue(applied)
+    XCTAssertEqual(restarted.session.spaces.map(\.name), ["Personal", "Remote Space"])
+    XCTAssertEqual(restarted.library.bookmarks.map(\.url), [local, saved])
+    let writer = try DeviceProfileCheckpoint.writer(in: stateB)
+    let own = root.appendingPathComponent("sight-profile-default-" + writer.uuidString + ".json")
+    let bytes = try Data(contentsOf: own)
+    let corrupt = Data("corrupt checkpoint".utf8)
+    let file = stateB.appendingPathComponent("default.json")
+    try corrupt.write(to: file)
+    do {
+      _ = try await restarted.synchronizeProfile(with: fresh)
+      XCTFail("An unreadable checkpoint must protect both files")
+    } catch {}
+    XCTAssertEqual(try Data(contentsOf: file), corrupt)
+    XCTAssertEqual(try Data(contentsOf: own), bytes)
+    XCTAssertThrowsError(try SharedProfileFolder(root: root, stateDirectory: root.appendingPathComponent("State")))
+    XCTAssertThrowsError(try SharedProfileFolder(root: stateB, stateDirectory: directory))
+  }
+
+  @MainActor
+  func testImmediateUndoOfReceivedRenameSurvivesTheReceiptAndRestart() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let root = directory.appendingPathComponent("Shared")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let a = try SharedProfileFolder(root: root, stateDirectory: directory.appendingPathComponent("A"))
+    let state = directory.appendingPathComponent("B")
+    let b = try SharedProfileFolder(root: root, stateDirectory: state)
+    var source = BrowserSession()
+    source.renameSpace(source.selectedSpaceID, to: "Remote rename")
+    _ = try await a.prepare(SharedProfile(id: nil, name: "Default", session: source, library: BrowsingLibrary()))
+    let device = directory.appendingPathComponent("Browser")
+    let store = SessionStore(directory: device)
+    let permits = AsyncStream<Void>.makeStream()
+    defer { permits.continuation.finish() }
+    let started = expectation(description: "Received rename reached the local session writer")
+    let browser = BrowserController(store: store, sessionDirectory: device) { snapshot in
+      if snapshot.selectedSpace.name == "Remote rename" {
+        started.fulfill()
+        var iterator = permits.stream.makeAsyncIterator()
+        _ = await iterator.next()
+      }
+      try await store.save(snapshot)
+    }
+    await browser.start()
+    let sync = Task { try await browser.synchronizeProfile(with: b) }
+    await fulfillment(of: [started], timeout: 5)
+    browser.renameSpace(source.selectedSpaceID, to: "Personal")
+    permits.continuation.yield(())
+    let received = try await sync.value
+    XCTAssertTrue(received)
+    await browser.flush()
+    let restarted = BrowserController(sessionDirectory: device)
+    await restarted.start()
+    let fresh = try SharedProfileFolder(root: root, stateDirectory: state)
+    let done = try await restarted.synchronizeProfile(with: fresh)
+    XCTAssertTrue(done)
+    XCTAssertEqual(restarted.session.selectedSpace.name, "Personal")
+    let remote = try await a.prepare(SharedProfile(id: nil, name: "Default", session: source, library: BrowsingLibrary()))
+    XCTAssertEqual(remote.spaces[0].name, "Personal")
+  }
+
+  @MainActor
   func testFolderSyncSurvivesOfflineEditsRestartsAndConflictCopies() async throws {
     let files = FileManager.default
     let directory = temporaryDirectory()
     defer { try? files.removeItem(at: directory) }
     let root = directory.appendingPathComponent("Shared", isDirectory: true)
     try files.createDirectory(at: root, withIntermediateDirectories: true)
-    let idA = UUID()
-    let idB = UUID()
-    let a = SharedProfileFolder(root: root, writer: idA)
-    let b = SharedProfileFolder(root: root, writer: idB)
     let localA = directory.appendingPathComponent("Device A")
     let localB = directory.appendingPathComponent("Device B")
+    let stateA = localA.appendingPathComponent("Sync")
+    let stateB = localB.appendingPathComponent("Sync")
+    let a = try SharedProfileFolder(root: root, stateDirectory: stateA)
+    let b = try SharedProfileFolder(root: root, stateDirectory: stateB)
     let first = BrowserController(sessionDirectory: localA)
     let second = BrowserController(sessionDirectory: localB)
     await first.start()
     await second.start()
     let firstLocal = try XCTUnwrap(first.session.selectedID)
     let secondLocal = try XCTUnwrap(second.session.selectedID)
-    func capture(_ browser: BrowserController) -> SharedProfile {
-      SharedProfile(id: browser.profile.id, name: browser.profile.name, session: browser.session, library: browser.library)
+    func synchronize(_ host: BrowserController, _ folder: SharedProfileFolder) async throws {
+      let acknowledged = try await host.synchronizeProfile(with: folder)
+      XCTAssertTrue(acknowledged)
     }
     first.createSpace("Research")
     let space = first.session.selectedSpaceID
-    let initial = try await a.exchange(capture(first), since: nil)
-    let baseB = try await b.exchange(capture(second), since: nil)
-    XCTAssertTrue(try second.applySharedProfile(baseB.resolved()))
+    try await synchronize(first, a)
+    try await synchronize(second, b)
+    let idA = try DeviceProfileCheckpoint.writer(in: stateA)
+    let idB = try DeviceProfileCheckpoint.writer(in: stateB)
     let liveA = root.appendingPathComponent("sight-profile-default-" + idA.uuidString + ".json")
     let conflict = liveA.deletingPathExtension().appendingPathExtension("conflicted copy.json")
     try files.copyItem(at: liveA, to: conflict)
@@ -1745,7 +1840,7 @@ final class BrowserControllerTests: XCTestCase {
     let away = directory.appendingPathComponent("Unavailable")
     try files.moveItem(at: root, to: away)
     do {
-      _ = try await b.exchange(capture(second), since: baseB)
+      _ = try await second.synchronizeProfile(with: b)
       XCTFail("A missing workspace must surface an error")
     } catch {}
     XCTAssertFalse(files.fileExists(atPath: root.path))
@@ -1754,12 +1849,10 @@ final class BrowserControllerTests: XCTestCase {
     await restarted.start()
     XCTAssertEqual(restarted.session.selectedSpaceID, reading)
     try files.moveItem(at: away, to: root)
-    let offlineA = try await a.exchange(capture(first), since: initial)
-    let afterB = try await b.exchange(capture(restarted), since: baseB)
-    XCTAssertTrue(try restarted.applySharedProfile(afterB.resolved()))
-    let afterA = try await a.exchange(capture(first), since: offlineA)
-    XCTAssertTrue(try first.applySharedProfile(afterA.resolved()))
-    XCTAssertEqual(try afterA.resolved(), try afterB.resolved())
+    let freshFolder = try SharedProfileFolder(root: root, stateDirectory: stateB)
+    try await synchronize(first, a)
+    try await synchronize(restarted, freshFolder)
+    try await synchronize(first, a)
     XCTAssertEqual(first.session.spaces.map(\.name), ["Personal", "Projects", "Reading"])
     XCTAssertEqual(first.session.selectedSpaceID, space)
     XCTAssertEqual(restarted.session.selectedSpaceID, reading)
@@ -1767,7 +1860,7 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertNil(restarted.session.tab(firstLocal))
     XCTAssertEqual(try files.contentsOfDirectory(atPath: root.path).count, 3)
     let date = try liveA.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-    _ = try await a.exchange(capture(first), since: afterA)
+    _ = try await first.synchronizeProfile(with: a)
     XCTAssertEqual(try liveA.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, date)
     let before = try Data(contentsOf: liveA)
     for bad in ["invalid", "symlink", "placeholder"] {
@@ -1780,7 +1873,7 @@ final class BrowserControllerTests: XCTestCase {
         try Data("invalid".utf8).write(to: peer)
       }
       do {
-        _ = try await a.exchange(capture(first), since: afterA)
+        _ = try await first.synchronizeProfile(with: a)
         XCTFail("An incomplete or unreadable peer must preserve the existing writer file")
       } catch {}
       XCTAssertEqual(try Data(contentsOf: liveA), before)

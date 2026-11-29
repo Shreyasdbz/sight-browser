@@ -267,7 +267,13 @@ Portable tests exercise moved and removed pins, local split membership and close
 
 Two synthetic writers starting from the same journal independently move a pin, change a bookmark and save a reading entry. Both merge orders and stale-file replay produce identical journal bytes. The tests cover a same-writer conflict copy, concurrent group cycles, a joining legacy profile, deletion of every existing Space, an explicitly restored bookmark, malformed records and a profile-scope mismatch.
 
-On a physical Mac, two Sight controllers used separate temporary session directories and exchanged writer files in one temporary folder. The test moved the folder away, restarted one controller with local edits, restored the folder with a stale conflict copy, and compared the final profiles and local selections. An unchanged exchange retained the writer file’s modification time. A malformed peer, symlink or iCloud-style placeholder preserved the previous file. This exercised local filesystem coordination. The test retained the prior journal checkpoints in its harness. Durable checkpoint recovery, automatic Settings integration and two-Mac iCloud propagation remain open in [#107](https://github.com/Shreyasdbz/sight-browser/issues/107).
+On a physical Mac, two Sight controllers used separate temporary session directories and exchanged writer files in one temporary folder. The test moved the folder away, restarted one controller with local edits, restored the folder with a stale conflict copy, and compared the final profiles and local selections. An unchanged exchange retained the writer file’s modification time. A malformed peer, symlink or iCloud-style placeholder preserved the previous file. This exercised local filesystem coordination. The controllers now keep journal checkpoints on device-local disk. Automatic Settings integration and two-Mac iCloud propagation remain open in [#107](https://github.com/Shreyasdbz/sight-browser/issues/107).
+
+### Interrupted local application
+
+The physical-Mac folder test recreates the controller and folder worker after offline edits and reads their prior state from disk. A second fixture interrupts a receive after only the library has reached disk, makes another local bookmark edit, and verifies both the previously unseen remote Space and the new local bookmark survive. A third fixture holds the session write while a user immediately undoes a received rename. After restart the undo reaches the other writer. A corrupt device checkpoint preserves both its original bytes and the last published file.
+
+The receipt is serialized with native session and library writes. It advances only after reading both stores back and verifying their portable profile matches the offer. The checkpoint remains outside the shared root. These tests qualify the Mac sync operation when invoked on a chosen temporary folder. Location discovery, root switching and automatic scheduling are separate gates.
 
 ## Full-vertical rail
 
