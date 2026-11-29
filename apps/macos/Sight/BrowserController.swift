@@ -368,10 +368,14 @@ final class BrowserController {
     SharedProfile(id: profile.id, name: profile.name, session: session, library: library)
   }
 
+  var canShareProfile: Bool {
+    ready && allowsWrites && profileLibrary.allowsWrites && !savingBookmarkImport
+  }
+
   /// Exchanges the active regular profile and acknowledges only records verified in both
   /// device-local stores. A concurrent edit or profile switch leaves the offer pending for retry.
   func synchronizeProfile(with folder: SharedProfileFolder, online: Bool = true) async throws -> Bool {
-    guard ready, allowsWrites, profileLibrary.allowsWrites, !savingBookmarkImport, !synchronizingProfile
+    guard canShareProfile, !synchronizingProfile
     else { return false }
     synchronizingProfile = true
     defer { synchronizingProfile = false }
@@ -423,8 +427,7 @@ final class BrowserController {
   /// Applies a resolved catalog for the active profile. A folder reader retries while a
   /// profile switch or bookmark import owns the local stores.
   func applySharedProfile(_ shared: SharedProfile) throws -> Bool {
-    guard ready, allowsWrites, profileLibrary.allowsWrites, !savingBookmarkImport,
-      shared.id == profile.id else { return false }
+    guard canShareProfile, shared.id == profile.id else { return false }
     var workspace = session
     var savedPages = library
     try shared.apply(to: profile.id, session: &workspace, library: &savedPages)

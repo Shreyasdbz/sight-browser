@@ -162,3 +162,44 @@ struct LocalProfileStores: Sendable {
     return try await load().shared(id: shared.id, name: shared.name) == shared
   }
 }
+
+/// Captures open profiles at folder selection. Unopened profiles contribute their saved
+/// metadata without creating a window or starting a renderer.
+struct WorkspaceJoin: Sendable {
+  private var live: [SharedProfile] = []
+  private var inactive: [(id: UUID?, name: String, stores: LocalProfileStores)] = []
+
+  @MainActor init(browser: BrowserController) {
+    let device = browser.deviceStorage
+    let windows = [browser] + device.windows.allObjects.filter { $0 !== browser }
+    for profile in browser.profiles {
+      if let window = windows.first(where: { $0.profile.id == profile.id && $0.canShareProfile }) {
+        live.append(window.currentSharedProfile)
+      } else {
+        inactive.append((profile.id, profile.name, device.stores(for: profile.id)))
+      }
+    }
+  }
+
+  func profiles(needingBaselineIn directory: URL? = nil) async throws -> [SharedProfile] {
+    func needed(_ id: UUID?) -> Bool {
+      directory.map { DeviceProfileCheckpoint.needsJoin(id, in: $0) } ?? true
+    }
+    var result = live.filter { needed($0.id) }
+    for scope in inactive where needed(scope.id) {
+      try Task.checkCancellation()
+      // A damaged inactive store must not prevent healthy profiles from joining. Its
+      // normal exchange also requires a readable session and library before publishing.
+      do {
+        let snapshot = try await scope.stores.load()
+        result.append(snapshot.shared(id: scope.id, name: scope.name))
+      } catch SessionStoreError.corruptSnapshot {
+        continue
+      } catch SessionStoreError.unsupportedVersion {
+        continue
+      }
+    }
+    try Task.checkCancellation()
+    return result
+  }
+}

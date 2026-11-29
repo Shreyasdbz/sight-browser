@@ -154,7 +154,7 @@ private struct WorkspaceSettings: View {
           panel.allowsMultipleSelection = false
           if let path = sync.path { panel.directoryURL = URL(fileURLWithPath: path, isDirectory: true) }
           panel.prompt = "Use Folder"
-          panel.message = "Merge this Mac’s saved profile with the workspace in this folder."
+          panel.message = "Merge this Mac’s saved profiles with the workspace in this folder."
           panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             Task { await sync.select(url) }
