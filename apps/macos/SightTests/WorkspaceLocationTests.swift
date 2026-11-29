@@ -629,6 +629,41 @@ final class WorkspaceLocationTests: XCTestCase {
   }
 
   @MainActor
+  func testActiveEditsKeepRetryingAnUnreadableSiblingUntilItIsImported() async throws {
+    let root = try directory()
+    let local = try directory()
+    let browser = BrowserController(sessionDirectory: local, profileDefaults: preferences())
+    await browser.start()
+    let sync = WorkspaceSync(browser: browser, locations: WorkspaceLocation(local: local, cloud: { nil }))
+    // Drive individual passes without the filesystem watcher or the periodic retry scheduling another.
+    defer { sync.stop() }
+    await sync.select(root)
+    let id = UUID()
+    let writer = UUID()
+    let item = root.appendingPathComponent("sight-profile-\(id)-\(writer).json")
+    try Data("incomplete".utf8).write(to: item)
+    await sync.exchange(force: true)
+    XCTAssertEqual(sync.status, "Some profiles couldn’t sync. Sight will retry.")
+
+    let space = browser.session.selectedSpaceID
+    browser.renameSpace(space, to: "Field notes")
+    await sync.exchange(force: false)
+    XCTAssertEqual(sync.status, "Some profiles couldn’t sync. Sight will retry.")
+    XCTAssertFalse(browser.profiles.contains { $0.id == id })
+    let localWriter = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+      .first { $0.lastPathComponent.hasPrefix("sight-profile-default-") })
+    let published = try ProfileJournal.decode(Data(contentsOf: localWriter), for: nil).resolved()
+    XCTAssertEqual(published.spaces.first { $0.id == space }?.name, "Field notes")
+
+    let peer = SharedProfile(id: id, name: "Fieldwork", session: BrowserSession(), library: BrowsingLibrary())
+    try ProfileJournal(importing: peer, writer: writer, peers: []).encode().write(to: item)
+    await sync.exchange(force: false)
+    XCTAssertTrue(browser.profiles.contains { $0.id == id && $0.name == "Fieldwork" })
+    XCTAssertEqual(sync.status, "Saved to the workspace folder.")
+    XCTAssertNil(browser.profile.id)
+  }
+
+  @MainActor
   func testSwitchDuringInactiveProviderReadPreservesNewActiveEdits() async throws {
     let root = try directory()
     let host = BrowserController(sessionDirectory: try directory(), profileDefaults: preferences())

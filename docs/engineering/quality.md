@@ -522,3 +522,9 @@ On physical Apple silicon macOS 27.2.1, two 1280 × 840 windows in the same regu
 The app-hosted regression keeps the palette open while the other window renames a tab, enters private browsing, switches profiles and closes. The portable fixture checks private, blank and local-file exclusions, live pins, saved pin placeholders, and ranking across window and bookmark matches. [Board acceptance](https://github.com/Shreyasdbz/sight-browser/issues/190)
 
 The optimized portable benchmark used 500 synthetic tabs across four windows and 90 queries on the same Mac. With 10,000 bookmarks it built the index in 19.4 ms and filtered at 2.74 ms p95. With 100,000 bookmarks it took 188.9 ms to index and 13.55 ms p95 to filter. These timings cover the search model. They exclude AppKit input and rendering. [Benchmark](../../testing/palette-search/main.swift)
+
+## Workspace recovery after an incomplete profile download or read
+
+On physical Apple silicon macOS 27.2.1, a 1280 × 840 Sight window opened a temporary workspace with an unreadable named-profile writer. Settings reported that some profiles could not sync. Toggling the bookmarks bar published the updated setting while the warning stayed visible. After replacing the unreadable contents with a valid journal, the next change published, Sight imported the named profile, and Settings reported that the workspace was saved.
+
+The app-hosted regression drives individual exchanges without a timer or filesystem notification. Before the fix, renaming the active Space cleared the warning and the next request missed the repaired profile. The test now verifies the Space rename in the writer file, recovery without another edit, and an unchanged selected profile. This run used a local folder. Signed iCloud Drive propagation between two Macs is still open. [Regression](../../apps/macos/SightTests/WorkspaceLocationTests.swift) · [Issue #192](https://github.com/Shreyasdbz/sight-browser/issues/192)

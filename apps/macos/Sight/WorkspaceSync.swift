@@ -22,6 +22,7 @@ final class WorkspaceSync {
   private var watchPath: String?
   private var pending = false
   private var force = false
+  private var needsInactiveExchange = true
   private var lastProfile: SharedProfile?
   private var join: WorkspaceJoin?
   private var joiningIndex: SharedWorkspaceIndex?
@@ -133,11 +134,14 @@ final class WorkspaceSync {
     request(force: true)
   }
 
-  private func exchange(force: Bool) async {
+  /// A forced pass must check every profile. Carry an unfinished check into the next
+  /// pass so an active-profile edit cannot clear another profile’s warning.
+  func exchange(force: Bool) async {
+    if force { needsInactiveExchange = true }
     guard browser.ready else { return }
     do {
       let index = try browser.workspaceIndex()
-      guard force || browser.currentSharedProfile != lastProfile || index != lastIndex else {
+      guard needsInactiveExchange || browser.currentSharedProfile != lastProfile || index != lastIndex else {
         return
       }
       guard
@@ -172,9 +176,10 @@ final class WorkspaceSync {
       } catch { activeError = error }
       try Task.checkCancellation()
       var otherError: Error?
-      if force, target.unavailable == nil {
+      if needsInactiveExchange, target.unavailable == nil {
         do {
           let othersSaved = try await exchangeOtherProfiles(in: target.folder)
+          needsInactiveExchange = !othersSaved
           saved = saved && othersSaved
         } catch SharedProfileFolder.FolderError.awaitingDownload {
           waitingForDownload = true
