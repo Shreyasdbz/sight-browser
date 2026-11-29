@@ -1710,6 +1710,87 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testFolderSyncSurvivesOfflineEditsRestartsAndConflictCopies() async throws {
+    let files = FileManager.default
+    let directory = temporaryDirectory()
+    defer { try? files.removeItem(at: directory) }
+    let root = directory.appendingPathComponent("Shared", isDirectory: true)
+    try files.createDirectory(at: root, withIntermediateDirectories: true)
+    let idA = UUID()
+    let idB = UUID()
+    let a = SharedProfileFolder(root: root, writer: idA)
+    let b = SharedProfileFolder(root: root, writer: idB)
+    let localA = directory.appendingPathComponent("Device A")
+    let localB = directory.appendingPathComponent("Device B")
+    let first = BrowserController(sessionDirectory: localA)
+    let second = BrowserController(sessionDirectory: localB)
+    await first.start()
+    await second.start()
+    let firstLocal = try XCTUnwrap(first.session.selectedID)
+    let secondLocal = try XCTUnwrap(second.session.selectedID)
+    func capture(_ browser: BrowserController) -> SharedProfile {
+      SharedProfile(id: browser.profile.id, name: browser.profile.name, session: browser.session, library: browser.library)
+    }
+    first.createSpace("Research")
+    let space = first.session.selectedSpaceID
+    let initial = try await a.exchange(capture(first), since: nil)
+    let baseB = try await b.exchange(capture(second), since: nil)
+    XCTAssertTrue(try second.applySharedProfile(baseB.resolved()))
+    let liveA = root.appendingPathComponent("sight-profile-default-" + idA.uuidString + ".json")
+    let conflict = liveA.deletingPathExtension().appendingPathExtension("conflicted copy.json")
+    try files.copyItem(at: liveA, to: conflict)
+    first.renameSpace(space, to: "Projects")
+    second.createSpace("Reading")
+    let reading = second.session.selectedSpaceID
+    let away = directory.appendingPathComponent("Unavailable")
+    try files.moveItem(at: root, to: away)
+    do {
+      _ = try await b.exchange(capture(second), since: baseB)
+      XCTFail("A missing workspace must surface an error")
+    } catch {}
+    XCTAssertFalse(files.fileExists(atPath: root.path))
+    await second.flush()
+    let restarted = BrowserController(sessionDirectory: localB)
+    await restarted.start()
+    XCTAssertEqual(restarted.session.selectedSpaceID, reading)
+    try files.moveItem(at: away, to: root)
+    let offlineA = try await a.exchange(capture(first), since: initial)
+    let afterB = try await b.exchange(capture(restarted), since: baseB)
+    XCTAssertTrue(try restarted.applySharedProfile(afterB.resolved()))
+    let afterA = try await a.exchange(capture(first), since: offlineA)
+    XCTAssertTrue(try first.applySharedProfile(afterA.resolved()))
+    XCTAssertEqual(try afterA.resolved(), try afterB.resolved())
+    XCTAssertEqual(first.session.spaces.map(\.name), ["Personal", "Projects", "Reading"])
+    XCTAssertEqual(first.session.selectedSpaceID, space)
+    XCTAssertEqual(restarted.session.selectedSpaceID, reading)
+    XCTAssertNil(first.session.tab(secondLocal))
+    XCTAssertNil(restarted.session.tab(firstLocal))
+    XCTAssertEqual(try files.contentsOfDirectory(atPath: root.path).count, 3)
+    let date = try liveA.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    _ = try await a.exchange(capture(first), since: afterA)
+    XCTAssertEqual(try liveA.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, date)
+    let before = try Data(contentsOf: liveA)
+    for bad in ["invalid", "symlink", "placeholder"] {
+      let name = bad == "placeholder" ? ".sight-profile-default-" + idB.uuidString + ".json.icloud" :
+        "sight-profile-default-" + UUID().uuidString + ".json"
+      let peer = root.appendingPathComponent(name)
+      if bad == "symlink" {
+        try files.createSymbolicLink(at: peer, withDestinationURL: liveA)
+      } else {
+        try Data("invalid".utf8).write(to: peer)
+      }
+      do {
+        _ = try await a.exchange(capture(first), since: afterA)
+        XCTFail("An incomplete or unreadable peer must preserve the existing writer file")
+      } catch {}
+      XCTAssertEqual(try Data(contentsOf: liveA), before)
+      try files.removeItem(at: peer)
+    }
+    await first.flush()
+    await restarted.flush()
+  }
+
+  @MainActor
   func testSharedProfileRoundTripKeepsAnUnopenedPinAndBothDevicesLocalPages() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
