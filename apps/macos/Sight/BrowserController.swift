@@ -253,6 +253,26 @@ final class BrowserController {
     Task { await page.reader.toggle(for: page) }
   }
 
+  var archivablePageURL: URL? {
+    guard ready, !status.isLoading, status.error == nil, let url = selectedPage?.settledWebURL,
+      url == status.committedURL else { return nil }
+    return url
+  }
+
+  func pageArchiveSource() -> PageArchiveSource? {
+    guard let id = session.selectedID, let page = pages[id], let url = archivablePageURL else { return nil }
+    let generation = page.documentGeneration
+    let title = (page.webView.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let name = isPrivateSelection ? "Private Page" : (title.isEmpty ? url.host ?? "Page" : title)
+    let stem = DownloadCenter.safeName(name)
+    let filename = stem.lowercased().hasSuffix(".webarchive") ? stem : stem + ".webarchive"
+    return PageArchiveSource(suggestedFilename: filename) { [weak self, weak page] in
+      guard let self, let page, ready, pages[id] === page, page.documentGeneration == generation,
+        page.settledWebURL == url, status(for: id).error == nil else { return nil }
+      return page.webView
+    }
+  }
+
   func printOperation() -> NSPrintOperation? {
     guard canPrint, let webView = selectedDisplayedView,
       let info = NSPrintInfo.shared.copy() as? NSPrintInfo
@@ -876,11 +896,13 @@ final class BrowserController {
     NSSharingServicePicker(items: [url]).show(relativeTo: anchor, of: view, preferredEdge: edge)
   }
 
+  /// Page actions present in the browser window even while the source view is playing in a panel.
+  var pageActionAnchor: NSView? {
+    floatingVideoTabID == session.selectedID ? videoSourceWindow?.contentView : selectedDisplayedView
+  }
+
   func shareSelectedPage() {
-    guard let url = shareablePageURL else { return }
-    let anchor: NSView? = floatingVideoTabID == session.selectedID
-      ? videoSourceWindow?.contentView : selectedDisplayedView
-    guard let anchor else { return }
+    guard let url = shareablePageURL, let anchor = pageActionAnchor else { return }
     dismissPalette()
     presentPageShare(url, anchor)
   }
@@ -1431,16 +1453,16 @@ extension BrowserController {
 
   func requestFloatingVideo() {
     guard canFloatVideo, let page = selectedPage else { return }
-    let generation = page.releaseGeneration
+    let generation = page.documentGeneration
     Task { @MainActor [weak self] in
-      guard let self, selectedPage === page, page.releaseGeneration == generation else { return }
+      guard let self, selectedPage === page, page.documentGeneration == generation else { return }
       await floatVideo()
     }
   }
 
   func floatVideo() async {
     guard canFloatVideo, let id = session.selectedID, let page = selectedPage else { return }
-    let generation = page.releaseGeneration
+    let generation = page.documentGeneration
     preparingVideoIn = id
     videoRequestValid = true
     floatingVideoMessage = nil
@@ -1451,7 +1473,7 @@ extension BrowserController {
     }
     let prepared = await page.prepareFloatingVideo()
     guard videoRequestValid, !Task.isCancelled, ready, id == session.selectedID,
-      pages[id] === page, page.releaseGeneration == generation else {
+      pages[id] === page, page.documentGeneration == generation else {
       page.onFloatingVideoEnded = nil
       page.endFloatingVideo()
       return
@@ -1514,7 +1536,7 @@ extension BrowserController {
       space.tabs.compactMap { tab in
         guard tab.isPrivate == panel.isPrivate else { return nil }
         let page = pages[tab.id]
-        let document = page.map { MemoryCleanup.Document(instance: $0.instanceID, generation: $0.releaseGeneration) }
+        let document = page.map { MemoryCleanup.Document(instance: $0.instanceID, generation: $0.documentGeneration) }
         let status: MemoryCleanup.Status
         if tab.id == selectedID { status = .protected("Current tab") }
         else if let page { status = releaseBlocker(for: tab.id, page: page).map { .protected($0) } ?? .available }
@@ -1540,7 +1562,7 @@ extension BrowserController {
     func current(_ page: PageDriver) -> Bool {
       ready && memoryCleanup === panel && panel.isPrivate == isPrivateSelection
         && pages[row.id] === page && row.document?.instance == page.instanceID
-        && row.document?.generation == page.releaseGeneration
+        && row.document?.generation == page.documentGeneration
     }
     guard let page = pages[row.id], current(page) else { return .protected("Tab changed") }
     if let reason = releaseBlocker(for: row.id, page: page) { return .protected(reason) }

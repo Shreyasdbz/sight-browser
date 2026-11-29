@@ -214,6 +214,29 @@ private struct BrowserCommands: Commands {
     }
   }
 
+  private func savePage() {
+    guard let source = browser.pageArchiveSource(), let window = browser.pageActionAnchor?.window,
+      window.attachedSheet == nil else { return }
+    let panel = NSSavePanel()
+    panel.title = "Save Page As"
+    panel.allowedContentTypes = [.webArchive]
+    panel.canCreateDirectories = true
+    panel.nameFieldStringValue = source.suggestedFilename
+    panel.beginSheetModal(for: window) { result in
+      guard result == .OK, let destination = panel.url else { return }
+      Task { @MainActor in
+        do {
+          try await source.save(to: destination)
+        } catch {
+          let alert = NSAlert()
+          alert.messageText = "Couldn’t Save Page"
+          alert.informativeText = (error as? PageArchiveSource.Failure ?? .couldNotSave).localizedDescription
+          _ = await alert.beginSheetModal(for: window)
+        }
+      }
+    }
+  }
+
   @ViewBuilder private var splitCommands: some View {
     let candidates = browser.session.splitCandidates
     let group = browser.session.activeSplit
@@ -277,6 +300,10 @@ private struct BrowserCommands: Commands {
         .disabled(browserWindow != true || !browser.ready)
     }
     CommandGroup(replacing: .saveItem) {
+      Button("Save Page As…", action: savePage)
+        .keyboardShortcut("s", modifiers: .command)
+        .disabled(browserWindow != true || browser.archivablePageURL == nil)
+      Divider()
       if browserWindow == false {
         Button("Close Settings") { NSApp.keyWindow?.performClose(nil) }
           .keyboardShortcut("w", modifiers: .command)

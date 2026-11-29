@@ -8,6 +8,31 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testSavePageAsOffersAPrivateFilenameOnlyAfterAPageLoads() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+    XCTAssertTrue(app.textFields["address"].waitForExistence(timeout: 8))
+    app.menuBars.menuBarItems["File"].click()
+    XCTAssertFalse(app.menuItems["Save Page As…"].isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+    app.typeKey("n", modifierFlags: [.command, .shift])
+    visit(first, in: app)
+    assertTab("Private tab: First Fixture", at: 1, in: app)
+    XCTAssertTrue(app.buttons["reload"].waitForExistence(timeout: 5))
+    app.typeKey("s", modifierFlags: .command)
+    let sheet = app.sheets.firstMatch
+    let filename = sheet.textFields.matching(NSPredicate(format: "value IN %@", ["Private Page", "Private Page.webarchive"])).firstMatch
+    XCTAssertTrue(filename.waitForExistence(timeout: 8))
+    sheet.buttons["Cancel"].click()
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+    assertTab("Private tab: First Fixture", at: 1, in: app)
+  }
+
   func testOpenMarkdownFromFileMenuAndNavigateItsHeadings() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

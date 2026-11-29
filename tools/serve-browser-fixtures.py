@@ -17,6 +17,8 @@ from time import sleep
 class Handler(SimpleHTTPRequestHandler):
     """Handle explicitly scoped redirects before falling back to static fixtures."""
 
+    retired_archives = set()
+    archive_route = re.compile(r"/archive-test/([0-9a-f]{32})/(page|theme\.css|figure\.svg|retire)")
     address_requests = set()
     history_requests = set()
     history_lock = Lock()
@@ -28,7 +30,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         """Serve a fixture or redirect to the second fixture."""
-        if match := self.tracker_route.fullmatch(self.path):
+        if match := self.archive_route.fullmatch(self.path):
+            self.archive_fixture(*match.groups())
+        elif match := self.tracker_route.fullmatch(self.path):
             self.tracker_fixture(*match.groups())
         elif self.path == "/redirect":
             self.send_response(302)
@@ -90,7 +94,14 @@ class Handler(SimpleHTTPRequestHandler):
             super().do_GET()
 
     def do_POST(self):
-        """Count the synthetic pagehide beacon without recording any payload."""
+        """Retire an archive fixture or count a synthetic tracker beacon."""
+        archive = self.archive_route.fullmatch(self.path)
+        if archive and archive[2] == "retire":
+            with self.history_lock:
+                self.retired_archives.add(archive[1])
+            self.send_response(204)
+            self.end_headers()
+            return
         match = re.fullmatch(r"/tracker-test/([0-9a-f]{32})/exit", self.path)
         if not match:
             self.send_error(404)
@@ -99,6 +110,31 @@ class Handler(SimpleHTTPRequestHandler):
             self.tracker_counts[match[1]]["exit"] += 1
         self.send_response(204)
         self.end_headers()
+
+    def archive_fixture(self, run, resource):
+        """Give each archive a unique, uncached set of resources that the test can take offline."""
+        with self.history_lock:
+            retired = run in self.retired_archives
+        if retired or resource == "retire":
+            self.send_error(410)
+            return
+        if resource == "page":
+            self.send_html(b'<!doctype html><meta charset="utf-8"><title>Archive notebook</title>'
+                           b'<link rel="stylesheet" href="theme.css"><h1>Field notes from the orchard</h1>'
+                           b'<img alt="Green figure" src="figure.svg">')
+            return
+        if resource == "theme.css":
+            body = b"h1 { color: rgb(31, 81, 47); }"
+            mime = "text/css"
+        else:
+            body = b'<svg xmlns="http://www.w3.org/2000/svg" width="37" height="19"><rect width="37" height="19" fill="green"/></svg>'
+            mime = "image/svg+xml"
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def tracker_fixture(self, run, action):
         """Count only this synthetic page's requests; each test starts a fresh random run."""
