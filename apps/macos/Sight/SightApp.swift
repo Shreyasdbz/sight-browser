@@ -382,16 +382,6 @@ private struct BrowserCommands: Commands {
     }
   }
 
-  private var addressPasteboard: NSPasteboard {
-    #if DEBUG
-      let environment = ProcessInfo.processInfo.environment
-      if environment["SIGHT_TEST_SESSION_PATH"] != nil, let name = environment["SIGHT_TEST_PASTEBOARD"] {
-        return NSPasteboard(name: NSPasteboard.Name(name))
-      }
-    #endif
-    return .general
-  }
-
   private func chooseDocument(in browser: BrowserController) {
     guard let window = NSApp.keyWindow, window.attachedSheet == nil, window.sheetParent == nil else { return }
     let panel = NSOpenPanel()
@@ -619,12 +609,12 @@ private struct BrowserCommands: Commands {
         }
           .keyboardShortcut(browser.siteUsesPaletteKey ? nil : KeyboardShortcut("k", modifiers: .command))
           .disabled(!browser.ready || browser.libraryPanel != nil)
-        Button("Copy Address") { browser.copyAddress(clean: false, to: addressPasteboard) }
+        Button("Copy Address") { browser.copyAddress(clean: false, to: BrowserController.clipboard) }
           .keyboardShortcut("c", modifiers: [.command, .shift])
           .disabled(browser.addressForCopy == nil)
-        Button("Copy Clean Link") { browser.copyAddress(clean: true, to: addressPasteboard) }
+        Button("Copy Clean Link") { browser.copyAddress(clean: true, to: BrowserController.clipboard) }
           .disabled(browser.addressForCopy == nil)
-        Button("Paste and Go") { browser.pasteAndGo(from: addressPasteboard) }
+        Button("Paste and Go") { browser.pasteAndGo(from: BrowserController.clipboard) }
           .keyboardShortcut(.return, modifiers: [.command, .option])
           .disabled(!browser.ready)
         Button("Focus Address", action: browser.focusAddress)

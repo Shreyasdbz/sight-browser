@@ -1,6 +1,10 @@
 # Quality gates
 
-Use a 1280 × 840-point browser window for standard desktop visual checks. Record the actual window and page viewport when layout affects a result. Use the 640-point minimum and a 190-point rail for dedicated narrow-width regressions. Compare like-sized captures when reviewing design changes.
+Use a 1280 × 840-point browser window for standard desktop visual checks. Record the actual window and page viewport when layout affects a result. Use the 640-point minimum and a 190-point rail for dedicated narrow-width regressions.
+
+Include a few screenshots in each PR that changes visible behavior. For an existing feature, show the same core states before and after at matching window sizes and appearances. For a new feature or surface, show its key states.
+
+For user-visible changes, compare with the previous Sight build and use Arc as the primary design reference. Use Search or Orbit when qualifying a workflow they offer. Review captures at 1× for alignment, typography, contrast and truncation. Drive the same journey with keyboard and pointer and check initial focus, visible selection, Escape and where focus lands after completion. Check Reduce Transparency and Increase Contrast for material changes and Reduce Motion for transitions. Record which comparisons ran and what needs follow-up. [Arc's macOS release notes](https://resources.arc.net/hc/en-us/articles/20498293324823-Arc-for-macOS-2024-2026-Release-Notes) · [Apple's Liquid Glass guidance](https://developer.apple.com/videos/play/wwdc2025/219/) · [NN/g's guidance on motion](https://www.nngroup.com/articles/animation-purpose-ux/)
 
 
 This policy applies as each feature lands. For each change test the nearest public behavior and add a regression reproducing any failure. Never lower a coverage floor silently.
@@ -36,6 +40,8 @@ On physical Apple silicon macOS 27.2.1, Command-click opened a background destin
 [Browser CI](../../.github/workflows/feature-ci.yml) builds SightCore, checks formatting and runs tests in Swift 6.2.3 on Linux, enforcing total and changed executable line coverage from LLVM LCOV. The Apple silicon `macos-15` job uses Xcode 16.4 to build the unsigned app and run unit and UI tests against loopback fixtures. See the [desktop test and profiling guide](feature-1-session.md) for local commands and coverage limits. Split minimum-OS and signed-entitlement verification into explicit pre-release evidence when hosted runners do not provide that environment. Use macOS sessions for interactive checks. Nightly long-run, compatibility and persona suites remain planned. Never expose deployment secrets to fork PRs or untrusted code; sign only reviewed release refs in protected jobs. Protect main with required checks and review.
 
 The macOS job checks that Xcode and SightCore pin the same packages before using the [native build wrapper](../../tools/xcodebuild-sight). On arm64 macOS 27.2.1 with Xcode 27.2, a fresh resolve with an empty package cache and `-disablePackageRepositoryCache` fetched ZIPFoundation 0.9.20, swift-asn1 1.7.5 and swift-crypto 3.15.1 at their committed revisions. A second resolve and an unsigned Debug build passed using the same checkouts with `GIT_ALLOW_PROTOCOL=file`. A synthetic credential request also verified that Git left a configured helper and askpass program unused. [Local build instructions](feature-1-session.md#macos)
+
+While [hosted runners are unavailable](https://github.com/Shreyasdbz/sight-browser/issues/195), run the applicable workflow commands locally before merging. Record the tested commit, OS and toolchain, tests and coverage, and any runner-only or release checks still open. For changes to macOS behavior, include the native build and unit and UI results from Apple silicon.
 
 ## macOS app icon
 
@@ -114,6 +120,12 @@ The [portable release benchmark](../../testing/palette-search/main.swift) measur
 On arm64 macOS 26.6.2, VoiceOver announced the focused search field. Down, Down and Up announced Add Bookmark, Add to Reading List and Add Bookmark respectively. Escape returned to the fixture’s web content. The two new XCUITest journeys compiled. Their keyboard workflows were verified independently with native input and Accessibility.
 
 Native regressions cover same-URL reload during text extraction, HTML error documents, hidden and editable text, private isolation, profile switches, action persistence, dormant tab selection metadata and Return during a result reorder or removal. Core fixtures cover ranking, Unicode and old library files without a Reading List field. Exact macOS 15.4 remains open under #16.
+
+### Inline calculation
+
+Type `2+3*4` in Cmd+K for an immediate result above any matching tabs, bookmarks and search actions. Return copies the result and returns focus to the source. An initial `=` forces local calculation for inputs such as `=24/7`. Plain dates and compact fractions continue through normal palette search. Portable fixtures cover precedence, decimal cancellation, reusing copied scientific notation, invalid inputs, and query ambiguity. The native journey checks the pasteboard, an invalid explicit expression, preservation of the committed address and selection of a matching tab.
+
+For the visual check, compare the default selected result and the secondary action at standard and minimum width in light and dark appearances. Check the result, copy label and selection at 1×, then use VoiceOver and confirm Escape returns without writing to the clipboard.
 
 ## Window layouts
 

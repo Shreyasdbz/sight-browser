@@ -1377,6 +1377,16 @@ final class BrowserController {
     presentPageShare(url, anchor)
   }
 
+  static var clipboard: NSPasteboard {
+    #if DEBUG
+      let environment = ProcessInfo.processInfo.environment
+      if environment["SIGHT_TEST_SESSION_PATH"] != nil, let name = environment["SIGHT_TEST_PASTEBOARD"] {
+        return NSPasteboard(name: NSPasteboard.Name(name))
+      }
+    #endif
+    return .general
+  }
+
   func copyAddress(clean: Bool, to board: NSPasteboard) {
     guard let url = addressForCopy else { return }
     let address = clean ? LinkCopy.clean(url) : url.absoluteString

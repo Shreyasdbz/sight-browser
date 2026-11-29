@@ -2,6 +2,10 @@
 
 Treat documented API availability, Safari behavior, and behavior inside Sight as three different things. The release matrix needs real signed arm64 builds on macOS 15.4 and the current supported macOS, not only a Safari or Playwright run.
 
+SightCore supplies the starting point for Linux and Windows. Linux already runs the SwiftPM suite. The first Windows checkpoint is `swift test --package-path packages/sight-core` on a [native Windows Swift toolchain](https://www.swift.org/install/windows/), including session recovery, file handling, archive extraction and signature fixtures.
+
+The [pinned ZIPFoundation 0.9.20 release has reported Windows build failures](https://github.com/weichsel/ZIPFoundation/issues/392). [0.9.21 adds file-backed Windows support](https://github.com/weichsel/ZIPFoundation/releases/tag/0.9.21), while `VerifiedCRX` reads the validated payload with the [in-memory initializer](https://github.com/weichsel/ZIPFoundation/blob/0.9.21/Sources/ZIPFoundation/Archive+MemoryFile.swift). Before upgrading, qualify a Windows-capable reader against the existing signed-package and archive-limit fixtures and check the Swift Crypto module wiring. Renderer, keyboard, accessibility and packaging need to be exercised in a native app on each platform.
+
 | Surface | What is known | What blocks release |
 | --- | --- | --- |
 | System WebKit | [WKWebView](https://developer.apple.com/documentation/webkit/wkwebview) provides navigation and scripting, not Safari’s complete browser UI, content policy, password manager or DevTools chrome. WebKit separates web-content, networking and UI processes ([architecture](https://docs.webkit.org/Getting%20Started/Introduction.html)). | Validate popup/redirect handling, media and permissions, renderer termination and relaunch restore on supported systems. Do not assume one tab maps to one process or choose security policy by process count. |
