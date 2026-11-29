@@ -110,7 +110,10 @@ struct BrowserView: View {
   }
 
   private var layoutContent: some View {
-    WorkspaceSplitView(
+    let numberedTabs = browser.ready && browser.palette == nil && browser.libraryPanel == nil
+      ? NumberedTabs(space: browser.session.selectedSpace, layout: browser.appearance.layout, expanded: expandedGroups)
+      : nil
+    return WorkspaceSplitView(
       hasRail: browser.appearance.layout != .horizontal,
       autoHide: browser.appearance.autoHidesRail, revealed: $railRevealed,
       keepsRailOpen: keyboardRail || browser.showsDownloads || showExtensions || browser.extensions?.needsPopupAnchor == true,
@@ -126,6 +129,7 @@ struct BrowserView: View {
           .background(Color(nsColor: .windowBackgroundColor))
       } else { browserContent }
     }
+    .focusedSceneValue(\.numberedSightTabs, numberedTabs)
     .focusedSceneValue(\.revealSightRail,
       browser.appearance.layout != .horizontal && browser.appearance.autoHidesRail
         && browser.ready && !showAddressOverlay && browser.palette == nil ? revealRail : nil)
@@ -157,6 +161,11 @@ struct BrowserView: View {
         if event.keyCode == 53, keyboardRail, railRevealed, !showAddressOverlay,
            browser.palette == nil, window.attachedSheet == nil {
           dismissRail()
+          return true
+        }
+        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+           let number = NumberedTabs.numberRow[Int(event.keyCode)], let id = numberedTabs?[number] {
+          if !event.isARepeat { browser.selectNumberedTab(id) }
           return true
         }
         guard event.charactersIgnoringModifiers?.lowercased() == "k",

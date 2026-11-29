@@ -237,6 +237,13 @@ final class BrowserJourneyTests: XCTestCase {
     let divider = app.descendants(matching: .splitter)["split-divider"]
     XCTAssertTrue(divider.waitForExistence(timeout: 5))
     assertAddress(second, in: app)
+    app.typeKey("1", modifierFlags: .command)
+    assertAddress(first, in: app)
+    app.typeKey("8", modifierFlags: .command)
+    assertAddress(first, in: app)
+    app.typeKey("9", modifierFlags: .command)
+    assertAddress(second, in: app)
+    XCTAssertTrue(divider.exists)
     let link = app.webViews.links["Second page"]
     XCTAssertTrue(link.waitForExistence(timeout: 8))
     link.click()

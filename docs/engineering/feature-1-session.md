@@ -6,6 +6,10 @@ Sight targets macOS 15.4+ on Apple silicon and restores one local window. Sessio
 
 Command-click a web link to open it in the current Space and continue reading the source page. Shift-Command-click selects the destination tab. Both inherit the source tab’s regular or private session. The experimental Chromium host can start a background page when its native view first mounts. [Search’s modified-link behavior](https://github.com/driceroland/Search/blob/10ed7b29db4b90f60fd9abf31355b073d2d5bec4/Sources/Search/Browser.swift)
 
+## Selecting tabs by number
+
+Use **⌘1–8** to select a tab by position in the current Space. **⌘9** selects the last tab, including when more than nine are open. These commands are also under **Browser → Select Tab by Number**. In horizontal layout, count from the left. In either vertical layout, follow the rail from top to bottom, including pin tiles and tabs inside expanded groups. Collapsed groups, group headings and bookmarks do not take a number. Zen uses the same order with the rail hidden. [Orbit’s sidebar order](https://github.com/emilnator/orbit/blob/8dec3ea3f90287b77f262d2fe5a9bbd2c6bb7658/app/src/browser/folders.rs#L505-L515)
+
 ## Links from other Mac apps
 
 Sight accepts HTTP and HTTPS links from macOS. Use **Sight → Make Sight the Default Browser…** to ask the system to send web links to this copy of Sight. The command checks both scheme handlers after the request. A first launch otherwise uses the usual startup workspace. A running window opens links in its selected Space and profile. Selecting a private tab also makes incoming links private.

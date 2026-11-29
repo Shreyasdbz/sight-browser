@@ -968,6 +968,12 @@ final class BrowserController {
     save()
   }
 
+  func selectNumberedTab(_ id: UUID) {
+    // A menu or key monitor may still hold the previous Space’s displayed rows.
+    guard session.tabs.contains(where: { $0.id == id }) else { return }
+    selectTab(id, focusPane: true)
+  }
+
   func stepSelection(_ delta: Int) {
     guard let index = selectedIndex else { return }
     let next = (index + delta + session.tabs.count) % session.tabs.count

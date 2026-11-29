@@ -8,6 +8,53 @@ import XCTest
 @testable import Sight
 
 final class BrowserControllerTests: XCTestCase {
+  func testNumberedTabsFollowDisplayedRowsAndSkipFoldedDescendants() throws {
+    var session = BrowserSession()
+    let url = try XCTUnwrap(URL(string: "https://example.test/note"))
+    let first = session.open(url: url)
+    let nested = session.open(url: url)
+    let root = session.open(url: url)
+    let parentPin = session.open(url: url)
+    let last = session.open(isPrivate: true)
+    let parent = try XCTUnwrap(session.createGroup("Notes"))
+    let child = try XCTUnwrap(session.createGroup("Reading", parentID: parent))
+    for id in [nested, root, parentPin] { session.pinTab(id) }
+    session.groupTab(nested, in: child)
+    session.groupTab(parentPin, in: parent)
+
+    func check(_ layout: BrowserLayout, expanded: Set<UUID>, expected: [UUID],
+               line: UInt = #line) {
+      let targets = NumberedTabs(space: session.selectedSpace, layout: layout, expanded: expanded)
+      XCTAssertEqual((1...8).compactMap { targets[$0] }, Array(expected.prefix(8)), line: line)
+      XCTAssertEqual(targets[9], expected.last, line: line)
+      XCTAssertNil(targets[0], line: line)
+    }
+    check(.horizontal, expanded: [], expected: [first, nested, root, parentPin, last])
+    check(.mixed, expanded: [parent, child], expected: [root, parentPin, nested, first, last])
+    check(.mixed, expanded: [child], expected: [root, first, last])
+    check(.vertical, expanded: [parent], expected: [root, first, last, parentPin])
+    check(.vertical, expanded: [parent, child], expected: [root, first, last, parentPin, nested])
+    let extra = (0..<10).map { _ in session.open() }
+    check(.mixed, expanded: [], expected: [root, first, last] + extra)
+  }
+
+  @MainActor
+  func testNumberedSelectionCannotSwitchBackToAPreviousSpace() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    let previousTab = try XCTUnwrap(browser.session.selectedID)
+    browser.createSpace("Reading")
+    browser.openTab()
+    let currentSpace = browser.session.selectedSpaceID
+    let currentTab = try XCTUnwrap(browser.session.selectedID)
+    browser.selectNumberedTab(previousTab)
+    XCTAssertEqual(browser.session.selectedSpaceID, currentSpace)
+    XCTAssertEqual(browser.session.selectedID, currentTab)
+    await browser.flush()
+  }
+
   @MainActor
   func testPaletteActionsPersistInOriginatingProfileAndRejectStaleChoices() async throws {
     let directory = temporaryDirectory()
