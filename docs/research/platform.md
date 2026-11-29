@@ -2,6 +2,8 @@
 
 Treat documented API availability, Safari behavior, and behavior inside Sight as three different things. The release matrix needs real signed arm64 builds on macOS 15.4 and the current supported macOS, not only a Safari or Playwright run.
 
+SightCore supplies the starting point for Linux and Windows. Linux already runs the SwiftPM suite. The first Windows checkpoint is a native SwiftPM resolve, build and test of SightCore, including session recovery, file handling, archive extraction and signature fixtures. Check the pinned ZIPFoundation package's zlib and file APIs and Swift Crypto's Windows module wiring before choosing changes. Renderer, keyboard, accessibility and packaging claims need a separate native app fixture on each platform.
+
 | Surface | What is known | What blocks release |
 | --- | --- | --- |
 | System WebKit | [WKWebView](https://developer.apple.com/documentation/webkit/wkwebview) provides navigation and scripting, not Safari’s complete browser UI, content policy, password manager or DevTools chrome. WebKit separates web-content, networking and UI processes ([architecture](https://docs.webkit.org/Getting%20Started/Introduction.html)). | Validate popup/redirect handling, media and permissions, renderer termination and relaunch restore on supported systems. Do not assume one tab maps to one process or choose security policy by process count. |

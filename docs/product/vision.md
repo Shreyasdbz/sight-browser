@@ -2,7 +2,7 @@
 
 **Sight is a quiet Mac browser that remembers your workspace without making you depend on a service.** Arc supplies durable organization, Search the minimal chrome, Dia the ability to ask about exactly what is in front of you. Ordinary browsing must feel familiar before anyone learns Spaces, agent tools or customization.
 
-Desktop is the implementation priority: macOS 15.4+ on Apple silicon only. Defer native Apple account, signing and mobile implementation until separately approved; design portable data and tests now. The later iPhone app should be developed in lockstep with desktop once started: same workspace semantics, portable data and shared acceptance fixtures. No Intel Mac, Windows or Linux product in this plan.
+The native desktop app targets macOS 15.4+ on Apple silicon. Keep new browser workflows and fixtures portable where their behavior can be shared. Linux runs the shared Swift suite today. Start Windows qualification with the same Swift suite, then measure what a native shell and engine can support on each platform. The later iPhone app should develop in lockstep with desktop once started, sharing workspace semantics, portable data and acceptance fixtures.
 
 Sight’s desktop roadmap gives people a choice of layout, keyboard shortcuts and engine. The planned default pairs vertical tabs with a horizontal address bar. Switching among the three layouts should preserve the workspace, including tab order and selection. Extensions use documented, permissioned interfaces. The [desktop roadmap](roadmap.md#desktop-layout-search-and-cleanup) records the interaction details.
 

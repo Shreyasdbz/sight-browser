@@ -75,6 +75,7 @@ final class CommandPalette {
     case match(PaletteSearch.Destination)
     case action(Action)
     case address(String)
+    case calculation(String)
   }
 
   struct Row: Identifiable {
@@ -107,6 +108,12 @@ final class CommandPalette {
   private(set) var rows: [Row] = []
   private(set) var selection = 0
   private(set) var searching = true
+  private var isExplicitCalculation: Bool { term.hasPrefix("=") }
+  private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+  var emptyMessage: LocalizedStringKey {
+    if searching { return "Searching…" }
+    return isExplicitCalculation ? "Enter a valid calculation" : "No matches"
+  }
 
   init(browser: BrowserController) {
     self.browser = browser
@@ -135,8 +142,7 @@ final class CommandPalette {
     filtering?.cancel()
     if rows.indices.contains(selection) { preferredChoice = rows[selection].id }
     index = nil
-    rows = []
-    searching = true
+    search()
     let mode = isPrivate
     let windows = otherWindows
     indexing = Task { [weak self] in
@@ -150,7 +156,7 @@ final class CommandPalette {
       }
       guard !Task.isCancelled, let self else { return }
       index = built
-      search()
+      if searching { search() }
     }
   }
 
@@ -162,20 +168,33 @@ final class CommandPalette {
 
   private func search() {
     filtering?.cancel()
+    let term = self.term
+    if let result = PaletteCalculation.result(for: term) {
+      var visible = [
+        Row(id: .calculation(result), title: result, detail: "Copy Result", symbol: "equal")
+      ]
+      if !isExplicitCalculation, let fallback = addressRow(for: term, intent: AddressIntent(text: term)) {
+        visible.append(fallback)
+      }
+      finishSearch(with: visible)
+      return
+    }
+    if isExplicitCalculation {
+      finishSearch(with: [])
+      return
+    }
     searching = true
     selection = 0
     rows = []
     guard let index else { return }
-    let input = query
     filtering = Task { [weak self] in
-      let worker = Task.detached(priority: .userInitiated) { index.matches(input) }
+      let worker = Task.detached(priority: .userInitiated) { index.matches(term) }
       let matches = await withTaskCancellationHandler {
         await worker.value
       } onCancel: {
         worker.cancel()
       }
       guard !Task.isCancelled, let self, let browser, browser.palette === self else { return }
-      let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
       var visible = matches.map { match in
         let kind: String
         let symbol: String
@@ -202,28 +221,37 @@ final class CommandPalette {
       }
       visible.append(contentsOf: actions)
       if !term.isEmpty {
-        switch AddressIntent(text: term) {
-        case .navigate:
-          visible.insert(
-            Row(id: .address(term), title: term, detail: "Go to address", symbol: "arrow.right"),
-            at: 0)
-        case .search:
-          visible.append(
-            Row(
-              id: .address(term), title: term, detail: "Search the web", symbol: "magnifyingglass"))
-        case .blocked: break
+        let intent = AddressIntent(text: term)
+        if let row = addressRow(for: term, intent: intent) {
+          if case .navigate = intent { visible.insert(row, at: 0) }
+          else { visible.append(row) }
         }
       }
-      let restored = preferredChoice.flatMap { choice in visible.firstIndex { $0.id == choice } }
-      let canActivate = preferredChoice == nil || restored != nil
-      selection = restored ?? 0
-      preferredChoice = nil
-      rows = visible
-      searching = false
-      if activateWhenReady {
-        activateWhenReady = false
-        if canActivate { accept() }
-      }
+      finishSearch(with: visible)
+    }
+  }
+
+  private func addressRow(for term: String, intent: AddressIntent) -> Row? {
+    switch intent {
+    case .navigate:
+      Row(id: .address(term), title: term, detail: "Go to address", symbol: "arrow.right")
+    case .search:
+      Row(id: .address(term), title: term, detail: "Search the web", symbol: "magnifyingglass")
+    case .blocked:
+      nil
+    }
+  }
+
+  private func finishSearch(with visible: [Row]) {
+    let restored = preferredChoice.flatMap { choice in visible.firstIndex { $0.id == choice } }
+    let canActivate = preferredChoice == nil || restored != nil
+    selection = restored ?? 0
+    preferredChoice = nil
+    rows = visible
+    searching = false
+    if activateWhenReady {
+      activateWhenReady = false
+      if canActivate { accept() }
     }
   }
 
@@ -269,6 +297,10 @@ final class CommandPalette {
     case .address(let value):
       browser.addressText = value
       browser.submitAddress()
+    case .calculation(let value):
+      let board = BrowserController.clipboard
+      board.prepareForNewContents(with: isPrivate ? .currentHostOnly : [])
+      board.setString(value, forType: .string)
     case .action(.bookmark): browser.bookmarkSelected()
     case .action(.save): browser.saveSelectedForReading()
     case .action(.readingList): browser.showLibrary(.readingList)
@@ -338,7 +370,7 @@ struct CommandPaletteView: View {
                 .accessibilityIdentifier("palette-result").id(row.id)
               }
               if palette.rows.isEmpty {
-                Text(palette.searching ? "Searching…" : "No matches").font(.callout)
+                Text(palette.emptyMessage).font(.callout)
                   .foregroundStyle(.secondary)
               }
             }

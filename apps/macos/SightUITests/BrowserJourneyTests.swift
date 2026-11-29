@@ -592,6 +592,41 @@ final class BrowserJourneyTests: XCTestCase {
     assertAddress(first, in: app)
   }
 
+  func testPaletteCopiesCalculationWithoutLeavingThePage() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let board = NSPasteboard(name: .init("SightTests-" + UUID().uuidString))
+    defer { board.releaseGlobally() }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launchEnvironment["SIGHT_TEST_PASTEBOARD"] = board.name.rawValue
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+    visit(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+
+    let query = app.textFields["palette-query"]
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    query.typeText("2+3*4")
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(query.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(board.string(forType: .string), "14")
+    assertAddress(first, in: app)
+
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    query.typeText("=1/0")
+    XCTAssertTrue(app.staticTexts["Enter a valid calculation"].waitForExistence(timeout: 5))
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(query.exists)
+    XCTAssertEqual(board.string(forType: .string), "14")
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(query.waitForNonExistence(timeout: 5))
+    assertAddress(first, in: app)
+  }
+
   func testFocusedPageReceivesCommandKOnlyWhenItsOriginIsExcluded() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

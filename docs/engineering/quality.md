@@ -2,6 +2,8 @@
 
 Use a 1280 × 840-point browser window for standard desktop visual checks. Record the actual window and page viewport when layout affects a result. Use the 640-point minimum and a 190-point rail for dedicated narrow-width regressions. Compare like-sized captures when reviewing design changes.
 
+For user-visible changes, compare the flow with the previous Sight build and with the same task in Search or Orbit when available. Review the captures at 1× for alignment, typography, contrast and truncation. Drive the same journey with keyboard and pointer and check the initial focus, visible selection, Escape, and where focus lands after completion. Check increased contrast and reduced motion when the change affects those states. Record which comparisons ran and the defects the review surfaced.
+
 
 This policy applies as each feature lands. For each change test the nearest public behavior and add a regression reproducing any failure. Never lower a coverage floor silently.
 
@@ -114,6 +116,12 @@ The [portable release benchmark](../../testing/palette-search/main.swift) measur
 On arm64 macOS 26.6.2, VoiceOver announced the focused search field. Down, Down and Up announced Add Bookmark, Add to Reading List and Add Bookmark respectively. Escape returned to the fixture’s web content. The two new XCUITest journeys compiled. Their keyboard workflows were verified independently with native input and Accessibility.
 
 Native regressions cover same-URL reload during text extraction, HTML error documents, hidden and editable text, private isolation, profile switches, action persistence, dormant tab selection metadata and Return during a result reorder or removal. Core fixtures cover ranking, Unicode and old library files without a Reading List field. Exact macOS 15.4 remains open under #16.
+
+### Inline calculation
+
+Type `2+3*4` in Cmd+K for an immediate result above the normal address or search action. Return copies the result and returns focus to the source. An initial `=` forces local calculation for inputs such as `=24/7`. Plain dates and compact fractions continue through normal palette search. Portable fixtures cover precedence, decimal cancellation, invalid inputs, and query ambiguity. The native journey checks the pasteboard, an invalid explicit expression and preservation of the committed address.
+
+For the visual check, compare the default selected result and the secondary action at standard and minimum width in light and dark appearances. Check the result, copy label and selection at 1×, then use VoiceOver and confirm Escape returns without writing to the clipboard.
 
 ## Window layouts
 
