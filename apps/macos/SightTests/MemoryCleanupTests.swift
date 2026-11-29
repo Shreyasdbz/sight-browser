@@ -8,6 +8,42 @@ import XCTest
 
 @MainActor
 final class MemoryCleanupTests: XCTestCase {
+  func testRowReviewChecksOnlyTheOriginalBackgroundDocument() async throws {
+    let browser = try await makeBrowser()
+    let url = try await navigate("index.html", in: browser)
+    let id = try XCTUnwrap(browser.session.selectedID)
+    let page = try XCTUnwrap(browser.selectedPage)
+    browser.openMemoryCleanup(forTab: id)
+    XCTAssertNil(browser.memoryCleanup)
+    browser.openRegularTab()
+    _ = try await navigate("second.html", in: browser)
+    let foreground = try XCTUnwrap(browser.session.selectedID)
+    browser.openMemoryCleanup(forTab: id)
+    let panel = try XCTUnwrap(browser.memoryCleanup)
+    await panel.reload()
+    XCTAssertEqual(panel.rows.map(\.id), [id])
+    XCTAssertEqual(panel.preview?.map(\.id), [id])
+    page.open(url)
+    try await waitFor { page.paletteText != nil && !page.webView.isLoading }
+    await panel.confirm()
+    XCTAssertNil(panel.preview)
+    assertProtected(id, in: panel)
+    XCTAssertTrue(browser.page(for: id) === page)
+    XCTAssertEqual(browser.session.selectedID, foreground)
+    browser.closeMemoryCleanup()
+
+    browser.openMemoryCleanup(forTab: id)
+    let fresh = try XCTUnwrap(browser.memoryCleanup)
+    await fresh.reload()
+    await fresh.confirm()
+    XCTAssertNil(browser.memoryCleanup)
+    XCTAssertNil(browser.page(for: id))
+    XCTAssertNotNil(browser.page(for: foreground))
+    XCTAssertFalse(browser.canReviewForSleep(try XCTUnwrap(browser.session.tab(id))))
+    XCTAssertEqual(browser.session.selectedID, foreground)
+    await browser.flush()
+  }
+
   func testCancelAndReleasePreserveTabIdentityScrollBackListAndHistory() async throws {
     let browser = try await makeBrowser()
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),

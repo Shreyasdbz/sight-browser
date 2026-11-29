@@ -41,6 +41,8 @@ Choose **Browser → Manage Tab Memory…** or search for **Manage Tab Memory** 
 
 Filter by tab or Space, select inactive tabs and choose **Review Selection…**. The review lists each tab that will reload when you next select it. Cancel keeps the selection. **Release Selected Tabs** (Cmd+Return) checks each document again. A page you selected, edited or reloaded during review stays open. Sight keeps pages with active loads, downloads, media, capture or content it cannot inspect, and leaves private pages loaded. Opening the panel leaves dormant tabs asleep.
 
+For one background tab, open its row menu and choose **Put Tab to Sleep…**. Sight checks that document and shows its title before you confirm. Cancel leaves it running. If a page contains unsaved edits, the review explains why it will stay awake. The action is available for loaded, inactive regular WebKit tabs.
+
 Releasing a tab keeps its place in the workspace. Sight holds WebKit history, zoom and the main document’s scroll position in memory for the next visit to that tab. Reloading can discard other page state. Closing the tab or switching profiles discards its snapshot. Before and current host measurements can rise or fall as Sight runs.
 
 ## Exporting a page as PDF

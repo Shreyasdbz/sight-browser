@@ -888,8 +888,8 @@ struct BrowserView: View {
           .lineLimit(1)
           .padding(.trailing, 30)
           .accessibilityIdentifier("pinned-group-\(group.id)")
-          .contextMenu { groupActions(group, in: space) }
           .modifier(rowDrag(.group(group.id), siblings: .groups(group.parentID), in: space))
+          .contextMenu { groupActions(group, in: space) }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .overlay(alignment: .topTrailing) {
@@ -941,8 +941,8 @@ struct BrowserView: View {
     .accessibilityLabel(tab.isPrivate ? "Private tab: \(title)" : (asTile ? pinTitle : title))
     .accessibilityIdentifier("tab-\(index)")
     .accessibilityAddTraits(selected ? .isSelected : [])
-    .contextMenu { tabActions(tab, in: space) }
     .modifier(rowDrag(.tab(tab.id), siblings: tab.pin.map { .pins($0.groupID) } ?? .tabs, in: space))
+    .contextMenu { tabActions(tab, in: space) }
 
     return HStack(spacing: 2) {
       select
@@ -992,6 +992,8 @@ struct BrowserView: View {
     Button("Duplicate Tab") { browser.duplicateTab(tab.id) }
       .disabled(!browser.ready || !tab.canDuplicate)
     WindowTabActions(browser: browser, tab: tab)
+    Button("Put Tab to Sleep…") { browser.openMemoryCleanup(forTab: tab.id) }
+      .disabled(!browser.canReviewForSleep(tab))
     if browser.canSplit(with: tab.id) {
       Button("Split With Selected Tab") { browser.splitWithTab(tab.id) }
     }

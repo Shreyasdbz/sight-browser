@@ -9,6 +9,41 @@ struct MemoryCleanupView: View {
   @State private var sheetHeight: CGFloat = 450
 
   var body: some View {
+    Group {
+      if let target = cleanup.target { singleTab(target) }
+      else { inventory }
+    }
+    .interactiveDismissDisabled(cleanup.isReleasing)
+    .task { await cleanup.reload() }
+  }
+
+  private func singleTab(_ target: MemoryCleanup.Row) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Put Tab to Sleep").font(.title2.bold())
+      Text(verbatim: target.title).font(.headline).lineLimit(2)
+      if cleanup.preview != nil {
+        Text("This tab will reload when you return to it. Unsaved page state may be lost.")
+      } else if !cleanup.hasLoaded {
+        ProgressView("Checking tab…").controlSize(.small)
+      } else if case .protected(let reason) = cleanup.rows.first?.status {
+        Text(verbatim: "This tab will stay open. " + reason)
+      } else {
+        Text("This tab could not be released.")
+      }
+      HStack {
+        Spacer()
+        Button(cleanup.preview == nil ? "Done" : "Cancel", action: dismiss).keyboardShortcut(.cancelAction)
+        if cleanup.preview != nil {
+          Button("Put Tab to Sleep") { Task { await cleanup.confirm() } }.keyboardShortcut(.defaultAction)
+        }
+      }
+      .disabled(cleanup.isReleasing)
+    }
+    .padding(20)
+    .frame(width: 390, alignment: .leading)
+  }
+
+  private var inventory: some View {
     VStack(alignment: .leading, spacing: 12) {
       VStack(alignment: .leading, spacing: 2) {
         Text(cleanup.preview == nil ? "Tab Memory" : "Review Tabs to Release").font(.title2.bold())
@@ -43,8 +78,6 @@ struct MemoryCleanupView: View {
         sheetHeight = min(450, max(320, parent.contentLayoutRect.height - 20))
       }
     }
-    .interactiveDismissDisabled(cleanup.isReleasing)
-    .task { await cleanup.reload() }
   }
 
   private var summary: some View {
