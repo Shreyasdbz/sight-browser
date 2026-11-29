@@ -542,6 +542,8 @@ final class BrowserController {
     closeDiskCleanup()
     closeMemoryCleanup()
     cancelRecentTabSwitch()
+    // A fresh profile's initial tab may never have triggered a session write.
+    if allowsWrites { enqueueSessionWrite() }
     ready = false
     profileGeneration += 1
     extensions?.stop()

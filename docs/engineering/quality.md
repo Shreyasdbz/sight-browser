@@ -460,3 +460,5 @@ The app-hosted tests also move an active pin to a new Space, group it, rename th
 On Apple silicon macOS 27.2.1, Cmd+Shift+D in the second 1280 × 840 qualification window changed bookmark bar visibility in both browser windows. Each kept its selected loopback page. After immediate quit and relaunch, both windows restored with the bar hidden and their original tab counts.
 
 The Mac integration test creates, renames and reorders a profile from a secondary window while the primary browses a different profile. It checks the primary window’s live profile list, the saved name and ordering in a temporary workspace folder, and the appearance restored from device preferences. When both windows select the named profile, a rename in one updates the other’s profile label and preserves its selected tab. [Multiwindow gate](https://github.com/Shreyasdbz/sight-browser/issues/169)
+
+The first run also exposed a fresh profile that recreated its initial blank tab after a round trip through the switcher. A regression switches between two untouched profiles and checks both original tab identities.

@@ -2526,6 +2526,27 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testLeavingAnUntouchedProfilePreservesItsInitialTab() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let suite = "Sight.ProfileSwitch." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await browser.start()
+    let original = try XCTUnwrap(browser.session.selectedID)
+    await browser.createProfile("Research")
+    let named = try XCTUnwrap(browser.profile.id)
+    let second = try XCTUnwrap(browser.session.selectedID)
+    await browser.selectProfile(nil)
+    XCTAssertEqual(browser.session.selectedID, original)
+    await browser.selectProfile(named)
+    XCTAssertEqual(browser.session.selectedID, second)
+    await browser.selectProfile(nil)
+    try await WKWebsiteDataStore.remove(forIdentifier: named)
+  }
+
+  @MainActor
   func testWindowsShareProfileStorageAndRestoreTheirOwnTabsAcrossProfileSwitches() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
