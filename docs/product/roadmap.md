@@ -37,7 +37,7 @@ Use Arc for interaction, motion and copy, Search for lightweight WebKit workflow
 
 | Order | Workflow | First acceptance check |
 | --- | --- | --- |
-| 1 | Full Vertical and Zen | With [the page inset](https://github.com/Shreyasdbz/sight-browser/issues/197) and [Zen click targets](https://github.com/Shreyasdbz/sight-browser/issues/200) verified, tune the rail material, selected row and group motion. |
+| 1 | Full Vertical and Zen | With [the page inset](https://github.com/Shreyasdbz/sight-browser/issues/197) and [Zen click targets](https://github.com/Shreyasdbz/sight-browser/issues/200) verified, [polish the rail material, selected row and group motion](https://github.com/Shreyasdbz/sight-browser/issues/204). |
 | 2 | Peek | Open a linked page temporarily, dismiss with Escape, or open it as a normal tab. The original page keeps its scroll position and form contents, and receives focus again on dismissal. Cover keyboard access and profile/private isolation. [Orbit](https://github.com/emilnator/orbit/blob/77cabd65fe6d3577389350f7aff5e4d75633a937/README.md#what-it-does) |
 | 3 | Reader | Review a local article fixture for readable text at narrow widths and preserved page position when exiting Reader. [Search](https://github.com/driceroland/Search/blob/1092824b57e18382776b3ab73504f9b5c87d4156/README.md#what-it-does) |
 | 4 | Video | Qualify the existing Float Video action before testing automatic float for a site where the user has already used the command. Moving between tabs must leave calls and other media alone. [Orbit](https://github.com/emilnator/orbit/blob/77cabd65fe6d3577389350f7aff5e4d75633a937/README.md#what-it-does) |
