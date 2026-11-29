@@ -514,3 +514,11 @@ The Linux core fixtures restore an ordinary name through close, archive and reop
 On physical Apple silicon macOS 27.2.1 at 1280 × 840, the WebKit and extension-disabled Chromium builds at `3a8f177` both missed the previous match on Shift+Return. A loopback page also received no test keystroke after closing Find with Escape or the Close button.
 
 With the fix, WebKit visibly moved from the second heading back to the first and wrapped to the third. Chromium reported the same ordinals. On both engines the fixture received the next keystroke after either dismissal, and opening Cmd+K from Find put keyboard focus in the palette. The Chromium viewport still stayed at its first heading. Its strict test continues to require scrolling. [Keyboard issue](https://github.com/Shreyasdbz/sight-browser/issues/188) · [Chromium scrolling issue](https://github.com/Shreyasdbz/sight-browser/issues/105)
+
+## Searching tabs across open windows
+
+On physical Apple silicon macOS 27.2.1, two 1280 × 840 windows in the same regular profile visited loopback pages. The first window backgrounded a page with an unsaved form value. In the second window, Cmd+K found it by a word in its body and identified its original window and Space. Return brought the first window forward with the form intact. Typing reached the page and Back returned to its earlier URL. The second window retained its own tab. WebKit and the extension-disabled CEF development host both passed.
+
+The app-hosted regression keeps the palette open while the other window renames a tab, enters private browsing, switches profiles and closes. The portable fixture checks private, blank and local-file exclusions, live pins, saved pin placeholders, and ranking across window and bookmark matches. [Board acceptance](https://github.com/Shreyasdbz/sight-browser/issues/190)
+
+The optimized portable benchmark used 500 synthetic tabs across four windows and 90 queries on the same Mac. With 10,000 bookmarks it built the index in 19.4 ms and filtered at 2.74 ms p95. With 100,000 bookmarks it took 188.9 ms to index and 13.55 ms p95 to filter. These timings cover the search model. They exclude AppKit input and rendering. [Benchmark](../../testing/palette-search/main.swift)
