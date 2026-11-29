@@ -228,8 +228,18 @@ public struct BrowserSession: Equatable, Sendable {
   }
 
   /// Opens a transient document tab. The platform host owns the file access grant.
-  public mutating func openLocalDocument(named name: String, isPrivate: Bool) -> UUID {
-    appendAndSelect(
+  public mutating func openLocalDocument(
+    named name: String, isPrivate: Bool, reusingEmptyTab: Bool = false
+  ) -> UUID {
+    if reusingEmptyTab, let id = selectedID, let position = locate(id), let tab = tab(id),
+      tab.url == nil, tab.title == nil, tab.pin == nil, !tab.isLocalDocument,
+      tab.isPrivate == isPrivate
+    {
+      spaces[position.space].tabs[position.tab].title = name
+      spaces[position.space].tabs[position.tab].isLocalDocument = true
+      return id
+    }
+    return appendAndSelect(
       BrowserTab(id: UUID(), url: nil, title: name, isPrivate: isPrivate, isLocalDocument: true))
   }
 

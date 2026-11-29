@@ -264,3 +264,18 @@ private struct InterruptedWrite: Error {}
     #expect(session.reopenLast() == (privacy ? nil : transient))
   }
 }
+
+@Test func localDocumentCanOccupyAnUnusedTabInTheSameMode() {
+  var session = BrowserSession()
+  let initial = session.open()
+  let privateFile = session.openLocalDocument(
+    named: "private.md", isPrivate: true, reusingEmptyTab: true)
+  #expect(privateFile != initial)
+  session.select(initial)
+  let first = session.openLocalDocument(named: "first.md", isPrivate: false, reusingEmptyTab: true)
+  #expect(first == initial)
+  let second = session.openLocalDocument(
+    named: "second.md", isPrivate: false, reusingEmptyTab: true)
+  #expect(second != initial)
+  #expect(session.tab(first)?.title == "first.md")
+}
