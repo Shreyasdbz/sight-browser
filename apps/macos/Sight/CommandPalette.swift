@@ -89,6 +89,7 @@ final class CommandPalette {
   private let sourceURL: URL?
   private let profile: UUID?
   private let isPrivate: Bool
+  private var otherWindows: [PaletteSearch.Window] = []
   private var index: PaletteSearch?
   private var indexing: Task<Void, Never>?
   private var filtering: Task<Void, Never>?
@@ -115,6 +116,20 @@ final class CommandPalette {
     isPrivate = browser.isPrivateSelection
   }
 
+  /// Observe open-window membership, mode and searchable contents only while this palette is active.
+  func observeOtherWindows() {
+    guard !isPrivate, let browser, let roster = browser.windowRoster else { return }
+    otherWindows = withObservationTracking {
+      roster.paletteWindows(from: browser)
+    } onChange: { [weak self] in
+      Task { @MainActor in
+        guard let self, let browser = self.browser, browser.palette === self else { return }
+        self.observeOtherWindows()
+        browser.refreshPalette()
+      }
+    }
+  }
+
   func rebuild(session: BrowserSession, library: BrowsingLibrary, text: [UUID: String]) {
     indexing?.cancel()
     filtering?.cancel()
@@ -123,9 +138,10 @@ final class CommandPalette {
     rows = []
     searching = true
     let mode = isPrivate
+    let windows = otherWindows
     indexing = Task { [weak self] in
       let worker = Task.detached(priority: .userInitiated) {
-        PaletteSearch(session: session, library: library, isPrivate: mode, text: text)
+        PaletteSearch(session: session, library: library, isPrivate: mode, text: text, otherWindows: windows)
       }
       let built = await withTaskCancellationHandler {
         await worker.value
@@ -161,16 +177,21 @@ final class CommandPalette {
       guard !Task.isCancelled, let self, let browser, browser.palette === self else { return }
       let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
       var visible = matches.map { match in
-        let tab: Bool
+        let kind: String
+        let symbol: String
         switch match.id {
-        case .tab: tab = true
-        case .bookmark: tab = false
+        case .tab where match.isUnopenedPin:
+          kind = "Saved Pin · " + match.location
+          symbol = "pin"
+        case .tab, .windowTab:
+          kind = "Tab · " + match.location
+          symbol = "rectangle.on.rectangle"
+        case .bookmark:
+          kind = "Bookmark"
+          symbol = "bookmark"
         }
-        let kind = tab ? "Tab · " + match.location : "Bookmark"
         let detail = match.url?.host.map { kind + " · " + $0 } ?? kind
-        return Row(
-          id: .match(match.id), title: match.title, detail: detail,
-          symbol: tab ? "rectangle.on.rectangle" : "bookmark")
+        return Row(id: .match(match.id), title: match.title, detail: detail, symbol: symbol)
       }
       let actions = Action.allCases.filter {
         $0.isAvailable(in: browser) && $0.matches(term)
@@ -233,8 +254,10 @@ final class CommandPalette {
       sourceTab == browser.session.selectedID, sourceURL == browser.status.committedURL,
       isPrivate == browser.isPrivateSelection, rows.contains(where: { $0.id == choice })
     else { return }
-    browser.dismissPalette(restoringFocus: browser.selectedPage != nil)
+    browser.dismissPalette(restoringFocus: browser.selectedDisplayedView != nil)
     switch choice {
+    case .match(.windowTab(let window, let tab)):
+      browser.windowRoster?.activateTab(tab, in: window, from: browser)
     case .match(.tab(let id)):
       guard browser.session.tab(id)?.isPrivate == isPrivate else { return }
       browser.selectTab(id, focusPane: true)

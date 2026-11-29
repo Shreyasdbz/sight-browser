@@ -154,6 +154,29 @@ final class BrowserWindows {
     return source
   }
 
+  private func searchTarget(_ id: UUID, from source: BrowserController) -> BrowserController? {
+    guard !quitting, let target = controllers[id], target !== source, target.ready,
+      target.profile.id == source.profile.id, !target.isPrivateSelection, target.browserWindow != nil
+    else { return nil }
+    return target
+  }
+
+  func paletteWindows(from source: BrowserController) -> [PaletteSearch.Window] {
+    records.enumerated().compactMap { index, record in
+      searchTarget(record.id, from: source)?.paletteWindowSnapshot(id: record.id, number: index + 1)
+    }
+  }
+
+  func activateTab(_ tab: UUID, in id: UUID, from source: BrowserController) {
+    guard source.ready, !source.isPrivateSelection, let target = searchTarget(id, from: source),
+      target.session.tab(tab)?.isSearchableFromAnotherWindow == true,
+      let window = target.browserWindow, window.attachedSheet == nil else { return }
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    window.makeKeyAndOrderFront(nil)
+    target.selectTab(tab)
+    target.focusSelectedPaneContent()
+  }
+
   struct TabDestination: Identifiable {
     let id: UUID
     let label: String

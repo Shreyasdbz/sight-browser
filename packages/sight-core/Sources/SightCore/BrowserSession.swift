@@ -26,6 +26,8 @@ public struct BrowserTab: Equatable, Identifiable, Sendable {
   public var canDuplicate: Bool {
     !isLocalDocument && url.map(AddressIntent.allowsNavigation(to:)) == true
   }
+  /// An open regular web tab can be selected from another window's command palette.
+  public var isSearchableFromAnotherWindow: Bool { canDuplicate && !isPrivate && !isUnopenedPin }
   /// An ordinary web tab or blank tab may move between windows of the same regular profile.
   public var canMoveToAnotherWindow: Bool {
     isRestorable && pin == nil && (url.map(AddressIntent.allowsNavigation(to:)) ?? true)
