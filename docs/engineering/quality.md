@@ -119,7 +119,7 @@ Native regressions cover same-URL reload during text extraction, HTML error docu
 
 ### Inline calculation
 
-Type `2+3*4` in Cmd+K for an immediate result above the normal address or search action. Return copies the result and returns focus to the source. An initial `=` forces local calculation for inputs such as `=24/7`. Plain dates and compact fractions continue through normal palette search. Portable fixtures cover precedence, decimal cancellation, invalid inputs, and query ambiguity. The native journey checks the pasteboard, an invalid explicit expression and preservation of the committed address.
+Type `2+3*4` in Cmd+K for an immediate result above any matching tabs, bookmarks and search actions. Return copies the result and returns focus to the source. An initial `=` forces local calculation for inputs such as `=24/7`. Plain dates and compact fractions continue through normal palette search. Portable fixtures cover precedence, decimal cancellation, reusing copied scientific notation, invalid inputs, and query ambiguity. The native journey checks the pasteboard, an invalid explicit expression, preservation of the committed address and selection of a matching tab.
 
 For the visual check, compare the default selected result and the secondary action at standard and minimum width in light and dark appearances. Check the result, copy label and selection at 1×, then use VoiceOver and confirm Escape returns without writing to the clipboard.
 

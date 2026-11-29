@@ -2,7 +2,9 @@
 
 Treat documented API availability, Safari behavior, and behavior inside Sight as three different things. The release matrix needs real signed arm64 builds on macOS 15.4 and the current supported macOS, not only a Safari or Playwright run.
 
-SightCore supplies the starting point for Linux and Windows. Linux already runs the SwiftPM suite. The first Windows checkpoint is a native SwiftPM resolve, build and test of SightCore, including session recovery, file handling, archive extraction and signature fixtures. Check the pinned ZIPFoundation package's zlib and file APIs and Swift Crypto's Windows module wiring before choosing changes. Renderer, keyboard, accessibility and packaging claims need a separate native app fixture on each platform.
+SightCore supplies the starting point for Linux and Windows. Linux already runs the SwiftPM suite. The first Windows checkpoint is `swift test --package-path packages/sight-core` on a [native Windows Swift toolchain](https://www.swift.org/install/windows/), including session recovery, file handling, archive extraction and signature fixtures.
+
+The [pinned ZIPFoundation 0.9.20 release has reported Windows build failures](https://github.com/weichsel/ZIPFoundation/issues/392). [0.9.21 adds file-backed Windows support](https://github.com/weichsel/ZIPFoundation/releases/tag/0.9.21), while `VerifiedCRX` reads the validated payload with the [in-memory initializer](https://github.com/weichsel/ZIPFoundation/blob/0.9.21/Sources/ZIPFoundation/Archive+MemoryFile.swift). Before upgrading, qualify a Windows-capable reader against the existing signed-package and archive-limit fixtures and check the Swift Crypto module wiring. Renderer, keyboard, accessibility and packaging need to be exercised in a native app on each platform.
 
 | Surface | What is known | What blocks release |
 | --- | --- | --- |
