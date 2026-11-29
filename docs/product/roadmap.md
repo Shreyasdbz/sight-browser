@@ -14,6 +14,8 @@ Do not start a new feature epic until the prior one meets its exit gate. Schedul
 | 6 | [MCP and opt-in assistant (#13)](https://github.com/Shreyasdbz/sight-browser/issues/13) | Local read-only scoped developer tools, explicit trust boundaries and no private/credential leakage; run deterministic safety and valued-use evals. Add user-visible context approval before provider requests; no action mode until reviewed. |
 | 7 | [Polished release (#14)](https://github.com/Shreyasdbz/sight-browser/issues/14) | Clean machine install and verified update/rollback on Apple silicon, documented OS compatibility, account-free export, and no known data-loss, isolation or signing blockers. Stage the marketing site independently of native folder sync. |
 
+After the current browser parity goal, automate Chromium security update detection, qualification and signed delivery. Railway is a candidate for the watcher. [Post-parity security updates](https://github.com/Shreyasdbz/sight-browser/issues/118)
+
 ## GitHub Project: Feature 1
 
 Epic: [**Navigate and recover a local desktop session (#3)**](https://github.com/Shreyasdbz/sight-browser/issues/3). Scenario: on an offline-capable Mac, open local fixtures in a couple of tabs, work keyboard-first, close one, quit or crash, and return with order, selected tab and retained work intact. Dependencies: Foundation CI and WebKit minimum OS gate; no extensions, sync, AI, profile UI or mobile UI implementation.
