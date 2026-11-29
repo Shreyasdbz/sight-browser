@@ -260,7 +260,7 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
 
 extension FocusedValues {
   @Entry var revealSightRail: (() -> Void)?
-  @Entry var numberedSightTabs: NumberedTabs?
+  @Entry var numberedSightTabs: DisplayedTabs?
   @Entry var sightBrowserWindow: Bool?
 }
 
@@ -431,6 +431,10 @@ private struct BrowserCommands: Commands {
         Button("Close Tab", action: browser.closeSelected)
           .keyboardShortcut("w", modifiers: .command)
           .disabled(!browser.ready)
+      }
+      if browserWindow == true, let numberedTabs {
+        RelatedTabCloseButtons(browser: browser, reference: nil, spaceID: browser.session.selectedSpaceID,
+                               profileID: browser.profile.id, expanded: numberedTabs.expanded)
       }
       Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
         .keyboardShortcut("w", modifiers: [.command, .shift])

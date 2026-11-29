@@ -111,7 +111,7 @@ struct BrowserView: View {
 
   private var layoutContent: some View {
     let numberedTabs = browser.ready && browser.palette == nil && browser.libraryPanel == nil
-      ? NumberedTabs(space: browser.session.selectedSpace, layout: browser.appearance.layout, expanded: expandedGroups)
+      ? DisplayedTabs(space: browser.session.selectedSpace, layout: browser.appearance.layout, expanded: expandedGroups)
       : nil
     return WorkspaceSplitView(
       hasRail: browser.appearance.layout != .horizontal,
@@ -172,7 +172,7 @@ struct BrowserView: View {
           return true
         }
         if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
-           let number = NumberedTabs.numberRow[Int(event.keyCode)], let id = numberedTabs?[number] {
+           let number = DisplayedTabs.numberRow[Int(event.keyCode)], let id = numberedTabs?[number] {
           if !event.isARepeat { browser.selectNumberedTab(id) }
           return true
         }
@@ -954,6 +954,8 @@ struct BrowserView: View {
       }
     }
     Button("Close Tab") { browser.closeTab(tab.id) }
+    RelatedTabCloseButtons(browser: browser, reference: tab.id, spaceID: space.id,
+                           profileID: browser.profile.id, expanded: expandedGroups)
   }
 
   private func actionsMenu<Content: View>(

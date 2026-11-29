@@ -947,18 +947,48 @@ final class BrowserController {
     closeTab(id)
   }
 
-  func closeTab(_ id: UUID) {
-    guard ready, let tab = session.tab(id) else { return }
+  func closeTargets(_ scope: RelatedTabClose, relativeTo reference: UUID, expanded: Set<UUID>) -> [UUID] {
+    let space = session.selectedSpace
+    guard ready, let anchor = space.tabs.first(where: { $0.id == reference }) else { return [] }
+    let keep = Set(space.splits.first(where: { $0.tabs.contains(reference) })?.tabs ?? [reference])
+    let eligible = space.tabs.filter { $0.pin == nil && $0.isPrivate == anchor.isPrivate && !keep.contains($0.id) }
+    guard scope == .following else { return eligible.map(\.id) }
+    let order = DisplayedTabs(space: space, layout: appearance.layout, expanded: expanded).order
+    guard order.contains(reference), let last = order.lastIndex(where: keep.contains) else { return [] }
+    let after = Set(order.suffix(from: last + 1))
+    return eligible.compactMap { after.contains($0.id) ? $0.id : nil }
+  }
+
+  func closeRelated(_ scope: RelatedTabClose, to reference: UUID, expanded: Set<UUID>) {
+    let targets = closeTargets(scope, relativeTo: reference, expanded: expanded)
+    guard !targets.isEmpty else { return }
     let selected = session.selectedID
-    stopFloatingVideo(for: id)
-    discardDocument(id)
-    session.close(id)
-    recentTabIDs.removeAll { $0 == id }
-    if recentTabGesture?.rows.contains(where: { $0.id == id }) == true { cancelRecentTabSwitch() }
-    releasedPages[id] = nil
-    pages.removeValue(forKey: id)?.close()
-    pageState[id] = nil
-    if tab.isPrivate, !session.spaces.contains(where: { $0.tabs.contains(where: \.isPrivate) }) {
+    if let selected, targets.contains(selected) { session.select(reference) }
+    // Undo restores original indices. Removing from the end keeps those indices valid.
+    closeTabs(targets.reversed(), previousSelection: selected)
+  }
+
+  func closeTab(_ id: UUID) {
+    guard ready, session.tab(id) != nil else { return }
+    closeTabs([id], previousSelection: session.selectedID)
+  }
+
+  private func closeTabs(_ ids: [UUID], previousSelection: UUID?) {
+    let closing = Set(ids)
+    var closedPrivateTab = false
+    for id in ids {
+      guard let tab = session.tab(id) else { continue }
+      closedPrivateTab = closedPrivateTab || tab.isPrivate
+      stopFloatingVideo(for: id)
+      discardDocument(id)
+      session.close(id)
+      releasedPages[id] = nil
+      pages.removeValue(forKey: id)?.close()
+      pageState[id] = nil
+    }
+    recentTabIDs.removeAll(where: closing.contains)
+    if recentTabGesture?.rows.contains(where: { closing.contains($0.id) }) == true { cancelRecentTabSwitch() }
+    if closedPrivateTab, !session.spaces.contains(where: { $0.tabs.contains(where: \.isPrivate) }) {
       privateDataStore = nil
       #if DEBUG && SIGHT_CHROMIUM_STUDY
       chromiumPrivateContext = nil
@@ -967,8 +997,8 @@ final class BrowserController {
       paletteShortcuts.clearPrivate()
       downloads.clear(privateOnly: true)
     }
-    if session.tabs.isEmpty || session.selectedID == id { session.open() }
-    if session.selectedID != selected || selected == id {
+    if session.tabs.isEmpty || session.selectedID.map(closing.contains) == true { session.open() }
+    if session.selectedID != previousSelection || previousSelection.map(closing.contains) == true {
       revealSelection()
     } else {
       extensions?.syncTabs()

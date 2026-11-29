@@ -10,6 +10,10 @@ Command-click a web link to open it in the current Space and continue reading th
 
 Press **⌘⌥R**, choose **Browser → Reload Page From Origin**, or search for **hard reload** in the command palette. The browser asks the active web page’s engine to revalidate its resources and keeps its Back history. The command is available on loaded regular and private web pages. **⌘R** performs an ordinary reload and **⇧⌘R** toggles Reader. [Search’s keyboard binding](https://github.com/driceroland/Search/blob/10ed7b29db4b90f60fd9abf31355b073d2d5bec4/Sources/Search/Shortcuts.swift#L242)
 
+## Closing multiple tabs
+
+Use **File → Close Other Tabs** or open a tab’s context menu to keep that tab and its split partners. **Close Tabs Below** in a vertical layout and **Close Tabs to the Right** in a horizontal layout close the ordinary tabs after the last visible member of that split. Both commands apply to the reference tab’s Space and browsing mode. Pins retain their current page. If the active tab closes, focus returns to the reference tab. **⌘⇧T** reopens recently closed regular web tabs one at a time, in their original positions.
+
 ## Selecting tabs by number
 
 Use **⌘1–8** to select a tab by position in the current Space. **⌘9** selects the last tab, including when more than nine are open. These commands are also under **Browser → Select Tab by Number**. In horizontal layout, count from the left. In either vertical layout, follow the rail from top to bottom, including pin tiles and tabs inside expanded groups. Collapsed groups, group headings and bookmarks do not take a number. Zen uses the same order with the rail hidden. [Orbit’s sidebar order](https://github.com/emilnator/orbit/blob/8dec3ea3f90287b77f262d2fe5a9bbd2c6bb7658/app/src/browser/folders.rs#L505-L515)

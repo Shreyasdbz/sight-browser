@@ -21,10 +21,12 @@ extension BrowserLayout {
 }
 
 /// Tab positions in the active Space's horizontal strip or visible rail rows.
-struct NumberedTabs: Equatable {
-  private let order: [UUID]
+struct DisplayedTabs: Equatable {
+  let order: [UUID]
+  let expanded: Set<UUID>
 
   init(space: BrowserSpace, layout: BrowserLayout, expanded: Set<UUID>) {
+    self.expanded = expanded
     if layout == .horizontal {
       order = space.tabs.map(\.id)
       return
@@ -61,6 +63,39 @@ struct NumberedTabs: Equatable {
     kVK_ANSI_1: 1, kVK_ANSI_2: 2, kVK_ANSI_3: 3, kVK_ANSI_4: 4, kVK_ANSI_5: 5,
     kVK_ANSI_6: 6, kVK_ANSI_7: 7, kVK_ANSI_8: 8, kVK_ANSI_9: 9,
   ]
+}
+
+/// Tab close actions use the same displayed order as numbered keyboard navigation.
+enum RelatedTabClose: CaseIterable {
+  case others, following
+
+  func title(in layout: BrowserLayout) -> String {
+    switch self {
+    case .others: "Close Other Tabs"
+    case .following: layout == .horizontal ? "Close Tabs to the Right" : "Close Tabs Below"
+    }
+  }
+}
+
+struct RelatedTabCloseButtons: View {
+  let browser: BrowserController
+  let reference: UUID?
+  let spaceID: UUID
+  let profileID: UUID?
+  let expanded: Set<UUID>
+
+  var body: some View {
+    if let id = reference ?? browser.session.selectedID {
+      ForEach(RelatedTabClose.allCases, id: \.self) { scope in
+        Button(scope.title(in: browser.appearance.layout)) {
+          guard browser.session.selectedSpaceID == spaceID, browser.profile.id == profileID,
+            reference != nil || browser.session.selectedID == id else { return }
+          browser.closeRelated(scope, to: id, expanded: expanded)
+        }
+        .disabled(browser.closeTargets(scope, relativeTo: id, expanded: expanded).isEmpty)
+      }
+    }
+  }
 }
 
 /// App-wide chrome preferences. Workspace exports and private tab state are independent.
