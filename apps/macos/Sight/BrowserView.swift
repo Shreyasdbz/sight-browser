@@ -135,8 +135,19 @@ struct BrowserView: View {
         .background { if usesIntegratedTitlebar { Rectangle().fill(.background) } }
         .clipShape(.rect(cornerRadius: usesIntegratedTitlebar ? 12 : 0))
         .padding([.top, .bottom, .trailing], usesIntegratedTitlebar ? 5 : 0)
+        .padding(.top, zenMode ? BrowserWindowControls.height : 0)
         .background {
-          if usesIntegratedTitlebar { Color(nsColor: .windowBackgroundColor) }
+          if usesOverlayWindowControls { Color(nsColor: .windowBackgroundColor) }
+        }
+        .overlay(alignment: .top) {
+          if zenMode {
+            Color.clear
+              .frame(height: BrowserWindowControls.height)
+              .contentShape(Rectangle())
+              .gesture(WindowDragGesture())
+              .allowsWindowActivationEvents()
+              .accessibilityHidden(true)
+          }
         }
     }
     .background(RowDragAnchor(handle: dragAnchor).accessibilityHidden(true))
@@ -411,7 +422,7 @@ struct BrowserView: View {
           WorkspaceBookmarks(browser: browser, inRail: false)
         }
       }
-      if showFind { findBar.padding(.leading, zenMode ? BrowserWindowControls.width : 0) }
+      if showFind { findBar }
       if let warning = browser.sessionWarning {
         Text(warning).padding(6).accessibilityIdentifier("session-warning")
       }

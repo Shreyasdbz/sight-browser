@@ -347,6 +347,12 @@ An initial design placed content underneath the native title bar. At 190 points 
 
 ## Zen mode
 
+On Apple silicon macOS 26.6.2, a 30-point strip separated native window controls from the page. At 1280 × 840 points in light and 640 × 840 in dark, both halves of a button at the page’s top-left edge received pointer clicks. The old layout minimized the window on the overlapping upper hit at both widths. The strip dragged the window, physical traffic-light actions worked, and VoiceOver named all three controls. Both fullscreen entry orders restored the window frame after a physical resize to 641 points. Reduce Motion was checked and restored.
+
+Cmd+Option+B revealed the committed origin without moving the page. Escape restored draft typing after rail reveal, and Cmd+B preserved the live form. The new Zen journey passed in isolation and in the serial Xcode suite. The suite passed 192 tests and reproduced the same 22 failures as the prior Full Vertical run. The existing Full Vertical journey passed in isolation and stopped at address-field lookup in the broad run. [Zen acceptance](https://github.com/Shreyasdbz/sight-browser/issues/200)
+
+The original edge-to-edge layout had the following verification before the strip was added.
+
 On physical Apple silicon macOS 27.2.1, the standard 1280 × 840-point window gave the page a 1280 × 840 CSS-pixel viewport in Zen and a 1044 × 777 viewport with its fixed rail. A 640 × 472 window gave the page all 640 × 472. Accessibility exposed three native window-control roles over the page. At the standard size their frames began at x = 7, 27 and 47 points, y = 7. The page received trusted clicks one point below its top edge, immediately beside the green control and at its center. [Standard-size Zen capture](zen-mode-macos.jpg)
 
 Cmd+Option+B moved keyboard focus from a website text field to the native Hide Tab Rail button. Escape returned focus to that same field and the next typed character reached the document. A physical yellow click minimized the window. After restoring it, Cmd+L accepted keyboard input. The green button entered macOS full screen and returned to the same window. Starting in macOS full screen and enabling Zen there also worked. Leaving full screen kept Zen active and Cmd+B restored the fixed rail. A physical red click closed a sacrificial private window. The address overlay showed the private indicator and the committed origin. Spoken VoiceOver and minimum-OS behavior still need separate qualification.
