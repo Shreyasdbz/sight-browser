@@ -247,6 +247,12 @@ The renderer produced static images for a flowchart and a sequence diagram and r
 
 Browser tests used normal and private tabs, an installed fixture extension, cold and warm open events and a named profile. A regular file opened in an unused web tab revokes that tab’s old extension handle before exposing the filename. The regular snapshot drops the transient tab. A previous snapshot can retain that ID as its earlier empty web tab. Private names and contents stayed out of saved workspaces and history. A failed background file read left the selected tab’s address draft intact. Linux archive tests retained the other web panes in a mixed document split. See the [viewer and dependency guide](local-markdown.md). Spoken VoiceOver and the minimum macOS release were outside this run.
 
+## Full-page PDF export
+
+On Apple silicon macOS 27.2.1, **File → Export as PDF…** in a 1280 × 840-point window saved the regular and private fixtures as single 1049 × 2335-point PDFs. PDFKit found the screen-only line and final paragraph in both. The print fixture still produced two paper pages through Cmd+P’s print operation. The native picker suggested “Private Page” for the private tab. Cancelling created no file. Both explicitly saved files had quarantine metadata, and the private URL marker and chosen folder were absent from the saved profile JSON.
+
+The app-hosted tests read the PDF from the pane chosen when the panel opened, preserve the previous file on same-address reload, and check that a private Reader export contains article text and omits the original site navigation. [Export gate](https://github.com/Shreyasdbz/sight-browser/issues/131)
+
 ## Save Page As
 
 File → Save Page As… (Cmd+S) writes the focused web page as a native WebKit archive. On Apple silicon macOS 27.2.1, the system save panel produced a 6,613-byte archive of a synthetic coastal survey with its separate stylesheet and PNG. After stopping the source server and verifying connection refusal, a fresh nonpersistent WebKit reader reopened the bytes. Its heading, computed background color and 720 × 180 image matched the live page. WebKit decides which loaded resources it captures. One CSS-only image was absent from a separate fixture’s archive.

@@ -63,7 +63,7 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: file), bytes)
   }
 
-  func testSavePageAsOffersAPrivateFilenameOnlyAfterAPageLoads() {
+  func testWebArchiveAndPDFOfferPrivateFilenamesOnlyAfterAPageLoads() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let app = XCUIApplication()
@@ -74,6 +74,7 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertTrue(app.textFields["address"].waitForExistence(timeout: 8))
     app.menuBars.menuBarItems["File"].click()
     XCTAssertFalse(app.menuItems["Save Page As…"].isEnabled)
+    XCTAssertFalse(app.menuItems["Export as PDF…"].isEnabled)
     app.typeKey(.escape, modifierFlags: [])
     app.typeKey("n", modifierFlags: [.command, .shift])
     visit(first, in: app)
@@ -83,6 +84,12 @@ final class BrowserJourneyTests: XCTestCase {
     let sheet = app.sheets.firstMatch
     let filename = sheet.textFields.matching(NSPredicate(format: "value IN %@", ["Private Page", "Private Page.webarchive"])).firstMatch
     XCTAssertTrue(filename.waitForExistence(timeout: 8))
+    sheet.buttons["Cancel"].click()
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+    app.menuBars.menuBarItems["File"].click()
+    app.menuItems["Export as PDF…"].click()
+    let pdfName = sheet.textFields.matching(NSPredicate(format: "value IN %@", ["Private Page", "Private Page.pdf"])).firstMatch
+    XCTAssertTrue(pdfName.waitForExistence(timeout: 8))
     sheet.buttons["Cancel"].click()
     XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
     assertTab("Private tab: First Fixture", at: 1, in: app)

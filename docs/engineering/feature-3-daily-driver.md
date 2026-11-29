@@ -41,6 +41,10 @@ Filter by tab or Space, select inactive tabs and choose **Review Selection…**.
 
 Releasing a tab keeps its place in the workspace. Sight holds WebKit history, zoom and the main document’s scroll position in memory for the next visit to that tab. Reloading can discard other page state. Closing the tab or switching profiles discards its snapshot. Before and current host measurements can rise or fall as Sight runs.
 
+## Exporting a page as PDF
+
+On a loaded WebKit page, choose **File → Export as PDF…** to save the full page in its screen layout, including content below the window. In Split View the command uses the focused pane. In Reader it exports the article as displayed. The save panel suggests the page title in regular browsing and “Private Page” in private browsing. To paginate for paper, use **File → Print…** (Cmd+P).
+
 ## Floating video
 
 With a video visible on the selected web page, choose **Browser → Float Video**, or search for **Picture in Picture** in Cmd+K. Sight moves the current player to a resizable floating window. Its video controls work there. You can switch to another tab or Space while watching. **Return to Tab** brings the source tab forward. Closing just the floating window keeps the currently selected tab in front.

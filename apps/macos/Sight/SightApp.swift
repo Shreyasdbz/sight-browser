@@ -326,12 +326,12 @@ private struct BrowserCommands: Commands {
     }
   }
 
-  private func savePage() {
-    guard let source = browser.pageArchiveSource(), let window = browser.pageActionAnchor?.window,
+  private func exportPage(_ format: PageExportSource.Format) {
+    guard let source = browser.pageExportSource(format), let window = browser.pageActionAnchor?.window,
       window.attachedSheet == nil else { return }
     let panel = NSSavePanel()
-    panel.title = "Save Page As"
-    panel.allowedContentTypes = [.webArchive]
+    panel.title = format.panelTitle
+    panel.allowedContentTypes = [format.contentType]
     panel.canCreateDirectories = true
     panel.nameFieldStringValue = source.suggestedFilename
     panel.beginSheetModal(for: window) { result in
@@ -342,7 +342,7 @@ private struct BrowserCommands: Commands {
         } catch {
           let alert = NSAlert()
           alert.messageText = "Couldn’t Save Page"
-          alert.informativeText = (error as? PageArchiveSource.Failure ?? .couldNotSave).localizedDescription
+          alert.informativeText = (error as? PageExportSource.Failure ?? .couldNotSave).localizedDescription
           _ = await alert.beginSheetModal(for: window)
         }
       }
@@ -416,9 +416,11 @@ private struct BrowserCommands: Commands {
         .disabled(browserWindow != true || !browser.ready)
     }
     CommandGroup(replacing: .saveItem) {
-      Button("Save Page As…", action: savePage)
+      Button("Export as PDF…") { exportPage(.pdf) }
+        .disabled(browserWindow != true || browser.exportablePageURL == nil)
+      Button("Save Page As…") { exportPage(.webArchive) }
         .keyboardShortcut("s", modifiers: .command)
-        .disabled(browserWindow != true || browser.archivablePageURL == nil)
+        .disabled(browserWindow != true || browser.exportablePageURL == nil)
       Divider()
       if browserWindow == false {
         Button("Close Settings") { NSApp.keyWindow?.performClose(nil) }
