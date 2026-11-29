@@ -44,7 +44,7 @@ struct ZenWindowControls: NSViewRepresentable {
       addedFullSize = !window.styleMask.contains(.fullSizeContentView)
       originalTransparency = window.titlebarAppearsTransparent
       window.titlebarAppearsTransparent = true
-      if addedFullSize { window.styleMask.insert(.fullSizeContentView) }
+      if addedFullSize { setFullSizeContent(true, in: window) }
       let style = window.styleMask
       controls = types.compactMap { type in
         guard let button = NSWindow.standardWindowButton(type, for: style) else { return nil }
@@ -75,7 +75,14 @@ struct ZenWindowControls: NSViewRepresentable {
       controls.removeAll()
       restoreTitlebar()
       window.titlebarAppearsTransparent = originalTransparency
-      if addedFullSize { window.styleMask.remove(.fullSizeContentView) }
+      if addedFullSize { setFullSizeContent(false, in: window) }
+    }
+
+    private func setFullSizeContent(_ enabled: Bool, in window: NSWindow) {
+      let frame = window.frame
+      if enabled { window.styleMask.insert(.fullSizeContentView) }
+      else { window.styleMask.remove(.fullSizeContentView) }
+      if window.frame != frame { window.setFrame(frame, display: true) }
     }
 
     /// Keep the titled window and its responder chain. Only the native title-bar container
