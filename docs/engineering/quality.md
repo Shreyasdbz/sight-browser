@@ -1,5 +1,8 @@
 # Quality gates
 
+Use a 1280 × 840-point browser window for standard desktop visual checks. Record the actual window and page viewport when layout affects a result. Use the 640-point minimum and a 190-point rail for dedicated narrow-width regressions. Compare like-sized captures when reviewing design changes.
+
+
 This policy applies as each feature lands. For each change test the nearest public behavior and add a regression reproducing any failure. Never lower a coverage floor silently.
 
 | Layer | Required checks and fixtures |

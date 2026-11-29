@@ -49,7 +49,7 @@ class LocalDocumentTestCase: XCTestCase {
   }
 
   func host(_ browser: BrowserController) -> NSPanel {
-    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650),
+    let panel = NSPanel(contentRect: NSRect(origin: .zero, size: BrowserWindowSize.standard),
                         styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
     panel.isReleasedWhenClosed = false
     panel.contentView = NSHostingView(rootView: BrowserView(browser: browser))

@@ -127,7 +127,8 @@ def verify(app, controls, server, events, observer_port, observed):
             step('press', 'go-back', 'regular', marker)
             step('press', 'go-forward', 'second', marker)
             step('press', 'reload', 'second', marker)
-            width = 800 if int(first['width']) > 600 else 1100
+            initial_window = int(control('window-width').stdout)
+            width = max(640, initial_window - 160) if initial_window > 800 else 1280
             start = len(events)
             control('resize', str(width))
             until(lambda: any(e.get('what') == 'resize' and e.get('width') != first['width']

@@ -478,7 +478,7 @@ final class SplitPaneTests: XCTestCase {
 
   private func host(_ browser: BrowserController) -> NSPanel {
     // A nonactivating panel can receive genuine WebKit input without taking the desktop foreground.
-    let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 560),
+    let window = NSPanel(contentRect: NSRect(origin: .zero, size: BrowserWindowSize.standard),
                           styleMask: [.titled, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = NSHostingView(rootView: BrowserView(browser: browser))

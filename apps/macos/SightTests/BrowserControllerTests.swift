@@ -228,7 +228,7 @@ final class BrowserControllerTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let browser = BrowserController(sessionDirectory: directory)
     await browser.start()
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 750, height: 500),
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: BrowserWindowSize.standard),
                           styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     defer { window.close() }
@@ -354,7 +354,7 @@ final class BrowserControllerTests: XCTestCase {
     let browser = BrowserController(sessionDirectory: directory)
     await browser.start()
     XCTAssertNil(browser.printOperation())
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: BrowserWindowSize.standard),
                           styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     defer { window.close() }
