@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
+from typing import Optional
 
 
 def contains_marker(path, needles):
@@ -17,6 +18,53 @@ def contains_marker(path, needles):
         return any(content.find(needle) >= 0 for needle in needles)
 
 
+def count_store_matches(plyvel, store, transfer_url, private_needles):
+    # Opening LevelDB may replay its journal, even when we only want to read.
+    with tempfile.TemporaryDirectory() as temp:
+        for path in store.iterdir():
+            if path.is_symlink():
+                raise AssertionError('Unexpected symlink in shared proto store')
+            if path.is_file():
+                shutil.copyfile(path, Path(temp) / path.name)
+        matches = 0
+        try:
+            with plyvel.DB(temp, create_if_missing=False, paranoid_checks=True) as db:
+                # The raw cursor checks status even when the final block is unreadable.
+                with db.raw_iterator(verify_checksums=True, fill_cache=False) as entries:
+                    entries.seek_to_first()
+                    while entries.valid():
+                        key, value = entries.item()
+                        if any(marker in key or marker in value for marker in private_needles):
+                            raise AssertionError('Private marker found in live shared proto record')
+                        if transfer_url in key or transfer_url in value:
+                            matches += 1
+                        entries.next()
+        except plyvel.Error:
+            raise AssertionError('Cannot verify shared proto store on fixture copy') from None
+        return matches
+
+
+def live_proto_matches(profile, transfer_url, private_needles):
+    """Count current matching records on disposable copies. None means the reader is unavailable."""
+    roots = list(profile.rglob('shared_proto_db'))
+    if not roots:
+        return 0
+    try:
+        import plyvel
+    except ImportError:
+        return None
+    matches = 0
+    for root in roots:
+        if root.is_symlink() or not root.is_dir():
+            raise AssertionError('Invalid shared proto store')
+        matches += count_store_matches(plyvel, root, transfer_url, private_needles)
+        # Chromium also keeps a separate LevelDB under shared_proto_db/metadata.
+        for store in root.rglob('*'):
+            if store.is_dir():
+                matches += count_store_matches(plyvel, store, transfer_url, private_needles)
+    return matches
+
+
 @dataclass
 class DownloadRetention:
     downloads: int = 0
@@ -24,13 +72,15 @@ class DownloadRetention:
     slices: int = 0
     metadata_matches: int = 0
     proto_file_matches: int = 0
+    proto_record_matches: Optional[int] = None
 
     def require_session_only(self, stage):
         if self.downloads or self.chain_urls or self.slices or self.metadata_matches:
             raise AssertionError(f'{stage}: regular download records remain')
-        if self.proto_file_matches:
-            # A raw LevelDB match may belong to either a live record or an obsolete table.
-            raise AssertionError(f'{stage}: shared proto evidence requires logical verification')
+        if self.proto_record_matches is None:
+            raise AssertionError(f'{stage}: install the QA LevelDB reader (plyvel) for logical verification')
+        if self.proto_record_matches:
+            raise AssertionError(f'{stage}: live shared proto download records remain')
 
 
 def inspect_retention(profile, base, fixture, stage, after_crash=False):
@@ -69,7 +119,10 @@ def inspect_retention(profile, base, fixture, stage, after_crash=False):
             result.metadata_matches += contains_marker(path, [transfer_url])
         elif 'shared_proto_db' in path.relative_to(profile).parts:
             result.proto_file_matches += contains_marker(path, [transfer_url])
+    result.proto_record_matches = live_proto_matches(profile, transfer_url, needles)
+    live_count = 'unchecked' if result.proto_record_matches is None else str(result.proto_record_matches)
     print(f'{stage}: {result.downloads} download rows, {result.chain_urls} chain URLs, {result.slices} slices, '
           f'{result.metadata_matches} matching DownloadMetadata files; '
+          f'{live_count} matching live shared proto records, '
           f'{result.proto_file_matches} shared proto files contain fixture URL bytes', flush=True)
     return result
