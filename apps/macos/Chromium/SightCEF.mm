@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #import "SightCEF.h"
+#import "ChromiumStorage.h"
 #import <crt_externs.h>
 #include "include/cef_app.h"
 #include "include/cef_application_mac.h"
@@ -22,18 +23,13 @@
 
 namespace {
 std::unique_ptr<CefScopedLibraryLoader> loader;
-NSString *scratch;
+ChromiumStorage storage;
 NSInteger fixturePort;
 NSUInteger browserCount;
 bool pumping;
 bool initialized;
 NSTimer *pumpTimer;
 void (^shutdownCompletion)(void);
-
-void removeScratch() {
-  if (scratch) [NSFileManager.defaultManager removeItemAtPath:scratch error:nil];
-  scratch = nil;
-}
 
 void finishShutdownIfReady() {
   if (browserCount || !shutdownCompletion) return;
@@ -45,7 +41,7 @@ void finishShutdownIfReady() {
     pumpTimer = nil;
     CefShutdown();
     loader.reset();
-    removeScratch();
+    storage.finish();
     auto completion = shutdownCompletion;
     shutdownCompletion = nil;
     completion();
@@ -77,8 +73,7 @@ class Runtime final : public CefApp, public CefBrowserProcessHandler {
   void OnBeforeCommandLineProcessing(const CefString&, CefRefPtr<CefCommandLine> args) override {
     args->AppendSwitch("disable-extensions");
     args->AppendSwitch("disable-background-networking");
-    // This executable uses a fresh, synthetic session on a loopback fixture.
-    args->AppendSwitch("use-mock-keychain");
+    storage.configureCommandLine(*args);
   }
   void OnScheduleMessagePumpWork(int64_t delay) override {
     dispatch_async(dispatch_get_main_queue(), ^{ schedulePump(delay); });
@@ -102,28 +97,15 @@ BOOL SightCEFStart(void) {
   const char *end = port + strlen(port);
   auto parsed = std::from_chars(port, end, fixturePort);
   if (parsed.ec != std::errc() || parsed.ptr != end || fixturePort < 1 || fixturePort > 65535) return NO;
-  NSString *pattern = [NSTemporaryDirectory() stringByAppendingPathComponent:@"sight-chromium.XXXXXX"];
-  std::string path(pattern.fileSystemRepresentation);
-  if (!mkdtemp(path.data())) return NO;
-  char canonical[PATH_MAX];
-  if (!realpath(path.c_str(), canonical)) {
-    rmdir(path.c_str());
-    return NO;
-  }
-  scratch = @(canonical);
-  NSString *workspace = [scratch stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
-  if (setenv("SIGHT_TEST_SESSION_PATH", workspace.fileSystemRepresentation, 1) != 0) {
-    removeScratch();
-    return NO;
-  }
+  if (!storage.prepare()) return NO;
   [SightCEFApplication sharedApplication];
   if (![NSApp conformsToProtocol:@protocol(CefAppProtocol)]) {
-    removeScratch();
+    storage.finish();
     return NO;
   }
   loader = std::make_unique<CefScopedLibraryLoader>();
   if (!loader->LoadInMain()) {
-    removeScratch();
+    storage.finish();
     return NO;
   }
   CefMainArgs args(*_NSGetArgc(), *_NSGetArgv());
@@ -134,11 +116,10 @@ BOOL SightCEFStart(void) {
   NSString *frameworks = NSBundle.mainBundle.privateFrameworksPath;
   CefString(&settings.browser_subprocess_path) =
       [frameworks stringByAppendingPathComponent:@"cefclient Helper.app/Contents/MacOS/cefclient Helper"].fileSystemRepresentation;
-  CefString(&settings.root_cache_path) = scratch.UTF8String;
-  CefString(&settings.cache_path) = std::string(scratch.UTF8String) + "/Default";
+  storage.configure(settings);
   initialized = CefInitialize(args, settings, new Runtime(), nullptr);
   if (initialized) schedulePump(0);
-  else removeScratch();
+  else storage.finish();
   return initialized;
 }
 
@@ -168,7 +149,7 @@ class FixtureRequests final : public CefRequestContextHandler, public CefResourc
 - (instancetype)initWithProfile:(NSString *)profile {
   if ((self = [super init])) {
     CefRequestContextSettings settings;
-    if (profile.length) CefString(&settings.cache_path) = std::string(scratch.UTF8String) + "/" + profile.UTF8String;
+    if (profile.length) CefString(&settings.cache_path) = std::string(storage.root().UTF8String) + "/" + profile.UTF8String;
     context = CefRequestContext::CreateContext(settings, new FixtureRequests());
   }
   return self;

@@ -2,7 +2,7 @@
 #import <Cocoa/Cocoa.h>
 
 NS_ASSUME_NONNULL_BEGIN
-/// Starts the development runtime in a fresh temporary directory on the AppKit thread.
+/// Starts the loopback development runtime on the AppKit thread. Returns NO if storage setup fails.
 FOUNDATION_EXPORT BOOL SightCEFStart(void);
 /// Call after all pages have been closed, while AppKit still owns the main loop.
 FOUNDATION_EXPORT void SightCEFShutdown(void (^finished)(void));
