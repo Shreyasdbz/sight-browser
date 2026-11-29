@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
-/// AppKit's own controls over the page. The rest of the window belongs to web hit testing.
-struct ZenWindowControls: NSViewRepresentable {
+/// AppKit window controls for layouts whose content extends to the top of the window.
+struct BrowserWindowControls: NSViewRepresentable {
+  static let width: CGFloat = 70
+  static let height: CGFloat = 30
+
   let enabled: Bool
 
   func makeNSView(context: Context) -> Host { Host() }

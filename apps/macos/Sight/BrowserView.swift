@@ -111,9 +111,13 @@ struct BrowserView: View {
 
   private var zenMode: Bool { browser.appearance.zenMode }
 
+  private var usesOverlayWindowControls: Bool { browser.appearance.layout == .vertical }
+
   private var usesIntegratedTitlebar: Bool {
-    browser.appearance.layout == .vertical && !browser.appearance.autoHidesRail
+    usesOverlayWindowControls && !zenMode
   }
+
+  private let railInset: CGFloat = 10
 
   private var layoutContent: some View {
     let numberedTabs = browser.ready && browser.palette == nil && browser.libraryPanel == nil
@@ -127,13 +131,13 @@ struct BrowserView: View {
     ) {
       sidebar
     } content: {
-      if usesIntegratedTitlebar {
-        browserContent
-          .background(.background)
-          .clipShape(.rect(cornerRadius: 12))
-          .padding([.top, .bottom, .trailing], 5)
-          .background(Color(nsColor: .windowBackgroundColor))
-      } else { browserContent }
+      browserContent
+        .background { if usesIntegratedTitlebar { Rectangle().fill(.background) } }
+        .clipShape(.rect(cornerRadius: usesIntegratedTitlebar ? 12 : 0))
+        .padding([.top, .bottom, .trailing], usesIntegratedTitlebar ? 5 : 0)
+        .background {
+          if usesIntegratedTitlebar { Color(nsColor: .windowBackgroundColor) }
+        }
     }
     .background(RowDragAnchor(handle: dragAnchor).accessibilityHidden(true))
     .focusedSceneValue(\.numberedSightTabs, numberedTabs)
@@ -143,26 +147,14 @@ struct BrowserView: View {
     .accessibilityHidden(showAddressOverlay || browser.palette != nil)
     .disabled(showAddressOverlay || browser.palette != nil)
     .navigationTitle(browser.isPrivateSelection ? "Sight — Private" : "Sight")
-    .toolbar(removing: usesIntegratedTitlebar ? .title : nil)
-    .toolbar {
-      if usesIntegratedTitlebar {
-        ToolbarItemGroup(placement: .navigation) {
-          Group {
-            navigationButtons
-            control("Home", image: "house", id: "go-home", action: browser.goHome)
-          }
-          .disabled(!browser.ready || showAddressOverlay || browser.palette != nil)
-          .accessibilityHidden(showAddressOverlay || browser.palette != nil)
-        }
-      }
-    }
-    .toolbarVisibility(zenMode ? .hidden : .automatic, for: .windowToolbar)
+    .toolbarVisibility(usesOverlayWindowControls ? .hidden : .automatic, for: .windowToolbar)
     .overlay(alignment: .topLeading) {
-      ZenWindowControls(enabled: zenMode)
-        .frame(width: zenMode ? 70 : 0, height: zenMode ? 30 : 0)
-        .accessibilityHidden(!zenMode)
+      BrowserWindowControls(enabled: usesOverlayWindowControls)
+        .frame(width: usesOverlayWindowControls ? BrowserWindowControls.width : 0,
+               height: usesOverlayWindowControls ? BrowserWindowControls.height : 0)
+        .accessibilityHidden(!usesOverlayWindowControls)
     }
-    .ignoresSafeArea(.container, edges: zenMode ? .top : [])
+    .ignoresSafeArea(.container, edges: usesOverlayWindowControls ? .top : [])
     .background {
       WindowKeyMonitor(onControlRelease: { browser.finishRecentTabSwitch() }) { event, window in
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -419,7 +411,7 @@ struct BrowserView: View {
           WorkspaceBookmarks(browser: browser, inRail: false)
         }
       }
-      if showFind { findBar.padding(.leading, zenMode ? 70 : 0) }
+      if showFind { findBar.padding(.leading, zenMode ? BrowserWindowControls.width : 0) }
       if let warning = browser.sessionWarning {
         Text(warning).padding(6).accessibilityIdentifier("session-warning")
       }
@@ -747,7 +739,8 @@ struct BrowserView: View {
         }
       }
     }
-    .padding(10)
+    .padding([.horizontal, .bottom], railInset)
+    .padding(.top, usesIntegratedTitlebar ? 4 : railInset)
     .padding(.top, zenMode ? 24 : 0)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(.regularMaterial)
@@ -1261,14 +1254,22 @@ struct BrowserView: View {
 
   private var railNavigation: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if !usesIntegratedTitlebar {
-        HStack(spacing: 0) {
-          navigationButtons
-          control("Home", image: "house", id: "go-home", action: browser.goHome)
-          Spacer(minLength: 0)
+      HStack(spacing: 0) {
+        if usesIntegratedTitlebar {
+          // The window buttons pass through clicks in the surrounding space.
+          Color.clear
+            .frame(minWidth: BrowserWindowControls.width - railInset, maxWidth: .infinity)
+            .frame(height: 23)
+            .contentShape(Rectangle())
+            .gesture(WindowDragGesture())
+            .allowsWindowActivationEvents()
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
+        navigationButtons
+        control("Home", image: "house", id: "go-home", action: browser.goHome)
+        if !usesIntegratedTitlebar { Spacer(minLength: 0) }
       }
+      .buttonStyle(.plain)
       HStack(spacing: 6) {
         Button(action: focusAddress) {
           HStack(spacing: 6) {
