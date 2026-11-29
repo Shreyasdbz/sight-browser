@@ -1263,6 +1263,16 @@ final class BrowserController {
     }
   }
 
+  var canReloadFromOrigin: Bool {
+    selectedNavigationPage != nil && addressForCopy != nil && !status.isLoading && status.error == nil
+      && session.selectedID.flatMap(session.tab)?.isLocalDocument == false
+  }
+
+  func reloadFromOrigin() {
+    guard canReloadFromOrigin else { return }
+    selectedNavigationPage?.reloadFromOrigin()
+  }
+
   func stop() {
     selectedNavigationPage?.stop()
     if let id = session.selectedID { pageState[id, default: PageState()].isLoading = false }

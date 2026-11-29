@@ -395,10 +395,11 @@ struct PageFindStep {
   [self clearPageFind];
   _browser->GoForward();
 }
-- (void)reloadPage {
+- (void)reloadIgnoringCache:(BOOL)ignoringCache {
   if (!_browser) return;
   [self clearPageFind];
-  _browser->Reload();
+  if (ignoringCache) _browser->ReloadIgnoreCache();
+  else _browser->Reload();
 }
 - (void)findText:(NSString *)text backwards:(BOOL)backwards completion:(void (^)(NSInteger, NSInteger))completion {
   // FindTabHelper removes CR before deciding whether to start a new session. A CR-only
