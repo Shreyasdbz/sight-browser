@@ -37,7 +37,7 @@ final class BrowserController {
   private static let signposter = OSSignposter(
     subsystem: "com.sightbrowser.Sight", category: "Session")
   let sessionDirectory: URL
-  var workspaceDidChange: (() -> Void)?
+  var workspaceDidChange: ((_ checkOtherProfiles: Bool) -> Void)?
   let appearance: BrowserAppearance
   private let trackerProtection: TrackerProtection
   private let trackerPreferences: TrackerPreferences
@@ -51,7 +51,9 @@ final class BrowserController {
   let paletteShortcuts: PaletteShortcuts
   private(set) var palette: CommandPalette?
   let profileDefaults: UserDefaults
-  private let defaultStore: SessionStore
+  private var localStores: [UUID?: LocalProfileStores]
+  private var profileGeneration = 0
+  private var inactiveWrite: Task<Bool, Error>?
   private var store: SessionStore
   private var libraryStore: BrowsingLibraryStore
   private let saveOverride: ((BrowserSession) async throws -> Void)?
@@ -127,11 +129,11 @@ final class BrowserController {
     trackerPreferences = TrackerPreferences(defaults)
     paletteShortcuts = PaletteShortcuts(defaults)
     appearance = BrowserAppearance(defaults: defaults)
-    let defaultStore = store ?? SessionStore(directory: directory)
-    self.defaultStore = defaultStore
-    self.store = defaultStore
+    let local = LocalProfileStores(directory: directory, session: store)
+    localStores = [nil: local]
+    self.store = local.session
     self.downloads = downloads ?? DownloadCenter()
-    libraryStore = BrowsingLibraryStore(directory: directory)
+    libraryStore = local.library
     saveOverride = saveSession
     self.extensionControllerForProfile = extensionControllerForProfile
     self.enableExtensions = enableExtensions
@@ -318,12 +320,9 @@ final class BrowserController {
   func createProfile(_ name: String) async {
     let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard ready, !clean.isEmpty, !profiles.contains(where: { $0.name == clean }) else { return }
-    let entry = Profile(id: UUID(), name: clean)
-    let named = profiles.filter { $0.id != nil } + [entry]
-    guard let data = try? JSONEncoder().encode(named) else { return }
-    profileDefaults.set(data, forKey: "local-profiles")
-    profiles.append(entry)
-    await selectProfile(entry.id)
+    let id = UUID()
+    do { try registerProfile(id, name: clean) } catch { return }
+    await selectProfile(id)
   }
 
   var currentSharedProfile: SharedProfile {
@@ -385,14 +384,9 @@ final class BrowserController {
     var workspace = session
     var savedPages = library
     try shared.apply(to: profile.id, session: &workspace, library: &savedPages)
-    if let id = shared.id, shared.name != profile.name,
-      let index = profiles.firstIndex(where: { $0.id == id }) {
-      var renamed = profiles
-      renamed[index] = Profile(id: id, name: shared.name)
-      let data = try JSONEncoder().encode(renamed.filter { $0.id != nil })
-      profileDefaults.set(data, forKey: "local-profiles")
-      profiles = renamed
-      profile = renamed[index]
+    if let id = shared.id, shared.name != profile.name {
+      try registerProfile(id, name: shared.name)
+      profile = Profile(id: id, name: shared.name)
     }
     if workspace != session {
       let previousSelection = session.selectedID
@@ -409,6 +403,65 @@ final class BrowserController {
     return true
   }
 
+  private func stores(for id: UUID?) -> LocalProfileStores {
+    if let existing = localStores[id] { return existing }
+    let directory = id.map {
+      sessionDirectory.appendingPathComponent("Profiles", isDirectory: true)
+        .appendingPathComponent($0.uuidString, isDirectory: true)
+    } ?? sessionDirectory
+    let local = LocalProfileStores(directory: directory)
+    localStores[id] = local
+    return local
+  }
+
+  /// Exchange an inactive profile without switching the running browser. A switch can
+  /// interrupt provider I/O. Once local application starts, opening the profile drains it.
+  func synchronizeInactiveProfile(
+    _ id: UUID?, with folder: SharedProfileFolder, listing: SharedProfileFolder.Listing
+  ) async throws -> Bool {
+    guard ready, profile.id != id, inactiveWrite == nil else { return false }
+    let generation = profileGeneration
+    let known = profiles.first { $0.id == id }
+    let discovered: SharedProfile?
+    if known == nil, let id {
+      discovered = try await folder.receiveNewProfile(id, from: listing)
+      try Task.checkCancellation()
+      guard ready, generation == profileGeneration else { return false }
+    } else { discovered = nil }
+    let local = stores(for: id)
+    let original = try await local.load()
+    guard ready, generation == profileGeneration else { return false }
+    let offered: SharedProfile
+    if let discovered {
+      offered = discovered
+    } else if let known {
+      offered = try await folder.prepare(original.shared(id: id, name: known.name), listing: listing)
+    } else { return false }
+    try Task.checkCancellation()
+    guard ready, generation == profileGeneration else { return false }
+    let commit = Task {
+      guard try await local.save(offered, over: original) else { return false }
+      if let id { try registerProfile(id, name: offered.name) }
+      return try await folder.acknowledge(offered)
+    }
+    inactiveWrite = commit
+    defer { inactiveWrite = nil }
+    return try await commit.value
+  }
+
+  private func registerProfile(_ id: UUID, name: String) throws {
+    var updated = profiles
+    if let index = updated.firstIndex(where: { $0.id == id }) {
+      guard updated[index].name != name else { return }
+      updated[index] = Profile(id: id, name: name)
+    } else {
+      updated.append(Profile(id: id, name: name))
+    }
+    let bytes = try JSONEncoder().encode(updated.filter { $0.id != nil })
+    profileDefaults.set(bytes, forKey: "local-profiles")
+    profiles = updated
+  }
+
   func selectProfile(_ id: UUID?) async {
     guard ready, profile.id != id, let target = profiles.first(where: { $0.id == id })
     else { return }
@@ -417,6 +470,7 @@ final class BrowserController {
     closeDiskCleanup()
     closeMemoryCleanup()
     ready = false
+    profileGeneration += 1
     extensions?.stop()
     extensions = nil
     await flush()
@@ -435,21 +489,14 @@ final class BrowserController {
     allowsLibraryWrites = true
     libraryPanel = nil
     allowsWrites = true
-    profile = target
+    profile = profiles.first { $0.id == target.id } ?? target
     paletteShortcuts.load(profile: id)
     trackerPreferences.load(profile: id)
     regularExtensionController = extensionControllerForProfile?(id)
-    if let id {
-      regularDataStore = WKWebsiteDataStore(forIdentifier: id)
-      let directory = sessionDirectory.appendingPathComponent("Profiles", isDirectory: true)
-        .appendingPathComponent(id.uuidString, isDirectory: true)
-      store = SessionStore(directory: directory)
-      libraryStore = BrowsingLibraryStore(directory: directory)
-    } else {
-      regularDataStore = .default()
-      store = defaultStore
-      libraryStore = BrowsingLibraryStore(directory: sessionDirectory)
-    }
+    regularDataStore = id.map { WKWebsiteDataStore(forIdentifier: $0) } ?? .default()
+    let local = stores(for: id)
+    store = local.session
+    libraryStore = local.library
     await start()
   }
 
@@ -495,7 +542,7 @@ final class BrowserController {
       await manager.restore()
     }
     finishWorkspaceTransition(revealRestoredSelection: true)
-    workspaceDidChange?()
+    workspaceDidChange?(true)
   }
 
   private func finishWorkspaceTransition(revealRestoredSelection: Bool = false) {
@@ -1190,7 +1237,7 @@ final class BrowserController {
       do {
         try await store.save(updated)
         library.useSavedBookmarks(from: updated)
-        workspaceDidChange?()
+        workspaceDidChange?(false)
         libraryWarning = nil
         return true
       } catch {
@@ -1263,16 +1310,18 @@ final class BrowserController {
   /// Drains the save queue, including snapshots submitted while waiting on a write.
   func flush() async {
     while true {
+      let inactive = inactiveWrite
       let workspace = pendingWrite
       let library = pendingLibraryWrite
       let removal = pendingDataRemoval
       let trackerUpdate = regularTrackerUpdate
+      _ = await inactive?.result
       await workspace?.value
       await library?.value
       await removal?.value
       await trackerUpdate?.value
       if pendingWrite == workspace && pendingLibraryWrite == library && pendingDataRemoval == removal
-        && regularTrackerUpdate == nil { return }
+        && inactiveWrite == inactive && regularTrackerUpdate == nil { return }
     }
   }
 
@@ -1534,7 +1583,7 @@ final class BrowserController {
   }
 
   private func save(uninstallingExtensionHost host: String? = nil) {
-    workspaceDidChange?()
+    workspaceDidChange?(false)
     guard allowsWrites else { return }
     let snapshot = session
     let previous = pendingWrite
@@ -1556,7 +1605,7 @@ final class BrowserController {
   }
 
   private func saveLibrary() {
-    workspaceDidChange?()
+    workspaceDidChange?(false)
     guard allowsLibraryWrites else { return }
     if savingBookmarkImport {
       deferredLibrarySave = true

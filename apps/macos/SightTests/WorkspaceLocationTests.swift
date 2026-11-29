@@ -2,6 +2,7 @@
 import Foundation
 import SightCore
 import XCTest
+import os
 
 @testable import Sight
 
@@ -12,6 +13,13 @@ final class WorkspaceLocationTests: XCTestCase {
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     addTeardownBlock { try? FileManager.default.removeItem(at: url) }
     return url
+  }
+
+  private func preferences() -> UserDefaults {
+    let name = "SightTests.Workspace." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: name)!
+    addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+    return defaults
   }
 
   func testDriveBindingSurvivesRestartAndRejectsAChangedAccountOrReplacedFolder() async throws {
@@ -114,29 +122,35 @@ final class WorkspaceLocationTests: XCTestCase {
   }
 
   @MainActor
-  private func waitFor(file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool)
+  private func waitFor(
+    file: StaticString = #filePath, line: UInt = #line, _ condition: () async throws -> Bool
+  )
     async throws
   {
     let deadline = ContinuousClock.now + .seconds(10)
-    while !condition() && ContinuousClock.now < deadline {
+    repeat {
+      if try await condition() { return }
       try await Task.sleep(for: .milliseconds(35))
-    }
-    XCTAssertTrue(condition(), file: file, line: line)
+    } while ContinuousClock.now < deadline
+    XCTFail("Workspace condition did not arrive", file: file, line: line)
   }
 
   @MainActor
   func testAutomaticExchangeAndQuitDuringDebounceKeepOrdinaryTabsLocal() async throws {
     let root = try directory()
+    let aDefaults = preferences()
+    let bDefaults = preferences()
+    let aDir = try directory()
+    let bDir = try directory()
     func device(_ local: URL) async -> (BrowserController, WorkspaceSync) {
-      let host = BrowserController(sessionDirectory: local)
+      let host = BrowserController(
+        sessionDirectory: local, profileDefaults: local == aDir ? aDefaults : bDefaults)
       await host.start()
       let sync = WorkspaceSync(
         browser: host, locations: WorkspaceLocation(local: local, cloud: { nil }))
       sync.start()
       return (host, sync)
     }
-    let aDir = try directory()
-    let bDir = try directory()
     let (a, first) = await device(aDir)
     let (b, second) = await device(bDir)
     defer {
@@ -175,4 +189,168 @@ final class WorkspaceLocationTests: XCTestCase {
     await restarted.flush()
     await b.flush()
   }
+  @MainActor
+  func testInactiveProfileTransfersAndOpensOfflineOnAFreshDevice() async throws {
+    let root = try directory()
+    let aDir = try directory()
+    let bDir = try directory()
+    let bDefaults = preferences()
+    let a = BrowserController(sessionDirectory: aDir, profileDefaults: preferences())
+    let b = BrowserController(sessionDirectory: bDir, profileDefaults: bDefaults)
+    await a.start()
+    await b.start()
+    await a.createProfile("Fieldwork")
+    let id = try XCTUnwrap(a.profile.id)
+    let sourceTab = try XCTUnwrap(a.session.selectedID)
+    a.renameSpace(a.session.selectedSpaceID, to: "Survey")
+    await a.selectProfile(nil)
+    let source = LocalProfileStores(
+      directory: aDir.appendingPathComponent("Profiles").appendingPathComponent(id.uuidString))
+    let original = try await source.load()
+    var session = original.session
+    let home = try XCTUnwrap(URL(string: "https://fieldwork.example/guide"))
+    let pin = session.open(url: home)
+    session.pinTab(pin)
+    session.select(sourceTab)
+    try await source.session.save(session)
+    var library = original.library
+    library.bookmark(home, title: "Guide", isPrivate: false)
+    try await source.library.save(library)
+
+    let first = WorkspaceSync(browser: a, locations: WorkspaceLocation(local: aDir, cloud: { nil }))
+    let second = WorkspaceSync(
+      browser: b, locations: WorkspaceLocation(local: bDir, cloud: { nil }))
+    first.start()
+    second.start()
+    defer {
+      first.stop()
+      second.stop()
+    }
+    b.openTab()
+    await b.flush()
+    let bTab = b.session.selectedID
+    let realized = b.realizedPageCount
+    await second.select(root)
+    await first.select(root)
+    try await waitFor { b.profiles.contains { $0.id == id && $0.name == "Fieldwork" } }
+    XCTAssertNil(a.profile.id)
+    XCTAssertNil(b.profile.id)
+    XCTAssertEqual(b.session.selectedID, bTab)
+    XCTAssertEqual(b.realizedPageCount, realized)
+    XCTAssertTrue(b.library.bookmarks.isEmpty)
+    XCTAssertEqual(b.session.selectedSpace.name, "Personal")
+    first.stop()
+    second.stop()
+    await b.flush()
+    // A fresh controller has no provider connection when the profile is opened.
+    let offline = BrowserController(sessionDirectory: bDir, profileDefaults: bDefaults)
+    await offline.start()
+    await offline.selectProfile(id)
+    XCTAssertEqual(offline.profile.name, "Fieldwork")
+    XCTAssertEqual(offline.session.selectedSpace.name, "Survey")
+    XCTAssertTrue(offline.session.tab(pin)?.isUnopenedPin == true)
+    XCTAssertEqual(offline.session.tab(pin)?.pin?.home, home)
+    XCTAssertNil(offline.session.tab(sourceTab))
+    XCTAssertEqual(offline.library.bookmarks.first?.url, home)
+    offline.renameSpace(offline.session.selectedSpaceID, to: "Winter survey")
+    await offline.selectProfile(nil)
+    let otherBookmark = try XCTUnwrap(URL(string: "https://fieldwork.example/equipment"))
+    library.bookmark(otherBookmark, title: "Equipment", isPrivate: false)
+    try await source.library.save(library)
+    let receiver = LocalProfileStores(
+      directory: bDir.appendingPathComponent("Profiles").appendingPathComponent(id.uuidString))
+    let resumed = WorkspaceSync(
+      browser: offline, locations: WorkspaceLocation(local: bDir, cloud: { nil }))
+    first.start()
+    resumed.start()
+    defer { resumed.stop() }
+    try await waitFor {
+      let sender = try await source.load()
+      let restored = try await receiver.load()
+      return sender.session.selectedSpace.name == "Winter survey"
+        && restored.library.bookmarks.contains { $0.url == otherBookmark }
+    }
+    XCTAssertNil(a.profile.id)
+    XCTAssertNil(offline.profile.id)
+    XCTAssertEqual(offline.session.selectedID, bTab)
+  }
+
+  @MainActor
+  func testDiscoverySkipsDamagedProfileAndImportsItsHealthySibling() async throws {
+    let root = try directory()
+    let local = try directory()
+    let valid = UUID()
+    let invalid = UUID()
+    let journal = try SharedProfileFolder(root: root, stateDirectory: directory())
+    let saved = SharedProfile(
+      id: valid, name: "Healthy", session: BrowserSession(), library: BrowsingLibrary())
+    _ = try await journal.prepare(saved)
+    let imposter = root.appendingPathComponent(
+      "sight-profile-" + invalid.uuidString + "-" + UUID().uuidString + ".json")
+    let files = try FileManager.default.contentsOfDirectory(
+      at: root, includingPropertiesForKeys: nil)
+    try FileManager.default.copyItem(at: XCTUnwrap(files.first), to: imposter)
+    let browser = BrowserController(sessionDirectory: local, profileDefaults: preferences())
+    await browser.start()
+    let sync = WorkspaceSync(
+      browser: browser, locations: WorkspaceLocation(local: local, cloud: { nil }))
+    sync.start()
+    defer { sync.stop() }
+    await sync.select(root)
+    try await waitFor {
+      browser.profiles.contains { $0.id == valid } && sync.status.contains("Some profiles")
+    }
+    XCTAssertFalse(browser.profiles.contains { $0.id == invalid })
+    XCTAssertNil(browser.profile.id)
+    let after = try FileManager.default.contentsOfDirectory(
+      at: root, includingPropertiesForKeys: nil)
+    XCTAssertEqual(
+      after.map(\.lastPathComponent).filter { $0.contains(invalid.uuidString) },
+      [imposter.lastPathComponent])
+  }
+
+  @MainActor
+  func testSwitchDuringInactiveProviderReadPreservesNewActiveEdits() async throws {
+    let root = try directory()
+    let host = BrowserController(sessionDirectory: try directory(), profileDefaults: preferences())
+    await host.start()
+    await host.createProfile("Work")
+    let id = try XCTUnwrap(host.profile.id)
+    let peer = try SharedProfileFolder(root: root, stateDirectory: directory())
+    var remote = BrowserSession()
+    remote.renameSpace(remote.selectedSpaceID, to: "Remote")
+    _ = try await peer.prepare(
+      SharedProfile(id: id, name: "Work", session: remote, library: BrowsingLibrary()))
+    await host.selectProfile(nil)
+    let listing = try await peer.list()
+    let read = expectation(description: "inactive exchange reached provider")
+    let release = DispatchSemaphore(value: 0)
+    // The verifier runs on the folder actor. Only its first call pauses.
+    let firstCheck = OSAllocatedUnfairLock(initialState: true)
+    let folder = try SharedProfileFolder(root: root, stateDirectory: directory()) {
+      let shouldWait = firstCheck.withLock { pending in
+        defer { pending = false }
+        return pending
+      }
+      if shouldWait {
+        read.fulfill()
+        _ = release.wait(timeout: .now() + 8)
+      }
+    }
+    let syncing = Task {
+      try await host.synchronizeInactiveProfile(id, with: folder, listing: listing)
+    }
+    await fulfillment(of: [read], timeout: 4)
+    await host.selectProfile(id)
+    host.renameSpace(host.session.selectedSpaceID, to: "New active edit")
+    release.signal()
+    let committed = try await syncing.value
+    XCTAssertFalse(committed)
+    XCTAssertEqual(host.session.selectedSpace.name, "New active edit")
+    let retried = try await host.synchronizeProfile(with: folder)
+    XCTAssertTrue(retried)
+    XCTAssertEqual(host.session.selectedSpace.name, "New active edit")
+    await host.flush()
+  }
+
 }

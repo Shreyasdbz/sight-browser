@@ -281,7 +281,13 @@ On a physical Apple silicon Mac, two controllers with distinct temporary session
 
 The running app’s Workspace settings opened the native directory picker. A disposable app accepted a verified temporary directory and produced its writer file there. The picker check restricted writes to personal folders after an initial run selected Documents by mistake. The single synthetic writer file from that run was identified and removed.
 
-This qualifies local folder delivery for the active profile. Signed iCloud Drive discovery and propagation on two physical Macs, remote profile discovery, inactive profiles and portable preferences remain open. [Workspace folder issue](https://github.com/Shreyasdbz/sight-browser/issues/107)
+The initial location checks qualified local folder delivery for the active profile. [Workspace folder issue](https://github.com/Shreyasdbz/sight-browser/issues/107)
+
+### Discovery and offline use of inactive profiles
+
+On one physical Apple silicon Mac, two regular browser controllers used distinct preferences and session directories. Both stayed in Default while a named profile, Space, unopened pin and bookmark reached the receiver. Its selected tab and number of live pages stayed the same. After a fresh controller started offline, opening the discovered profile restored its saved items and excluded the sender’s ordinary tab. A subsequent offline Space rename and a bookmark added on the other device converged after both returned to Default. A journal with a mismatched embedded profile ID left the other profile usable and produced a retry message.
+
+A second fixture delayed a provider read while the user opened the same profile and renamed a Space. The stale background receive yielded to the active profile and the next exchange preserved the new edit. In a native 1280 × 840-point window, Accessibility opened the profile switcher in Default, found the synthetic Fieldwork QA profile and selected it. The menu’s label changed to the selected name. Signed iCloud Drive propagation on two Macs and portable preferences are separate checks. [Workspace sync](https://github.com/Shreyasdbz/sight-browser/issues/107)
 
 ## Full-vertical rail
 
