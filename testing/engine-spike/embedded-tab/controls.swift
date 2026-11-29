@@ -192,7 +192,8 @@ case "address":
 case "page-key": key(6, text: "z")
 case "recent-forward": key(48, .maskControl)
 case "recent-release":
-  guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 59, keyDown: false) else { exit(4) }
+  let controlKey: CGKeyCode = value == "remapped" ? 57 : 59
+  guard let event = CGEvent(keyboardEventSource: nil, virtualKey: controlKey, keyDown: false) else { exit(4) }
   event.type = .flagsChanged
   event.flags = []
   event.postToPid(pid)

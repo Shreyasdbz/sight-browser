@@ -199,9 +199,9 @@ def verify(app, controls, server, events, observer_port, observed):
             control('recent-release')
             until(lambda: control('address-is', base + '/private', required=False).returncode == 0,
                   'cancel kept the private page')
-            for destination in ('/zoomed', '/private'):
+            for destination, control_key in [('/zoomed', ''), ('/private', 'remapped')]:
                 control('recent-forward')
-                control('recent-release')
+                control('recent-release', control_key)
                 until(lambda: control('address-is', base + destination, required=False).returncode == 0,
                       'Control-Tab committed ' + destination)
                 start = len(events)

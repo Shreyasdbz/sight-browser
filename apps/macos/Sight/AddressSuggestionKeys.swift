@@ -58,9 +58,8 @@ struct WindowKeyMonitor: NSViewRepresentable {
         guard let newWindow, newWindow.isKeyWindow,
           newWindow.attachedSheet == nil else { return event }
         if event.type == .flagsChanged {
-          if !event.modifierFlags.contains(.control), event.keyCode == 59 || event.keyCode == 62 {
-            self?.onControlRelease?()
-          }
+          // A remapped Caps Lock can release Control with a different virtual key code.
+          if !event.modifierFlags.contains(.control) { self?.onControlRelease?() }
           return event
         }
         guard event.window === newWindow else { return event }
