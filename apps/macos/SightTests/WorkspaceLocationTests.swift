@@ -429,6 +429,66 @@ final class WorkspaceLocationTests: XCTestCase {
   }
 
   @MainActor
+  func testProfileSwitcherEditsConvergeAfterOfflineRenameAndReorder() async throws {
+    let root = try directory()
+    let aDir = try directory()
+    let bDir = try directory()
+    let aDefaults = preferences()
+    let bDefaults = preferences()
+    let a = BrowserController(sessionDirectory: aDir, profileDefaults: aDefaults)
+    let b = BrowserController(sessionDirectory: bDir, profileDefaults: bDefaults)
+    await a.start()
+    await b.start()
+    await a.createProfile("Research")
+    let id = try XCTUnwrap(a.profile.id)
+    a.addressText = "http://127.0.0.1:8765/index.html"
+    XCTAssertTrue(a.submitAddress())
+    let aTab = try XCTUnwrap(a.session.selectedID)
+    let aView = try XCTUnwrap(a.displayedView(for: aTab))
+    let bTab = b.session.selectedID
+    let first = WorkspaceSync(browser: a, locations: WorkspaceLocation(local: aDir, cloud: { nil }))
+    let second = WorkspaceSync(browser: b, locations: WorkspaceLocation(local: bDir, cloud: { nil }))
+    defer {
+      first.stop()
+      second.stop()
+    }
+    first.start()
+    await first.select(root)
+    second.start()
+    await second.select(root)
+    try await waitFor {
+      b.profiles.map(\.id) == [nil, id] && first.status == "Saved to the workspace folder."
+        && second.status == "Saved to the workspace folder."
+    }
+    first.stop()
+    second.stop()
+    await first.flushLocalReceipt()
+    await second.flushLocalReceipt()
+    try a.renameProfile(id, to: "Default")
+    try a.renameProfile(id, to: "  ")
+    XCTAssertEqual(a.profile.name, "Research")
+    try a.renameProfile(id, to: "  Fieldwork  ")
+    try b.moveCurrentProfile(earlier: false)
+    try b.moveCurrentProfile(earlier: false)
+    try b.renameProfile(id, to: "Wrong selection")
+    XCTAssertEqual(b.profiles.map(\.id), [id, nil])
+    first.start()
+    second.start()
+    try await waitFor {
+      a.profiles.map(\.id) == [id, nil] && b.profiles.map(\.name) == ["Fieldwork", "Default"]
+    }
+    XCTAssertEqual(a.profile.id, id)
+    XCTAssertEqual(a.profile.name, "Fieldwork")
+    XCTAssertEqual(a.session.selectedID, aTab)
+    XCTAssertTrue(a.displayedView(for: aTab) === aView)
+    XCTAssertNil(b.profile.id)
+    XCTAssertEqual(b.session.selectedID, bTab)
+    let restored = BrowserController(sessionDirectory: bDir, profileDefaults: bDefaults)
+    XCTAssertEqual(restored.profiles.map(\.name), ["Fieldwork", "Default"])
+    XCTAssertEqual(restored.profiles.map(\.id), [id, nil])
+  }
+
+  @MainActor
   func testPortableAppearanceAndProfileOrderConvergeWithoutSwitchingProfiles() async throws {
     let root = try directory()
     let aDir = try directory()
