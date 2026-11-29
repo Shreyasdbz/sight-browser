@@ -226,6 +226,8 @@ final class WorkspaceLocationTests: XCTestCase {
       first.stop()
       second.stop()
     }
+    b.openTab()
+    await b.flush()
     let bTab = b.session.selectedID
     let realized = b.realizedPageCount
     await second.select(root)
