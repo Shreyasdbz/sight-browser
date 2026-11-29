@@ -1457,6 +1457,48 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testPinReadsDeclaredRasterOnlyFromRegularHomeOrigin() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    let home = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    browser.addressText = home.absoluteString
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.library.history.first?.title == "First Fixture" }
+    XCTAssertTrue(loaded)
+    let page = try XCTUnwrap(browser.selectedPage?.webView)
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMInRkKAAKKAUTzptazAAAAAElFTkSuQmCC"
+    func declare(_ url: String) async throws {
+      _ = try await page.callAsyncJavaScript("""
+        document.querySelectorAll('link[rel~="icon" i]').forEach(link => link.remove());
+        const link = document.createElement('link');
+        link.rel = 'icon'; link.href = href; document.head.append(link); return true;
+        """, arguments: ["href": url], in: nil, contentWorld: .defaultClient)
+    }
+    try await declare("data:image/png;base64," + png)
+    let icon = await PinIcon.read(from: page, home: home)
+    XCTAssertNotNil(icon)
+    let otherHome = try XCTUnwrap(URL(string: "http://localhost:8765/"))
+    let otherOrigin = await PinIcon.read(from: page, home: otherHome)
+    XCTAssertNil(otherOrigin)
+    try await declare("http://localhost:8765/external.png")
+    let thirdParty = await PinIcon.read(from: page, home: home)
+    XCTAssertNil(thirdParty)
+    XCTAssertNil(PinIcon.thumbnail(Data(repeating: 0, count: 131_073)))
+    XCTAssertNil(PinIcon.thumbnail(Data("untrusted".utf8)))
+
+    browser.openPrivateTab()
+    browser.addressText = home.absoluteString
+    XCTAssertTrue(browser.submitAddress())
+    let privateLoaded = await waitUntil { browser.status.committedURL == home && !browser.status.isLoading }
+    XCTAssertTrue(privateLoaded)
+    let privatePage = try XCTUnwrap(browser.selectedPage?.webView)
+    let privateIcon = await PinIcon.read(from: privatePage, home: home)
+    XCTAssertNil(privateIcon)
+  }
+
+  @MainActor
   func testLibraryRecordsRegularVisitsOnlyAndWebKitFindAndZoomWork() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

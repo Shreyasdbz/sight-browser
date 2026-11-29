@@ -102,6 +102,10 @@ struct BrowserView: View {
     }
   }
 
+  private var usesIntegratedTitlebar: Bool {
+    browser.appearance.layout == .vertical && !browser.appearance.autoHidesRail
+  }
+
   private var layoutContent: some View {
     WorkspaceSplitView(
       hasRail: browser.appearance.layout != .horizontal,
@@ -111,11 +115,20 @@ struct BrowserView: View {
     ) {
       sidebar
     } content: {
-      browserContent
+      if browser.appearance.layout == .vertical {
+        browserContent
+          .background(.background)
+          .clipShape(.rect(cornerRadius: 12))
+          .padding([.top, .bottom, .trailing], 5)
+          .background(Color(nsColor: .windowBackgroundColor))
+      } else { browserContent }
     }
+    .background { RailTitlebar(integrated: usesIntegratedTitlebar) }
+    .ignoresSafeArea(.container, edges: usesIntegratedTitlebar ? .top : [])
     .accessibilityHidden(showAddressOverlay || browser.palette != nil)
     .disabled(showAddressOverlay || browser.palette != nil)
     .navigationTitle(browser.isPrivateSelection ? "Sight — Private" : "Sight")
+    .toolbar(removing: usesIntegratedTitlebar ? .title : nil)
     .navigationSubtitle(
       browser.appearance.layout == .vertical && browser.appearance.autoHidesRail
         ? selectedDocumentIdentity ?? browser.origin : ""
@@ -566,94 +579,55 @@ struct BrowserView: View {
             }
           }
       }
-      if browser.appearance.layout == .vertical { railNavigation }
-      Menu {
-        ForEach(browser.profiles) { profile in
-          Button {
-            Task { await browser.selectProfile(profile.id) }
-          } label: {
-            if profile.id == browser.profile.id {
-              Label(profile.name, systemImage: "checkmark")
-            } else {
-              Text(profile.name)
-            }
-          }
+      if browser.appearance.layout == .vertical {
+        railNavigation
+        verticalTabList(in: space)
+        verticalFooter(in: space)
+      } else {
+        profileSwitcher
+        HStack {
+          spaceSwitcher(space)
+          control("New Space", image: "plus.circle", id: "new-space") { prompt(.newSpace) }
         }
-        Divider()
-        Button("New Profile…") { prompt(.newProfile) }
-      } label: {
-        Label(browser.profile.name, systemImage: "person.crop.circle").lineLimit(1)
-      }
-      .accessibilityLabel("Profiles: \(browser.profile.name)")
-      .accessibilityIdentifier("profile-switcher")
-      HStack {
-        Menu {
-          ForEach(browser.session.spaces) { entry in
-            Button {
-              browser.selectSpace(entry.id)
-            } label: {
-              if entry.id == space.id {
-                Label(entry.name, systemImage: "checkmark")
-              } else {
-                Text(entry.name)
+        ScrollView {
+          VStack(alignment: .leading, spacing: 6) {
+            HStack {
+              Text("Pinned").font(.caption).foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+              Spacer()
+              control("New Pinned Group", image: "folder.badge.plus", id: "new-pinned-group") {
+                prompt(.newGroup(nil))
               }
             }
-          }
-          Divider()
-          Button("Rename Space") { prompt(.renameSpace(space.id), currentName: space.name) }
-          Button("Move Space Earlier") { browser.moveSpace(space.id, by: -1) }
-          Button("Move Space Later") { browser.moveSpace(space.id, by: 1) }
-        } label: {
-          Label(space.name, systemImage: "square.stack").lineLimit(1)
-        }
-        .accessibilityLabel("Spaces: \(space.name)")
-        .accessibilityIdentifier("space-switcher")
-        control("New Space", image: "plus.circle", id: "new-space") { prompt(.newSpace) }
-      }
-      ScrollView {
-        VStack(alignment: .leading, spacing: 6) {
-          if browser.appearance.layout == .vertical && browser.appearance.showsBookmarks
-            && !browser.isPrivateSelection
-          {
-            WorkspaceBookmarks(browser: browser, inRail: true)
+            pinnedTabs(in: nil, space: space)
+            ForEach(space.groups.filter { $0.parentID == nil }) { group in
+              groupRow(group, in: space)
+            }
             Divider()
-          }
-          HStack {
-            Text("Pinned").font(.caption).foregroundStyle(.secondary)
-              .accessibilityAddTraits(.isHeader)
-            Spacer()
-            control("New Pinned Group", image: "folder.badge.plus", id: "new-pinned-group") {
-              prompt(.newGroup(nil))
+            HStack {
+              Text("Tabs").font(.caption).foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+              Spacer()
+              control("New Tab", image: "plus", id: "new-tab", action: browser.openTab)
+            }
+            ForEach(space.tabs.filter { $0.section == .unpinned }) { tab in
+              tabButton(tab, in: space)
             }
           }
-          pinnedTabs(in: nil, space: space)
-          ForEach(space.groups.filter { $0.parentID == nil }) { group in
-            groupRow(group, in: space)
-          }
-          Divider()
-          HStack {
-            Text("Tabs").font(.caption).foregroundStyle(.secondary)
-              .accessibilityAddTraits(.isHeader)
-            Spacer()
-            control("New Tab", image: "plus", id: "new-tab", action: browser.openTab)
-          }
-          ForEach(space.tabs.filter { $0.section == .unpinned }) { tab in
-            tabButton(tab, in: space)
-          }
         }
-      }
-      HStack {
-        Menu {
-          Button("Export Workspace…", action: exportWorkspace)
-          Button("Import Workspace…", action: chooseWorkspace)
-        } label: {
-          Label("Workspace", systemImage: "ellipsis.circle")
-        }
-        .accessibilityIdentifier("workspace-files")
-        Spacer()
-        if let selected = space.tabs.first(where: { $0.id == space.selectedID }) {
-          actionsMenu("Selected Tab Actions", id: "selected-tab-actions") {
-            tabActions(selected, in: space)
+        HStack {
+          Menu {
+            Button("Export Workspace…", action: exportWorkspace)
+            Button("Import Workspace…", action: chooseWorkspace)
+          } label: {
+            Label("Workspace", systemImage: "ellipsis.circle")
+          }
+          .accessibilityIdentifier("workspace-files")
+          Spacer()
+          if let selected = space.tabs.first(where: { $0.id == space.selectedID }) {
+            actionsMenu("Selected Tab Actions", id: "selected-tab-actions") {
+              tabActions(selected, in: space)
+            }
           }
         }
       }
@@ -668,6 +642,113 @@ struct BrowserView: View {
       initial: true
     ) { _, selection in
       expandedGroups.formUnion(selection.groupPath)
+    }
+  }
+
+  private var profileSwitcher: some View {
+    Menu {
+      ForEach(browser.profiles) { profile in
+        Button {
+          Task { await browser.selectProfile(profile.id) }
+        } label: {
+          if profile.id == browser.profile.id {
+            Label(profile.name, systemImage: "checkmark")
+          } else {
+            Text(profile.name)
+          }
+        }
+      }
+      Divider()
+      Button("New Profile…") { prompt(.newProfile) }
+    } label: {
+      Label(browser.profile.name, systemImage: "person.crop.circle").lineLimit(1)
+    }
+    .accessibilityLabel("Profiles: \(browser.profile.name)")
+    .accessibilityIdentifier("profile-switcher")
+  }
+
+  private func spaceSwitcher(_ space: BrowserSpace) -> some View {
+    Menu {
+      ForEach(browser.session.spaces) { entry in
+        Button {
+          browser.selectSpace(entry.id)
+        } label: {
+          if entry.id == space.id {
+            Label(entry.name, systemImage: "checkmark")
+          } else {
+            Text(entry.name)
+          }
+        }
+      }
+      Divider()
+      Button("Rename Space") { prompt(.renameSpace(space.id), currentName: space.name) }
+      Button("Move Space Earlier") { browser.moveSpace(space.id, by: -1) }
+      Button("Move Space Later") { browser.moveSpace(space.id, by: 1) }
+    } label: {
+      Label(space.name, systemImage: "square.stack").lineLimit(1)
+    }
+    .accessibilityLabel("Spaces: \(space.name)")
+    .accessibilityIdentifier("space-switcher")
+  }
+
+  private func verticalTabList(in space: BrowserSpace) -> some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 8) {
+        let rootPins = space.tabs.filter { $0.section == .pinned(groupID: nil) }
+        if !rootPins.isEmpty {
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 48, maximum: 96), spacing: 4)], spacing: 4) {
+            ForEach(rootPins) { tab in tabButton(tab, in: space, asTile: true) }
+          }
+          .padding(.bottom, 4)
+        }
+        ForEach(space.tabs.filter { $0.section == .unpinned }) { tab in tabButton(tab, in: space) }
+        ForEach(space.groups.filter { $0.parentID == nil }) { group in
+          groupRow(group, in: space)
+            .padding(7)
+            .background(.tint.opacity(0.09), in: .rect(cornerRadius: 9))
+        }
+        if browser.appearance.showsBookmarks && !browser.isPrivateSelection {
+          WorkspaceBookmarks(browser: browser, inRail: true)
+            .padding(.top, 6)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(2)
+    }
+    .frame(maxHeight: .infinity)
+  }
+
+  private func verticalFooter(in space: BrowserSpace) -> some View {
+    VStack(spacing: 6) {
+      ScrollView(.horizontal) {
+        HStack(spacing: 6) { pageTools }.buttonStyle(.borderless)
+      }.scrollIndicators(.hidden)
+      Divider()
+      HStack(spacing: 5) {
+        spaceSwitcher(space)
+          .menuStyle(.borderlessButton)
+        Spacer(minLength: 0)
+        control("Open Bookmarks", image: "bookmark", id: "open-bookmarks") {
+          browser.showLibrary(.bookmarks)
+        }
+        .disabled(browser.isPrivateSelection)
+        SettingsLink { Image(systemName: "gearshape").frame(width: 23, height: 23).contentShape(Rectangle()) }
+          .help("Settings").accessibilityLabel("Settings")
+        Menu {
+          profileSwitcher
+          Button("New Space…") { prompt(.newSpace) }
+          Button("New Pinned Group…") { prompt(.newGroup(nil)) }
+          if let selected = space.tabs.first(where: { $0.id == space.selectedID }) {
+            Menu("Selected Tab Actions") { tabActions(selected, in: space) }
+          }
+          Divider()
+          Button("Export Workspace…", action: exportWorkspace)
+          Button("Import Workspace…", action: chooseWorkspace)
+        } label: { Image(systemName: "ellipsis.circle") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel("Workspace Actions").accessibilityIdentifier("workspace-files")
+      }
+      .buttonStyle(.borderless)
     }
   }
 
@@ -735,24 +816,31 @@ struct BrowserView: View {
     }
   }
 
-  private func tabButton(_ tab: BrowserTab, in space: BrowserSpace) -> some View {
+  private func tabButton(_ tab: BrowserTab, in space: BrowserSpace, asTile: Bool = false) -> some View {
     let title =
       tab.title.flatMap { $0.isEmpty ? nil : $0 }
       ?? tab.pin?.home.host ?? tab.url?.host ?? "New Tab"
+    let pinTitle = tab.pin?.savedTitle ?? tab.pin?.home.host ?? title
     let index = space.tabs.firstIndex { $0.id == tab.id } ?? 0
     let selected = browser.session.selectedID == tab.id
     return Button {
       browser.selectTab(tab.id, focusPane: true)
       if browser.selectedDisplayedView != nil { addressFocused = false }
     } label: {
-      Label(title, systemImage: tab.isPrivate ? "eye.slash" : tab.isLocalDocument ? "doc.text" : (tab.pin == nil ? "globe" : "pin"))
-        .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 5)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-          selected ? Color.accentColor.opacity(0.22) : Color.clear, in: .rect(cornerRadius: 5))
+      if asTile, let home = tab.pin?.home {
+        PinTile(browser: browser, tab: tab, home: home, selected: selected)
+          .id(tab.id)
+      } else {
+        Label(title, systemImage: tab.isPrivate ? "eye.slash" : tab.isLocalDocument ? "doc.text" : (tab.pin == nil ? "globe" : "pin"))
+          .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 5)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(
+            selected ? Color.accentColor.opacity(0.22) : Color.clear, in: .rect(cornerRadius: 5))
+      }
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(tab.isPrivate ? "Private tab: \(title)" : title)
+    .help(asTile ? pinTitle : title)
+    .accessibilityLabel(tab.isPrivate ? "Private tab: \(title)" : (asTile ? pinTitle : title))
     .accessibilityIdentifier("tab-\(index)")
     .accessibilityAddTraits(selected ? .isSelected : [])
     .contextMenu { tabActions(tab, in: space) }
@@ -989,25 +1077,34 @@ struct BrowserView: View {
 
   private var railNavigation: some View {
     VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 4) {
+      HStack(spacing: 0) {
+        if usesIntegratedTitlebar {
+          Spacer(minLength: 67)
+            .contentShape(Rectangle()).gesture(WindowDragGesture())
+        }
         navigationButtons
         control("Home", image: "house", id: "go-home", action: browser.goHome)
-        Spacer(minLength: 0)
-        privateBadge
+        if !usesIntegratedTitlebar { Spacer(minLength: 0) }
       }
-      Button(action: focusAddress) {
-        HStack {
-          Image(systemName: "magnifyingglass")
-          Text(browser.status.committedURL?.host ?? "Address or search").lineLimit(1)
-          Spacer(minLength: 0)
+      .buttonStyle(.plain)
+      HStack(spacing: 6) {
+        Button(action: focusAddress) {
+          HStack(spacing: 6) {
+            Image(systemName: selectedDocumentIdentity != nil ? "doc" : "magnifyingglass")
+              .foregroundStyle(.secondary)
+            Text(verbatim: selectedDocumentIdentity ?? browser.status.committedURL?.host ?? "Address or search")
+              .lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 9).frame(maxWidth: .infinity, minHeight: 31)
+          .background(.primary.opacity(0.065), in: .rect(cornerRadius: 9))
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("compact-address")
+        control("New Tab", image: "plus", id: "new-tab", action: browser.openTab)
+          .buttonStyle(.borderless)
       }
-      .accessibilityIdentifier("compact-address")
-      originLabel
-      ScrollView(.horizontal) {
-        HStack(spacing: 4) { pageTools }
-      }.scrollIndicators(.hidden)
-      Divider()
+      HStack(spacing: 4) { privateBadge; originLabel }
     }
   }
 
@@ -1156,7 +1253,12 @@ struct BrowserView: View {
   private func control(
     _ label: String, image: String, id: String, action: @escaping () -> Void
   ) -> some View {
-    Button(action: action) { Image(systemName: image) }
+    Button(action: action) {
+      Image(systemName: image)
+        .frame(minWidth: browser.appearance.layout == .vertical ? 23 : nil,
+               minHeight: browser.appearance.layout == .vertical ? 23 : nil)
+        .contentShape(Rectangle())
+    }
       .help(label)
       .accessibilityLabel(label)
       .accessibilityIdentifier(id)
