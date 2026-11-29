@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Run with Node 22+ and the macOS arm64 cefclient executable from the pinned CEF distribution.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
-import { protocol } from './cef-pipe.mjs';
+import { join } from 'node:path';
+import { evaluate, fixtureFrameKey, inPage, sampleExecutable, withBrowser } from './storage-fixture-browser.mjs';
 
-if (process.argv.length !== 3) throw new Error('Pass cefclient.app/Contents/MacOS/cefclient');
-const executable = await realpath(process.argv[2]);
-assert.equal(basename(executable), 'cefclient');
-const info = join(dirname(executable), '..', 'Info.plist');
-const bundleID = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', info], { encoding: 'utf8' });
-assert.equal(bundleID.trim(), 'org.cef.cefclient', 'Use the CEF sample application');
+const executable = await sampleExecutable(process.argv[2]);
 const profile = await mkdtemp(join(tmpdir(), 'sight-origin-storage-'));
 const servers = [];
 let requests = 0;
@@ -72,48 +65,6 @@ async function fixtureOrigin(host = '127.0.0.1') {
   return 'http://' + host + ':' + server.address().port;
 }
 
-async function until(check, reason) {
-  const deadline = Date.now() + 10000;
-  do {
-    const value = await check();
-    if (value) return value;
-    await delay(50);
-  } while (Date.now() < deadline);
-  throw new Error(reason);
-}
-
-async function evaluate(cdp, session, expression) {
-  const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
-    expression, returnByValue: true, awaitPromise: true,
-  }, session);
-  if (exceptionDetails) throw new Error('Fixture evaluation failed: ' + exceptionDetails.text);
-  return result.value;
-}
-
-async function inPage(cdp, url, run, browserContextId) {
-  const { targetId } = await cdp.send('Target.createTarget', { url, browserContextId });
-  try {
-    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-    const ready = 'document.readyState === "complete" && location.href === ' + JSON.stringify(url);
-    await until(() => evaluate(cdp, sessionId, ready), 'Fixture navigation timed out');
-    return await run(sessionId);
-  } finally {
-    await cdp.send('Target.closeTarget', { targetId });
-    await until(async () => !(await cdp.send('Target.getTargets')).targetInfos.some(t => t.targetId === targetId),
-      'Fixture tab did not close');
-  }
-}
-
-// Capture a live fixture's engine-issued key to test deletion independently of cold discovery.
-async function fixtureFrameKey(cdp, url) {
-  const child = await until(async () => (await cdp.send('Target.getTargets')).targetInfos
-    .find(target => target.type === 'iframe' && target.url === url.href), 'Missing fixture iframe');
-  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: child.targetId, flatten: true });
-  const { frameTree } = await cdp.send('Page.getFrameTree', {}, sessionId);
-  const { storageKey } = await cdp.send('Storage.getStorageKeyForFrame', { frameId: frameTree.frame.id }, sessionId);
-  return storageKey;
-}
-
 async function checkPartition(cdp, top, embedded, { seed = false, database = true, local = true,
   localOnly = false, captureKey = false, browserContextId } = {}) {
   return inPage(cdp, top + '/', async session => {
@@ -133,30 +84,6 @@ async function checkPartition(cdp, top, embedded, { seed = false, database = tru
       'Unexpected cross-site partition data');
     if (captureKey) return fixtureFrameKey(cdp, frameURL);
   }, browserContextId);
-}
-
-async function withBrowser(run) {
-  const child = spawn(executable, [
-    '--use-mock-keychain', '--disable-background-networking', '--disable-extensions',
-    '--remote-debugging-pipe', '--window-size=1280,840', '--url=about:blank',
-    '--cache-path=' + profile, '--user-data-dir=' + profile,
-  ], { cwd: profile, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
-  const closed = once(child, 'close');
-  const cdp = protocol(child);
-  try {
-    const { product } = await cdp.send('Browser.getVersion');
-    console.log('Testing ' + product);
-    const initial = await until(async () => (await cdp.send('Target.getTargets')).targetInfos
-      .find(target => target.type === 'page' && target.url === 'about:blank'), 'CEF initial window');
-    await run(cdp);
-    // Closing the final native window lets CEF shut down its profile normally.
-    await cdp.send('Target.closeTarget', { targetId: initial.targetId });
-    const [code] = await Promise.race([closed, delay(10000, [], { ref: false })]);
-    assert.equal(code, 0, 'cefclient did not quit cleanly');
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    await closed;
-  }
 }
 
 const seedDatabase = `new Promise((resolve, reject) => {
@@ -252,7 +179,7 @@ try {
   const inspect = (cdp, origin) => inPage(cdp, origin + '/', session => evaluate(cdp, session, state));
 
   let selectedPartition, selectedLocal, siblingLocal;
-  await withBrowser(async cdp => {
+  await withBrowser(executable, profile, async cdp => {
     for (const origin of [target, sibling]) {
       await inPage(cdp, origin + '/', session => evaluate(cdp, session, seedMixed));
       assert.deepEqual(await inspect(cdp, origin), full);
@@ -294,7 +221,7 @@ try {
     });
   });
 
-  await withBrowser(async cdp => {
+  await withBrowser(executable, profile, async cdp => {
     const { browserContextId } = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true });
     try {
       await inPage(cdp, privateOnly + '/', session => evaluate(cdp, session, seedMixed), browserContextId);
@@ -382,7 +309,7 @@ try {
     }
   });
 
-  await withBrowser(async cdp => {
+  await withBrowser(executable, profile, async cdp => {
     const rows = await databaseFootprints(cdp);
     assert.ok(!rows.some(row => row.key === target + '/'), 'First-party footprint returned after restart');
     assert.equal(embeddedKey(rows, target, embeddingSite), selectedPartition);
@@ -410,7 +337,7 @@ try {
     }
   });
 
-  await withBrowser(async cdp => {
+  await withBrowser(executable, profile, async cdp => {
     const rows = await databaseFootprints(cdp);
     assert.ok(!rows.some(r => r.key === selectedPartition || r.key === deletedDatabase + '/'));
     await checkPartition(cdp, embeddingSite, target, { database: false });
@@ -433,7 +360,7 @@ try {
     }
     console.log('PASS cold IndexedDB inventory, embedded-key removal, private isolation and surviving partition after restart');
   });
-  await withBrowser(async cdp => {
+  await withBrowser(executable, profile, async cdp => {
     const before = requests;
     const settings = await inPage(cdp, 'chrome://settings/content/all', session => evaluate(cdp, session, settingsInventory));
     const remaining = settings.filter(row => row.origin === localChild + '/' && row.partitioned);
