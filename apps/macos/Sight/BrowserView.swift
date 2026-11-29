@@ -897,6 +897,8 @@ struct BrowserView: View {
 
   @ViewBuilder
   private func tabActions(_ tab: BrowserTab, in space: BrowserSpace) -> some View {
+    Button("Duplicate Tab") { browser.duplicateTab(tab.id) }
+      .disabled(!browser.ready || !tab.canDuplicate)
     if browser.canSplit(with: tab.id) {
       Button("Split With Selected Tab") { browser.splitWithTab(tab.id) }
     }

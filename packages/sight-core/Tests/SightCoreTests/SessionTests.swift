@@ -31,6 +31,70 @@ import Testing
   #expect(session.selectedID == nil)
 }
 
+@Test func duplicateKeepsSourceSpaceAndSplitAndOpensAnOrdinaryTab() throws {
+  var session = BrowserSession()
+  let home = URL(string: "https://example.test/home")!
+  let current = URL(string: "https://example.test/current#section")!
+  let source = session.open(url: home)
+  session.pinTab(source)
+  session.update(source, url: current, title: "Current page")
+  let other = session.open(url: home)
+  let paired = session.pairSelected(with: source)
+  #expect(paired)
+  let split = session.activeSplit
+  let space = session.selectedSpaceID
+  let newSpace = session.createSpace("Other")
+  let second = try #require(newSpace)
+  session.selectSpace(second)
+  let duplicate = session.duplicateTab(source)
+  let copy = try #require(duplicate)
+  #expect(session.selectedSpaceID == space)
+  #expect(session.selectedID == copy.id)
+  #expect(session.tabs.map(\.id) == [source, copy.id, other])
+  #expect(copy.url == current && copy.title == "Current page")
+  #expect(copy.pin == nil && session.tab(source)?.pin?.home == home)
+  #expect(session.activeSplit == nil && session.selectedSpace.splits.first == split)
+  let next = session.duplicateTab(copy.id)
+  let nextID = try #require(next).id
+  #expect(session.tabs.map(\.id) == [source, copy.id, nextID, other])
+}
+
+@Test func duplicatingAnUnopenedSharedPinKeepsTheCopyDeviceLocal() throws {
+  var sender = BrowserSession()
+  let home = URL(string: "https://shared.example.test/")!
+  let pin = sender.open(url: home)
+  sender.pinTab(pin)
+  let shared = SharedProfile(id: nil, name: "Default", session: sender, library: BrowsingLibrary())
+  var receiver = BrowserSession()
+  var library = BrowsingLibrary()
+  try shared.apply(to: nil, session: &receiver, library: &library)
+  let duplicate = receiver.duplicateTab(pin)
+  let copy = try #require(duplicate)
+  #expect(receiver.tab(pin)?.isUnopenedPin == true)
+  #expect(receiver.tabs.map(\.id) == [pin, copy.id])
+  #expect(copy.url == home && copy.pin == nil)
+  let outgoing = SharedProfile(id: nil, name: "Default", session: receiver, library: library)
+  #expect(outgoing == shared)
+}
+
+@Test func duplicateRequiresAWebAddressAndInheritsPrivateMode() {
+  var session = BrowserSession()
+  for url in [
+    nil, URL(string: "file:///fixture.md"), URL(string: "safari-web-extension://abc/options"),
+    URL(string: "https://user:pass@example.test/"),
+  ] {
+    let id = session.open(url: url)
+    let copy = session.duplicateTab(id)
+    #expect(copy == nil && session.selectedID == id)
+  }
+  let local = session.openLocalDocument(named: "Fixture", isPrivate: false)
+  let localCopy = session.duplicateTab(local)
+  #expect(localCopy == nil)
+  let privateTab = session.open(url: URL(string: "https://example.test/private"), isPrivate: true)
+  let copy = session.duplicateTab(privateTab)
+  #expect(copy?.isPrivate == true && copy?.isRestorable == false)
+}
+
 @Test func unknownIDsDoNotMutateState() {
   var session = BrowserSession()
   #expect(session.reopenLast() == nil)
@@ -41,6 +105,7 @@ import Testing
   session.move(unknown, to: 1)
   session.update(unknown, url: nil, title: "Unreachable")
   session.close(unknown)
+  session.duplicateTab(unknown)
   #expect(session == before)
   #expect(session.selectedID == id)
   #expect(!session.canReopen)

@@ -1666,6 +1666,54 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testDuplicateLoadsDormantSourceAddressAndRestoresOnlyRegularCopies() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SessionStore(directory: directory)
+    let regular = URL(string: "http://127.0.0.1:8765/index.html")!
+    let privateURL = URL(string: "http://127.0.0.1:8765/second.html?private-copy")!
+    var saved = BrowserSession()
+    let source = saved.open(url: regular)
+    let blank = saved.open()
+    try await store.save(saved)
+    let browser = BrowserController(store: store, sessionDirectory: directory)
+    await browser.start()
+    browser.addressText = "https://draft.example.test/"
+    XCTAssertFalse(browser.canDuplicateSelectedTab)
+    browser.duplicateTab(blank)
+    XCTAssertEqual(browser.session, saved)
+    browser.duplicateTab(source)
+    let copy = try XCTUnwrap(browser.session.selectedID)
+    let loaded = await waitUntil { browser.status.committedURL == regular && !browser.status.isLoading }
+    XCTAssertTrue(loaded)
+    XCTAssertNil(browser.page(for: source))
+    XCTAssertEqual(browser.session.tabs.map(\.id), [source, copy, blank])
+    XCTAssertFalse(try XCTUnwrap(browser.selectedPage).canGoBack)
+
+    browser.openPrivateTab()
+    browser.openExternalLink(privateURL)
+    let privateLoaded = await waitUntil { browser.status.committedURL == privateURL && !browser.status.isLoading }
+    XCTAssertTrue(privateLoaded)
+    let original = try XCTUnwrap(browser.selectedPage)
+    browser.togglePalette()
+    let palette = try XCTUnwrap(browser.palette)
+    palette.query = "Duplicate Tab"
+    let available = await waitUntil { palette.rows.contains { $0.id == .action(.duplicateTab) } }
+    XCTAssertTrue(available)
+    palette.activate(.action(.duplicateTab))
+    let privateCopyLoaded = await waitUntil { browser.selectedPage !== original && browser.status.committedURL == privateURL }
+    XCTAssertTrue(privateCopyLoaded)
+    let duplicate = try XCTUnwrap(browser.selectedPage)
+    XCTAssertTrue(browser.isPrivateSelection)
+    XCTAssertTrue(duplicate.webView.configuration.websiteDataStore === original.webView.configuration.websiteDataStore)
+    XCTAssertFalse(duplicate.webView.configuration.websiteDataStore.isPersistent)
+    await browser.flush()
+    guard case .restored(let restored) = try await store.load() else { return XCTFail("Missing regular workspace") }
+    XCTAssertEqual(restored.tabs.map(\.id), [source, copy, blank])
+    XCTAssertEqual(restored.tab(copy)?.url, regular)
+  }
+
+  @MainActor
   func testRestoreOnlyRealizesSelectedPageForOneTwentyAndOneHundredTabs() async throws {
     for count in [1, 20, 100] {
       let directory = temporaryDirectory()

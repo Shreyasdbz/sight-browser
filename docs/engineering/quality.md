@@ -14,6 +14,12 @@ This policy applies as each feature lands. For each change test the nearest publ
 | Persona/agent evals | (1) keyboard-heavy multitasker restores work, (2) heavy tab user never loses a dormant tab, (3) developer asks local MCP for approved context, (4) privacy-sensitive user declines AI/context. Add adversarial page instructions and permission denial as deterministic negative fixtures. Record task outcome, unintended writes/data, allowed tool calls and time. |
 | Migration/recovery | Prior and corrupt snapshots, disk full/permission failure, interrupted atomic write, downgrade/newer schema, account switch, offline/out-of-order sync, tombstones and long-absent device restore. Benchmark a backup restore before enabling hosted data writes. |
 
+## Duplicating a tab
+
+On physical Apple silicon macOS 27.2.1 at 1280 × 840, right-clicking a background WebKit tab and choosing **Duplicate Tab** opened its address. Navigating the copy left the original on its page. The File menu and Cmd+K opened further copies. In the embedded Chromium fixture, closing a regular copy returned to a source whose Forward history still worked. A private copy read its source’s private cookie and local storage. [Board acceptance](https://github.com/Shreyasdbz/sight-browser/issues/129)
+
+The app-hosted test duplicates a dormant tab without realizing its source, then duplicates a private tab through the palette. After saving, the regular workspace contains the regular copy and excludes both private tabs. Portable tests cover the copy’s Space, position, independence from the source split and pin, and ineligible destinations.
+
 ## Modified link clicks
 
 On physical Apple silicon macOS 27.2.1, Command-click opened a background destination in WebKit and embedded Chromium. The WebKit address field stayed on the source and Chromium’s source field still accepted typing. Selecting the background tab displayed the expected destination. In a private tab, Shift-Command-click on a link with `target="_blank"` selected a private sibling. The Chromium destination saw the private cookie and local storage marker, and the regular saved session excluded the private URL. An off-fixture Command-click produced zero new Chromium tabs or observer requests. A scripted modified click without user input opened zero WebKit tabs in the companion check. The WebKit XCUITest runner did not start its test on this host. Process-targeted native controls and window-server mouse events exercised the installed test apps. [Browser workflow](feature-1-session.md#opening-links-in-tabs)

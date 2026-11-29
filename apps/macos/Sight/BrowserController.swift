@@ -747,6 +747,16 @@ final class BrowserController {
 
   func openRegularTab() { openTab(isPrivate: false) }
 
+  var canDuplicateSelectedTab: Bool {
+    ready && session.selectedID.flatMap(session.tab)?.canDuplicate == true
+  }
+
+  func duplicateTab(_ id: UUID?) {
+    guard ready, let id, let copy = session.duplicateTab(id) else { return }
+    revealSelection(navigatingTo: copy.url)
+    if !copy.isPrivate { save() }
+  }
+
   private func openTab(isPrivate: Bool) {
     guard ready else { return }
     session.open(isPrivate: isPrivate)
