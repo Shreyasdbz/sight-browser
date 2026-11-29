@@ -75,6 +75,7 @@ struct BrowserView: View {
 
   private enum NameAction {
     case newProfile
+    case renameProfile(UUID)
     case newSpace
     case renameSpace(UUID)
     case newGroup(UUID?)
@@ -82,6 +83,7 @@ struct BrowserView: View {
 
     var title: String {
       switch self {
+      case .renameProfile: "Rename Profile"
       case .newProfile: "New Profile"
       case .newSpace: "New Space"
       case .renameSpace: "Rename Space"
@@ -95,7 +97,7 @@ struct BrowserView: View {
       case .newProfile: "Create Profile"
       case .newSpace: "Create Space"
       case .newGroup: "Create Group"
-      case .renameSpace, .renameGroup: "Rename"
+      case .renameProfile, .renameSpace, .renameGroup: "Rename"
       }
     }
   }
@@ -325,6 +327,7 @@ struct BrowserView: View {
         TextField("Name", text: $name)
         Button("Cancel", role: .cancel) {}
         Button(naming?.confirmation ?? "Save Name", action: saveName)
+          .disabled(!canSaveName)
           .keyboardShortcut(.defaultAction)
       }
       .alert("Replace this workspace?", isPresented: $showImportConfirmation) {
@@ -674,6 +677,15 @@ struct BrowserView: View {
       }
       Divider()
       Button("New Profile…") { prompt(.newProfile) }
+      if let id = browser.profile.id {
+        Button("Rename Profile…") { prompt(.renameProfile(id), currentName: browser.profile.name) }
+      }
+      if browser.profiles.count > 1 {
+        Button("Move Profile Earlier") { moveProfile(earlier: true) }
+          .disabled(browser.profiles.first?.id == browser.profile.id)
+        Button("Move Profile Later") { moveProfile(earlier: false) }
+          .disabled(browser.profiles.last?.id == browser.profile.id)
+      }
     } label: {
       Label(browser.profile.name, systemImage: "person.crop.circle").lineLimit(1)
     }
@@ -920,11 +932,27 @@ struct BrowserView: View {
     showNamePrompt = true
   }
 
+  private func moveProfile(earlier: Bool) {
+    do { try browser.moveCurrentProfile(earlier: earlier) }
+    catch { workspaceError = "Sight could not save the profile order." }
+  }
+
+  private var canSaveName: Bool {
+    switch naming {
+    case .newProfile: browser.availableProfileName(name) != nil
+    case .renameProfile(let id): browser.availableProfileName(name, renaming: id) != nil
+    default: true
+    }
+  }
+
   private func saveName() {
     switch naming {
     case .newProfile:
       let profileName = name
       Task { await browser.createProfile(profileName) }
+    case .renameProfile(let id):
+      do { try browser.renameProfile(id, to: name) }
+      catch { workspaceError = "Sight could not save the profile name." }
     case .newSpace: browser.createSpace(name)
     case .renameSpace(let id): browser.renameSpace(id, to: name)
     case .newGroup(let parent):

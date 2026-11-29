@@ -321,12 +321,37 @@ final class BrowserController {
     return "\(scheme)://\(displayHost)\(port)"
   }
 
-  func createProfile(_ name: String) async {
+  func availableProfileName(_ name: String, renaming id: UUID? = nil) -> String? {
     let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard ready, !clean.isEmpty, !profiles.contains(where: { $0.name == clean }) else { return }
+    guard !clean.isEmpty,
+      !profiles.contains(where: { $0.name == clean && (id == nil || $0.id != id) })
+    else { return nil }
+    return clean
+  }
+
+  func createProfile(_ name: String) async {
+    guard ready, let clean = availableProfileName(name) else { return }
     let id = UUID()
     do { try registerProfile(id, name: clean) } catch { return }
     await selectProfile(id)
+  }
+
+  func renameProfile(_ id: UUID, to name: String) throws {
+    guard ready, profile.id == id, let clean = availableProfileName(name, renaming: id),
+      clean != profile.name else { return }
+    try registerProfile(id, name: clean)
+    profile = Profile(id: id, name: clean)
+    workspaceDidChange?(false)
+  }
+
+  func moveCurrentProfile(earlier: Bool) throws {
+    guard ready, let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+    let neighbor = index + (earlier ? -1 : 1)
+    guard profiles.indices.contains(neighbor) else { return }
+    var updated = profiles
+    updated.swapAt(index, neighbor)
+    try storeProfiles(updated)
+    workspaceDidChange?(false)
   }
 
   var currentSharedProfile: SharedProfile {
