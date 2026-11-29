@@ -125,6 +125,18 @@ public struct BrowsingLibrary: Codable, Equatable, Sendable {
     lastImportedURLs = saved.lastImportedURLs
   }
 
+  mutating func applySharedPages(bookmarks incoming: [Page], readingList: [Page]) {
+    if let receipt = lastImportedURLs {
+      let existing = Dictionary(uniqueKeysWithValues: bookmarks.map { ($0.url, $0) })
+      lastImportedURLs = Set(
+        incoming.compactMap { page in
+          receipt.contains(page.url) && existing[page.url] == page ? page.url : nil
+        })
+    }
+    bookmarks = incoming
+    if self.readingList != readingList { savedForReading = readingList }
+  }
+
   fileprivate var isValid: Bool {
     history.count <= 1_000 && Self.valid(history) && Self.valid(bookmarks)
       && Self.valid(readingList)

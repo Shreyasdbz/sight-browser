@@ -136,7 +136,7 @@ public enum WorkspaceArchive {
         throw SessionStoreError.corruptSnapshot
       }
       return try snapshot.session.restore(allowExtensionPages: allowExtensionPages)
-    case 2, 3, 4:
+    case 2, 3, 4, 5:
       guard let snapshot = try? decoder.decode(Envelope.self, from: bytes) else {
         throw SessionStoreError.corruptSnapshot
       }

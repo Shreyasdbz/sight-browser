@@ -33,12 +33,25 @@ public struct SharedProfile: Equatable, Sendable {
     spaces = session.spaces.map { space in
       let pins = space.tabs.compactMap { tab -> Pin? in
         guard tab.isRestorable, let pin = tab.pin else { return nil }
-        return Pin(id: tab.id, home: pin.home, savedTitle: pin.savedTitle, groupID: pin.groupID)
+        return Pin(
+          id: pin.sharedID ?? tab.id, home: pin.home, savedTitle: pin.savedTitle,
+          groupID: pin.groupID)
       }
       return Space(id: space.id, name: space.name, groups: space.groups, pins: pins)
     }
     bookmarks = library.bookmarks
     readingList = library.readingList
+  }
+
+  /// Adopts a conflict-resolved profile on its owning device. Session and library change together.
+  /// Local navigation, private tabs, history and bookmark import ownership stay device-local.
+  public func apply(
+    to profileID: UUID?, session: inout BrowserSession, library: inout BrowsingLibrary
+  ) throws {
+    try validate()
+    guard id == profileID else { throw SessionStoreError.corruptSnapshot }
+    session.applySharedSpaces(spaces)
+    library.applySharedPages(bookmarks: bookmarks, readingList: readingList)
   }
 
   private struct File: Codable {
@@ -96,5 +109,94 @@ public struct SharedProfile: Equatable, Sendable {
         else { throw SessionStoreError.corruptSnapshot }
       }
     }
+  }
+}
+
+extension BrowserSession {
+  /// Builds the receiving device's view of the resolved catalog before committing any changes.
+  func projecting(_ incoming: [SharedProfile.Space], closedIDs: [UUID]) -> (
+    spaces: [BrowserSpace], active: UUID
+  ) {
+    let tabs = spaces.flatMap(\.tabs)
+    let oldPins = Dictionary(
+      uniqueKeysWithValues: tabs.compactMap { tab in
+        tab.pin.map { ($0.sharedID ?? tab.id, tab) }
+      })
+    let reserved = Set(tabs.map(\.id) + closedIDs)
+    var result = incoming.map { shared in
+      BrowserSpace(
+        id: shared.id, name: shared.name,
+        tabs: shared.pins.map { pin in
+          // A shared file can name an ID already used by a private, ordinary or recently closed tab.
+          var tab =
+            oldPins[pin.id]
+            ?? BrowserTab(
+              id: reserved.contains(pin.id) ? UUID() : pin.id, isPrivate: false, isUnopenedPin: true
+            )
+          if tab.isUnopenedPin {
+            tab.url = pin.home
+            tab.title = pin.savedTitle
+          }
+          tab.pin = BrowserPin(
+            sharedID: tab.id == pin.id ? nil : pin.id, home: pin.home, savedTitle: pin.savedTitle,
+            groupID: pin.groupID)
+          return tab
+        }, groups: shared.groups)
+    }
+    let pinIDs = Set(result.flatMap(\.tabs).map(\.id))
+    let destinations = Dictionary(uniqueKeysWithValues: result.indices.map { (result[$0].id, $0) })
+    // Replace pin slots in their shared order while keeping unrelated local tab positions.
+    for space in spaces {
+      guard let destination = destinations[space.id] else { continue }
+      var orderedPins = result[destination].tabs.makeIterator()
+      result[destination].tabs = space.tabs.compactMap { tab in
+        if pinIDs.contains(tab.id) || tab.isUnopenedPin { return orderedPins.next() }
+        var local = tab
+        local.pin = nil
+        return local
+      }
+      result[destination].tabs.append(contentsOf: orderedPins)
+    }
+    for space in spaces where destinations[space.id] == nil {
+      for var tab in space.tabs where !pinIDs.contains(tab.id) && !tab.isUnopenedPin {
+        tab.pin = nil
+        result[0].tabs.append(tab)
+      }
+    }
+    let tabLocations = Dictionary(
+      uniqueKeysWithValues: result.indices.flatMap { index in
+        result[index].tabs.map { ($0.id, index) }
+      })
+    for space in spaces {
+      for split in space.splits {
+        // Keep the panes that still live together, including the original widths.
+        let bySpace = Dictionary(grouping: split.tabs.indices, by: { tabLocations[split.tabs[$0]] })
+        for (destination, indices) in bySpace {
+          guard let destination, indices.count >= 2 else { continue }
+          result[destination].splits.append(
+            indices.count == split.tabs.count
+              ? split
+              : BrowserSplit(
+                tabs: indices.map { split.tabs[$0] }, sizes: indices.map { split.sizes[$0] }))
+        }
+      }
+      if let id = space.selectedID, let destination = tabLocations[id],
+        space.id == result[destination].id
+      {
+        result[destination].selectedID = id
+      }
+    }
+    let currentID = selectedID
+    var activeSpace = selectedSpaceID
+    if let currentID, let destination = tabLocations[currentID] {
+      result[destination].selectedID = currentID
+      activeSpace = result[destination].id
+    } else if destinations[selectedSpaceID] == nil {
+      activeSpace = result[0].id
+    }
+    for index in result.indices where result[index].selectedID == nil {
+      result[index].selectedID = result[index].tabs.first { !$0.isUnopenedPin }?.id
+    }
+    return (result, activeSpace)
   }
 }

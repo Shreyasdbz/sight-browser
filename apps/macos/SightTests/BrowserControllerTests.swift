@@ -1710,6 +1710,65 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testSharedProfileRoundTripKeepsAnUnopenedPinAndBothDevicesLocalPages() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let home = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    let article = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/second.html"))
+    var sender = BrowserSession()
+    let pin = sender.open(url: home)
+    sender.pinTab(pin)
+    sender.update(pin, url: article, title: "Only on sender")
+    let senderTab = sender.open(url: article)
+    var senderLibrary = BrowsingLibrary()
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    let localTab = try XCTUnwrap(browser.session.selectedID)
+    browser.addressText = article.absoluteString
+    XCTAssertTrue(browser.submitAddress())
+    let loaded = await waitUntil { browser.status.committedURL == article }
+    XCTAssertTrue(loaded)
+    let activePage = try XCTUnwrap(browser.selectedPage)
+    browser.addressText = "unfinished address"
+    let incoming = SharedProfile(id: nil, name: "Default", session: sender, library: senderLibrary)
+    XCTAssertTrue(try browser.applySharedProfile(incoming))
+    XCTAssertTrue(try browser.applySharedProfile(incoming))
+    XCTAssertEqual(browser.addressText, "unfinished address")
+    XCTAssertEqual(browser.session.selectedID, localTab)
+    XCTAssertTrue(browser.selectedPage === activePage)
+    XCTAssertNil(browser.displayedView(for: pin))
+    XCTAssertNil(browser.session.tab(senderTab))
+    browser.bookmarkSelected()
+    let outgoing = SharedProfile(id: nil, name: "Default", session: browser.session, library: browser.library)
+    try SharedProfile.decode(outgoing.encode()).apply(to: nil, session: &sender, library: &senderLibrary)
+    XCTAssertEqual(senderLibrary.bookmarks.map(\.url), [article])
+    XCTAssertNil(sender.tab(localTab))
+    XCTAssertEqual(sender.tab(pin)?.url, article)
+    XCTAssertEqual(sender.selectedID, senderTab)
+    await browser.flush()
+
+    let restored = BrowserController(sessionDirectory: directory)
+    await restored.start()
+    XCTAssertEqual(restored.session.selectedID, localTab)
+    XCTAssertNil(restored.displayedView(for: pin))
+    restored.selectTab(pin)
+    let opened = await waitUntil { restored.status.committedURL == home }
+    XCTAssertTrue(opened)
+    let pinPage = try XCTUnwrap(restored.selectedPage)
+    restored.addressText = article.absoluteString
+    XCTAssertTrue(restored.submitAddress())
+    let navigated = await waitUntil { restored.status.committedURL == article }
+    XCTAssertTrue(navigated)
+    sender.renameSpace(sender.selectedSpaceID, to: "Renamed")
+    let renamed = SharedProfile(id: nil, name: "Default", session: sender, library: senderLibrary)
+    XCTAssertTrue(try restored.applySharedProfile(renamed))
+    XCTAssertTrue(restored.selectedPage === pinPage)
+    XCTAssertEqual(restored.session.selectedSpace.name, "Renamed")
+    XCTAssertEqual(restored.status.committedURL, article)
+    await restored.flush()
+  }
+
+  @MainActor
   func testWorkspaceRestoreKeepsOtherSpacesDormantAndRetainsPinnedHomeAfterClose() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

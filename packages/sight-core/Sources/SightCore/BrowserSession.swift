@@ -19,6 +19,8 @@ public struct BrowserTab: Equatable, Identifiable, Sendable {
   /// Whether a tab may enter a regular session snapshot or recently closed list.
   public var isRestorable: Bool { !isPrivate && !isLocalDocument }
   public internal(set) var pin: BrowserPin?
+  /// True until this device first opens a pin received from another device.
+  public internal(set) var isUnopenedPin = false
 
   /// A folder's pins are ordered separately from root pins and unpinned tabs.
   public var section: Section {
@@ -29,6 +31,8 @@ public struct BrowserTab: Equatable, Identifiable, Sendable {
 
 /// A durable destination, independent of the tab's current page.
 public struct BrowserPin: Equatable, Sendable {
+  /// Present when this device uses a different local tab ID for the shared pin.
+  var sharedID: UUID? = nil
   public internal(set) var home: URL
   /// The title captured when pinned. Older pins can use the home destination as their label.
   public internal(set) var savedTitle: String?
@@ -145,6 +149,7 @@ public struct BrowserSession: Equatable, Sendable {
   public mutating func pairSelected(with id: UUID) -> Bool {
     guard let selectedID, canPairSelected(with: id) else { return false }
     let space = active
+    activatePin(id, in: space)
     spaces[space].splits.append(BrowserSplit(left: selectedID, right: id))
     return true
   }
@@ -163,6 +168,7 @@ public struct BrowserSession: Equatable, Sendable {
       let position = spaces[space].splits[split].tabs.firstIndex(of: anchor),
       splitCandidates.contains(where: { $0.id == id })
     else { return false }
+    activatePin(id, in: space)
     spaces[space].splits[split].insert(id, at: before ? position : position + 1)
     return true
   }
@@ -291,6 +297,7 @@ public struct BrowserSession: Equatable, Sendable {
   /// Selects an existing tab; unknown identities are ignored.
   public mutating func select(_ id: UUID) {
     guard let location = locate(id) else { return }
+    spaces[location.space].tabs[location.tab].isUnopenedPin = false
     selectedSpaceID = spaces[location.space].id
     spaces[location.space].selectedID = id
   }
@@ -298,6 +305,7 @@ public struct BrowserSession: Equatable, Sendable {
   /// Updates metadata after a committed navigation; unknown identities are ignored.
   public mutating func update(_ id: UUID, url: URL?, title: String?) {
     guard let location = locate(id) else { return }
+    spaces[location.space].tabs[location.tab].isUnopenedPin = false
     spaces[location.space].tabs[location.tab].url = url
     spaces[location.space].tabs[location.tab].title = title
   }
@@ -350,7 +358,9 @@ public struct BrowserSession: Equatable, Sendable {
     var tab = removeTab(from: source)
     tab.pin?.groupID = nil
     spaces[destination].tabs.append(tab)
-    if spaces[destination].selectedID == nil { spaces[destination].selectedID = id }
+    if spaces[destination].selectedID == nil, !tab.isUnopenedPin {
+      spaces[destination].selectedID = id
+    }
   }
 
   /// Pins a public tab at its current web URL without changing its identity.
@@ -361,13 +371,17 @@ public struct BrowserSession: Equatable, Sendable {
     guard tab.isRestorable, tab.pin == nil, let url = tab.url,
       AddressIntent.allowsNavigation(to: url)
     else { return }
+    let occupied = spaces.contains { space in
+      space.tabs.contains { $0.pin?.sharedID == id }
+    }
     spaces[location.space].tabs[location.tab].pin = BrowserPin(
-      home: url, savedTitle: tab.title, groupID: nil)
+      sharedID: occupied ? UUID() : nil, home: url, savedTitle: tab.title, groupID: nil)
   }
 
   /// Removes pin and group membership while retaining the tab and current page.
   public mutating func unpinTab(_ id: UUID) {
     guard let location = locate(id) else { return }
+    spaces[location.space].tabs[location.tab].isUnopenedPin = false
     spaces[location.space].tabs[location.tab].pin = nil
   }
 
@@ -440,7 +454,9 @@ public struct BrowserSession: Equatable, Sendable {
       } else if spaces[location.space].selectedID == id, spaces[location.space].tabs.count > 1 {
         let next =
           location.tab + 1 < spaces[location.space].tabs.count ? location.tab + 1 : location.tab - 1
-        spaces[location.space].selectedID = spaces[location.space].tabs[next].id
+        let nextID = spaces[location.space].tabs[next].id
+        activatePin(nextID, in: location.space)
+        spaces[location.space].selectedID = nextID
       }
       return
     }
@@ -536,6 +552,9 @@ public struct BrowserSession: Equatable, Sendable {
       let remaining = spaces[location.space].tabs
       spaces[location.space].selectedID =
         partner ?? (remaining.isEmpty ? nil : remaining[min(location.tab, remaining.count - 1)].id)
+      if let selected = spaces[location.space].selectedID {
+        activatePin(selected, in: location.space)
+      }
     }
     return removed
   }
@@ -554,6 +573,12 @@ public struct BrowserSession: Equatable, Sendable {
     return partner
   }
 
+  private mutating func activatePin(_ id: UUID, in space: Int) {
+    if let index = spaces[space].tabs.firstIndex(where: { $0.id == id }) {
+      spaces[space].tabs[index].isUnopenedPin = false
+    }
+  }
+
   private func hasGroup(_ id: UUID?, in space: Int) -> Bool {
     id.map { id in spaces[space].groups.contains { $0.id == id } } ?? true
   }
@@ -569,14 +594,35 @@ public struct BrowserSession: Equatable, Sendable {
 }
 
 extension BrowserSession {
+  /// Applies a resolved shared catalog without opening a renderer or replacing local navigation.
+  /// A removed Space's local pages and close history move to the first surviving Space.
+  mutating func applySharedSpaces(_ incoming: [SharedProfile.Space]) {
+    let projected = projecting(incoming, closedIDs: closed.map(\.tab.id))
+    let retained = Set(projected.spaces.map(\.id))
+    closed = closed.map { item in
+      retained.contains(item.spaceID)
+        ? item
+        : ClosedTab(
+          tab: item.tab, originalIndex: item.originalIndex, spaceID: projected.spaces[0].id)
+    }
+    spaces = projected.spaces
+    selectedSpaceID = projected.active
+  }
+}
+
+extension BrowserSession {
   struct Snapshot: Codable {
     struct Tab: Codable {
+      let sharedID: UUID?
+      let unopened: Bool?
       let metadata: LegacySnapshot.Tab
       let home: URL?
       let savedTitle: String?
       let groupID: UUID?
 
       init(_ tab: BrowserTab) {
+        sharedID = tab.pin?.sharedID
+        unopened = tab.isUnopenedPin ? true : nil
         metadata = LegacySnapshot.Tab(tab)
         home = tab.pin?.home
         savedTitle = tab.pin?.savedTitle
@@ -586,12 +632,17 @@ extension BrowserSession {
       func restore(groupIDs: Set<UUID>, allowExtensionPages: Bool) throws -> BrowserTab {
         var tab = try metadata.restore(allowExtensionPages: allowExtensionPages)
         if !allowExtensionPages, BrowserSession.isExtensionPage(home) { return tab }
+        if unopened == true {
+          guard let home, home == tab.url else { throw SessionStoreError.corruptSnapshot }
+          tab.isUnopenedPin = true
+        }
         if let home {
           guard AddressIntent.allowsNavigation(to: home),
             groupID.map(groupIDs.contains) ?? true
           else { throw SessionStoreError.corruptSnapshot }
-          tab.pin = BrowserPin(home: home, savedTitle: savedTitle, groupID: groupID)
-        } else if groupID != nil || savedTitle != nil {
+          tab.pin = BrowserPin(
+            sharedID: sharedID, home: home, savedTitle: savedTitle, groupID: groupID)
+        } else if groupID != nil || savedTitle != nil || sharedID != nil {
           throw SessionStoreError.corruptSnapshot
         }
         return tab
@@ -621,7 +672,7 @@ extension BrowserSession {
         {
           return BrowserSplit(left: left, right: right, fraction: fraction)
         }
-        guard version == 4, left == nil, right == nil, fraction == nil, let tabs, let sizes,
+        guard version >= 4, left == nil, right == nil, fraction == nil, let tabs, let sizes,
           (3...BrowserSplit.maximumCount).contains(tabs.count), sizes.count == tabs.count,
           sizes.allSatisfy(\.isFinite)
         else { throw SessionStoreError.corruptSnapshot }
@@ -653,15 +704,17 @@ extension BrowserSession {
         groups = space.groups
         selectedID =
           tabs.first { $0.metadata.id == space.selectedID }?.metadata.id
-          ?? tabs.first?.metadata.id
+          ?? tabs.first { $0.unopened != true }?.metadata.id
       }
 
       func restore(version: Int, allowExtensionPages: Bool) throws -> BrowserSpace {
         let groupIDs = try PinnedGroup.validate(groups)
         guard BrowserSession.cleanName(name) == name,
-          selectedID.map({ id in tabs.contains { $0.metadata.id == id } }) ?? tabs.isEmpty
+          selectedID.map({ id in tabs.contains { $0.metadata.id == id && $0.unopened != true } })
+            ?? tabs.allSatisfy({ $0.unopened == true }),
+          version >= 5 || tabs.allSatisfy({ $0.unopened == nil && $0.sharedID == nil })
         else { throw SessionStoreError.corruptSnapshot }
-        let tabIDs = Set(tabs.map(\.metadata.id))
+        let tabIDs = Set(tabs.filter { $0.unopened != true }.map(\.metadata.id))
         var occupied: Set<UUID> = []
         let restoredSplits = try (splits ?? []).map { record in
           let split = try record.restore(version: version)
@@ -703,6 +756,11 @@ extension BrowserSession {
     }
 
     var version: Int {
+      if spaces.contains(where: {
+        $0.tabs.contains(where: { $0.unopened == true || $0.sharedID != nil })
+      }) {
+        return 5
+      }
       if spaces.contains(where: { $0.splits?.contains(where: { $0.tabs != nil }) == true }) {
         return 4
       }
@@ -713,8 +771,12 @@ extension BrowserSession {
       let spaceIDs = Set(spaces.map(\.id))
       let tabIDs = spaces.flatMap { $0.tabs.map(\.metadata.id) } + closed.map(\.tab.id)
       let groupIDs = spaces.flatMap { $0.groups.map(\.id) }
+      let pinIDs = spaces.flatMap { space in
+        space.tabs.compactMap { tab in tab.home == nil ? nil : tab.sharedID ?? tab.metadata.id }
+      }
       guard spaceIDs.count == spaces.count, spaceIDs.contains(selectedSpaceID),
-        Set(tabIDs).count == tabIDs.count, Set(groupIDs).count == groupIDs.count,
+        Set(tabIDs).count == tabIDs.count, Set(pinIDs).count == pinIDs.count,
+        Set(groupIDs).count == groupIDs.count,
         closed.count <= BrowserSession.closeLimit,
         closed.allSatisfy({ spaceIDs.contains($0.spaceID) && $0.originalIndex >= 0 })
       else { throw SessionStoreError.corruptSnapshot }
