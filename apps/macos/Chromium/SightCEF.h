@@ -76,6 +76,10 @@ typedef NS_ENUM(NSInteger, SightCEFDownloadState) {
     NS_SWIFT_NAME(findText(_:backwards:matchCase:completion:));
 /// Invalidate outstanding requests and remove the renderer's selection and highlights.
 - (void)clearPageFind NS_SWIFT_NAME(clearPageFind());
+/// Current browser-host output mute on the AppKit thread, or nil without a live document.
+@property(nonatomic, readonly, nullable) NSNumber *outputMuteState;
+/// Mute this browser's output while its players continue running.
+- (void)setOutputMuted:(BOOL)muted;
 /// Apply Chromium's native zoom commands to the displayed page on the AppKit thread.
 - (void)increasePageZoom NS_SWIFT_NAME(increasePageZoom());
 - (void)decreasePageZoom;

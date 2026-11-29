@@ -354,6 +354,19 @@ case "accessible-document":
 case "press":
   guard let element = find(value), AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
   else { exit(4) }
+case "click-control":
+  guard let element = find(value), click(element, in: window) else { exit(4) }
+case "keyboard-press":
+  guard let element = find(value),
+    attr(element, "AXFocused") as? Bool == true else { exit(4) }
+  key(49)
+case "tab-key": key(48)
+case "audio-state":
+  guard let element = find(value), attr(element, "AXRole") as? String == "AXButton" else { exit(4) }
+  let state = attr(element, "AXValue") as? String ?? ""
+  let label = attr(element, "AXDescription") as? String ?? attr(element, "AXTitle") as? String ?? ""
+  guard label.hasPrefix(state == "Muted" ? "Unmute Tab:" : "Mute Tab:") else { exit(4) }
+  print(state)
 case "standard-window":
   var position = CGPoint(x: 12, y: 32)
   var size = CGSize(width: 1280, height: 840)

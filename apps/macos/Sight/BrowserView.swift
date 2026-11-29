@@ -904,7 +904,7 @@ struct BrowserView: View {
     let pinTitle = tab.pin.map(PinTile.label) ?? title
     let index = space.tabs.firstIndex { $0.id == tab.id } ?? 0
     let selected = browser.session.selectedID == tab.id
-    return Button {
+    let select = Button {
       browser.selectTab(tab.id, focusPane: true)
       if browser.selectedDisplayedView != nil { addressFocused = false }
     } label: {
@@ -926,6 +926,27 @@ struct BrowserView: View {
     .accessibilityAddTraits(selected ? .isSelected : [])
     .contextMenu { tabActions(tab, in: space) }
     .modifier(rowDrag(.tab(tab.id), siblings: tab.pin.map { .pins($0.groupID) } ?? .tabs, in: space))
+
+    return HStack(spacing: 2) {
+      select
+      if let audio = browser.audioControl(for: tab.id), let muted = audio.outputMuted, !asTile || muted {
+        let action = muted ? "Unmute Tab" : "Mute Tab"
+        Button { audio.setOutputMuted(!muted) } label: {
+          Image(systemName: muted ? "speaker.slash.fill" : "speaker")
+            .frame(width: 22, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .focusable(interactions: .edit)
+        .onKeyPress(.space) {
+          audio.setOutputMuted(!muted)
+          return .handled
+        }
+        .help(action)
+        .accessibilityLabel("\(action): \(title)")
+        .accessibilityValue(muted ? "Muted" : "Unmuted")
+        .accessibilityIdentifier("tab-audio-\(index)")
+      }
+    }
   }
 
   private func rowDrag(
@@ -940,6 +961,9 @@ struct BrowserView: View {
 
   @ViewBuilder
   private func tabActions(_ tab: BrowserTab, in space: BrowserSpace) -> some View {
+    if let audio = browser.audioControl(for: tab.id), let muted = audio.outputMuted {
+      Button(muted ? "Unmute Tab" : "Mute Tab") { audio.setOutputMuted(!muted) }
+    }
     Button("Duplicate Tab") { browser.duplicateTab(tab.id) }
       .disabled(!browser.ready || !tab.canDuplicate)
     if browser.canSplit(with: tab.id) {

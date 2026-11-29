@@ -218,6 +218,8 @@ class FixtureRequests final : public CefRequestContextHandler, public CefResourc
 - (void)finishClosingIfReady;
 - (void)finishFind:(int)identifier count:(int)count active:(int)active;
 @property(nonatomic) BOOL hasLoadedDocument;
+@property(nonatomic) BOOL renderViewReady;
+@property(nonatomic) BOOL keepOutputMuted;
 @property(nonatomic, readonly) BOOL closing;
 @end
 
@@ -258,6 +260,7 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
     return true;
   }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+    page_.renderViewReady = NO;
     page_.hasLoadedDocument = NO;
     [page_ clearPageFind];
     downloads_->browserGone();
@@ -290,8 +293,10 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
     if (loading) [page_ clearPageFind];
     notify(loading ? SightCEFEventLoading : SightCEFEventIdle, nil);
   }
-  void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
+  void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType) override {
     if (!frame->IsMain()) return;
+    // A recovered document can reset mute after OnRenderViewReady, at navigation commit.
+    if (page_.keepOutputMuted && !page_.closing) browser->GetHost()->SetAudioMuted(true);
     page_.hasLoadedDocument = NO;
     [page_ clearPageFind];
   }
@@ -311,7 +316,9 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
                    const CefString&, const CefString&) override {
     if (frame->IsMain() && code != ERR_ABORTED) notify(SightCEFEventFailed, nil);
   }
+  void OnRenderViewReady(CefRefPtr<CefBrowser>) override { page_.renderViewReady = YES; }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override {
+    page_.renderViewReady = NO;
     page_.hasLoadedDocument = NO;
     [page_ clearPageFind];
     downloads_->cancelAll();
@@ -415,6 +422,16 @@ struct PageFindStep {
   if (!frame || !frame->IsValid()) return nil;
   NSURL *url = [NSURL URLWithString:nativeString(frame->GetURL())];
   return fixtureURL(url) ? url : nil;
+}
+- (NSNumber *)outputMuteState {
+  if (_closed || !_browser || !self.renderViewReady) return nil;
+  return @(_browser->GetHost()->IsAudioMuted());
+}
+- (void)setOutputMuted:(BOOL)muted {
+  if (_closed || !_browser || !self.renderViewReady) return;
+  auto host = _browser->GetHost();
+  host->SetAudioMuted(muted);
+  self.keepOutputMuted = host->IsAudioMuted();
 }
 - (BOOL)canGoBack { return _browser && _browser->CanGoBack(); }
 - (BOOL)canGoForward { return _browser && _browser->CanGoForward(); }
