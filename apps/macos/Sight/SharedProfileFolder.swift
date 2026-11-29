@@ -4,24 +4,79 @@ import Foundation
 import SightCore
 
 /// Exchanges one writer file per profile and device in an existing user-owned workspace folder.
-/// The caller owns the device-local checkpoint and applies the returned journal to the Mac shell.
+/// The device checkpoint survives interruptions between publishing, applying and saving a change.
 actor SharedProfileFolder {
   enum FolderError: Error, Equatable {
     case awaitingDownload
     case unreadableRecord
     case recordTooLarge
+    case overlappingFolders
   }
 
   private let root: URL
-  private let writer: UUID
+  private let stateDirectory: URL
   private static let maximumBytes = 64 * 1024 * 1024
 
-  init(root: URL, writer: UUID) {
+  /// The location owner supplies a separate local state directory for each workspace selection.
+  init(root: URL, stateDirectory: URL) throws {
+    let shared = root.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+    let state = stateDirectory.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+    guard root.isFileURL, stateDirectory.isFileURL, !shared.starts(with: state),
+      !state.starts(with: shared)
+    else { throw FolderError.overlappingFolders }
     self.root = root
-    self.writer = writer
+    self.stateDirectory = stateDirectory
   }
 
-  func exchange(_ local: SharedProfile, since baseline: ProfileJournal?) throws -> ProfileJournal {
+  /// Stages offline changes locally before contacting the provider. A failed exchange leaves
+  /// both the user's normal session and the prior merge history available for a later retry.
+  func prepare(_ local: SharedProfile) throws -> SharedProfile {
+    let writer = try DeviceProfileCheckpoint.writer(in: stateDirectory)
+    let file = checkpointFile(local.id)
+    var checkpoint = try DeviceProfileCheckpoint.load(file, profileID: local.id)
+    if var pending = checkpoint, pending.observed != local {
+      try pending.journal.record(local, since: pending.observed, writer: writer)
+      pending.observed = local
+      try pending.save(to: file)
+      checkpoint = pending
+    }
+    let merged = try exchange(local, staged: checkpoint?.journal, writer: writer)
+    let next = DeviceProfileCheckpoint(journal: merged, observed: local)
+    if next != checkpoint { try next.save(to: file) }
+    return try merged.resolved()
+  }
+
+  /// Offers the last known good state after a provider failure. Only a successfully staged
+  /// input may be recovered, so a failed local write cannot overwrite newer browsing changes.
+  func cachedProfile(for input: SharedProfile) throws -> SharedProfile? {
+    guard
+      let checkpoint = try DeviceProfileCheckpoint.load(
+        checkpointFile(input.id), profileID: input.id),
+      checkpoint.observed == input
+    else { return nil }
+    return try checkpoint.journal.resolved()
+  }
+
+  private func checkpointFile(_ id: UUID?) -> URL {
+    stateDirectory.appendingPathComponent((id?.uuidString ?? "default") + ".json")
+  }
+
+  /// Advance the observed baseline only after both of the normal local stores contain this view.
+  func acknowledge(_ durable: SharedProfile) throws -> Bool {
+    let file = checkpointFile(durable.id)
+    guard var checkpoint = try DeviceProfileCheckpoint.load(file, profileID: durable.id),
+      try checkpoint.journal.resolved() == durable
+    else { return false }
+    if checkpoint.observed != durable {
+      checkpoint.observed = durable
+      try checkpoint.save(to: file)
+    }
+    return true
+  }
+
+  private func exchange(_ local: SharedProfile, staged baseline: ProfileJournal?, writer: UUID)
+    throws -> ProfileJournal
+  {
     let prefix = "sight-profile-" + (local.id?.uuidString ?? "default") + "-"
     let own = root.appendingPathComponent(prefix + writer.uuidString + ".json")
     let files = FileManager.default
@@ -30,7 +85,6 @@ actor SharedProfileFolder {
       try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
     }
     var journal = baseline
-    try journal?.record(local, writer: writer)
     func incorporate(_ item: URL) throws {
       let peer = try ProfileJournal.decode(Self.read(item), for: local.id)
       if journal == nil { journal = peer } else { try journal?.merge(peer) }

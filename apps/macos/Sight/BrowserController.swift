@@ -60,6 +60,7 @@ final class BrowserController {
   private var regularExtensionController: WKWebExtensionController?
   let downloads: DownloadCenter
   private(set) var extensions: ExtensionManager?
+  private var synchronizingProfile = false
   private(set) var profiles: [Profile]
   private(set) var profile = Profile(id: nil, name: "Default")
   private(set) var library = BrowsingLibrary()
@@ -322,6 +323,57 @@ final class BrowserController {
     profileDefaults.set(data, forKey: "local-profiles")
     profiles.append(entry)
     await selectProfile(entry.id)
+  }
+
+  private var currentSharedProfile: SharedProfile {
+    SharedProfile(id: profile.id, name: profile.name, session: session, library: library)
+  }
+
+  /// Exchanges the active regular profile and acknowledges only records verified in both
+  /// device-local stores. A concurrent edit or profile switch leaves the offer pending for retry.
+  func synchronizeProfile(with folder: SharedProfileFolder) async throws -> Bool {
+    guard ready, allowsWrites, allowsLibraryWrites, !savingBookmarkImport, !synchronizingProfile
+    else { return false }
+    synchronizingProfile = true
+    defer { synchronizingProfile = false }
+    let input = currentSharedProfile
+    let offered: SharedProfile
+    var providerError: Error?
+    do {
+      offered = try await folder.prepare(input)
+    } catch {
+      guard let cached = try await folder.cachedProfile(for: input) else { throw error }
+      offered = cached
+      providerError = error
+    }
+    try Task.checkCancellation()
+    guard ready, input == currentSharedProfile, try applySharedProfile(offered) else { return false }
+    let sessionWrite = pendingWrite
+    let libraryWrite = pendingLibraryWrite
+    let sessionStore = store
+    let pages = libraryStore
+    let target = profile
+    let receipt = Task {
+      await sessionWrite?.value
+      await libraryWrite?.value
+      let saved: BrowserSession
+      switch try await sessionStore.load(allowExtensionPages: true) {
+      case .empty: saved = BrowserSession()
+      case .restored(let restored): saved = restored
+      case .recovered: return false
+      }
+      let durable = SharedProfile(id: target.id, name: target.name, session: saved, library: try await pages.load())
+      guard durable == offered else { return false }
+      return try await folder.acknowledge(durable)
+    }
+    // A user may immediately undo a received edit. Save that action after the receipt so a
+    // restart can distinguish the undo from a receive which never finished writing to disk.
+    let barrier = Task { _ = await receipt.result }
+    pendingWrite = barrier
+    pendingLibraryWrite = barrier
+    let acknowledged = try await receipt.value
+    if let providerError { throw providerError }
+    return acknowledged
   }
 
   /// Applies a resolved catalog for the active profile. A folder reader retries while a

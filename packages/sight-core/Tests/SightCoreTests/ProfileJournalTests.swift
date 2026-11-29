@@ -225,3 +225,27 @@ private func profile(
     try ProfileJournal.decode(Data(maxed.utf8), for: nil)
   }
 }
+
+@Test func recordingAgainstTheLastObservedDeviceSnapshotPreservesUnseenRemoteChanges() throws {
+  let session = BrowserSession()
+  let initial = profile(session)
+  let base = try ProfileJournal(importing: initial, writer: writerA)
+  var peer = base
+  var remote = session
+  remote.createSpace("From A")
+  var library = BrowsingLibrary()
+  library.saveForReading(saved, title: "Reading on A", isPrivate: false)
+  try peer.record(profile(remote, library), writer: writerA)
+  // Only Reading List reached the local store before an interruption. A bookmark was then added.
+  library.bookmark(home, title: "Bookmark on B", isPrivate: false)
+  try peer.record(profile(session, library), since: initial, writer: writerB)
+  let result = try peer.resolved()
+  #expect(result.spaces.map(\.name) == ["Personal", "From A"])
+  #expect(result.readingList == library.readingList && result.bookmarks == library.bookmarks)
+  let bytes = try peer.encode()
+  let wrong = SharedProfile(id: UUID(), name: "Other", session: session, library: library)
+  #expect(throws: SessionStoreError.corruptSnapshot) {
+    try peer.record(initial, since: wrong, writer: writerB)
+  }
+  #expect(try peer.encode() == bytes)
+}
