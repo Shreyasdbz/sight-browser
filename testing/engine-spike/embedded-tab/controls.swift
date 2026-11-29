@@ -48,18 +48,18 @@ func frame(of element: AXUIElement) -> CGRect? {
   return CGRect(origin: point, size: size)
 }
 
-func clickField() -> Bool {
-  guard let page = find("chromium-page-alloy"), let bounds = frame(of: page) else { return false }
-  let point: CGPoint
-  if let input = descendants(page).first(where: {
+func fixtureField(in page: AXUIElement) -> AXUIElement? {
+  guard let document = descendants(page).first(where: { attr($0, "AXRole") as? String == "AXWebArea" })
+  else { return nil }
+  return descendants(document).first {
     attr($0, "AXRole") as? String == "AXTextField" && attr($0, "AXDescription") as? String == "Field entry"
-  }), let field = frame(of: input), !field.isEmpty {
-    point = CGPoint(x: field.midX, y: field.midY)
-  } else {
-    // CEF can omit its AX subtree on reattachment. The controlled page reports its field center in CSS pixels.
-    guard args.count == 6, let x = Double(args[4]), let y = Double(args[5]) else { return false }
-    point = CGPoint(x: bounds.minX + x, y: bounds.minY + y)
   }
+}
+
+func clickField() -> Bool {
+  guard let page = find("chromium-page-alloy"), let bounds = frame(of: page),
+    let input = fixtureField(in: page), let field = frame(of: input), !field.isEmpty else { return false }
+  let point = CGPoint(x: field.midX, y: field.midY)
   guard bounds.contains(point), CGPreflightPostEventAccess(), let original = CGEvent(source: nil)?.location else { return false }
   _ = app.activate(options: [])
   let deadline = Date().addingTimeInterval(2)
@@ -91,9 +91,8 @@ case "private": key(45, [.maskCommand, .maskShift])
 case "close": key(13, .maskCommand)
 case "quit": guard app.terminate() else { exit(4) }
 case "exists": guard find(value) != nil else { exit(4) }
-case "label":
-  guard let element = find(value) else { exit(4) }
-  print(attr(element, "AXDescription") as? String ?? attr(element, "AXValue") as? String ?? "")
+case "accessible-document":
+  guard let page = find("chromium-page-alloy"), fixtureField(in: page) != nil else { exit(4) }
 case "press":
   guard let element = find(value), AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
   else { exit(4) }

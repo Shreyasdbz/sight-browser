@@ -129,7 +129,7 @@ python3 testing/engine-spike/embedded-tab/check.py "$study/build/ChromiumStudy.a
 
 The harness starts a server on a random loopback port and launches the extension-disabled study with a fresh workspace and Chromium profile. The development adapter accepts the selected fixture origin for page navigation and CEF resource requests. A second local server observes a blocked image and typed address. The study uses Chromium’s mock Safe Storage keychain. Normal Quit removes the temporary workspace. A forced process exit can leave synthetic data in the system temporary directory.
 
-The ordinary Sight build has no CEF SDK or CMake dependency. The resulting study bundle uses local ad hoc signing, includes the upstream notices, and registers no file or URL handlers. The production engine selector, general web permissions, downloads, accessible browsing, signing and update drills remain under [engine choice #41](https://github.com/Shreyasdbz/sight-browser/issues/41). WebKit remains the release engine.
+The ordinary Sight build has no CEF SDK or CMake dependency. The resulting study bundle uses local ad hoc signing, includes the upstream notices, and registers no file or URL handlers. Durable encrypted profiles have a [separate Keychain identity gate](https://github.com/Shreyasdbz/sight-browser/issues/97). The production engine selector, general web permissions, downloads, spoken VoiceOver, signing and update drills remain under [engine choice #41](https://github.com/Shreyasdbz/sight-browser/issues/41). WebKit remains the release engine.
 
 ## One-page cost
 

@@ -26,9 +26,8 @@ if (page==='regular' || page==='private') {
 }
 document.title=page+' / '+previous;
 function report(what) {
-  const input=document.querySelector('input').getBoundingClientRect();
   fetch('/events?'+new URLSearchParams({page,what,previous,width:innerWidth,
-      x:input.x+input.width/2,y:input.y+input.height/2,engine:navigator.userAgent.includes('Chrome/')?'Chromium':'other'}));
+      engine:navigator.userAgent.includes('Chrome/')?'Chromium':'other'}));
 }
 report('load');
 const external=new Image();
@@ -69,8 +68,8 @@ def verify(app, controls, server, events, observer_port, observed):
     base = f'http://127.0.0.1:{port}'
     env = {**os.environ, 'SIGHT_CHROMIUM_FIXTURE_PORT': str(port)}
     with subprocess.Popen([app / 'Contents/MacOS/Sight'], env=env) as sight:
-        def control(action, value='', *extra, required=True):
-            result = subprocess.run([controls, str(sight.pid), action, value, *extra], capture_output=True, text=True)
+        def control(action, value='', required=True):
+            result = subprocess.run([controls, str(sight.pid), action, value], capture_output=True, text=True)
             if required:
                 result.check_returncode()
             return result
@@ -78,9 +77,13 @@ def verify(app, controls, server, events, observer_port, observed):
         def present(identifier):
             return control('exists', identifier, required=False).returncode == 0
 
-        def step(action, value, page, previous, what='load', coordinates=()):
+        def accessible_document():
+            until(lambda: control('accessible-document', required=False).returncode == 0,
+                  'Chromium web area and field in the native accessibility tree')
+
+        def step(action, value, page, previous, what='load'):
             start = len(events)
-            control(action, value, *coordinates)
+            control(action, value)
             return until(lambda: next((e for e in events[start:] if e.get('page') == page
                          and e.get('what') == what and e.get('previous') == previous
                          and e.get('engine') == 'Chromium'), None), f'{action} → {page} {what} {previous}')
@@ -102,6 +105,7 @@ def verify(app, controls, server, events, observer_port, observed):
             until(lambda: present('page-error'), 'off-fixture address rejection')
             first = step('address', base + '/regular', 'regular', 'empty,empty')
             until(lambda: present('chromium-page-alloy'), 'effective embedded Alloy runtime')
+            accessible_document()
             root_arg = next(arg for _, args in engine_helpers(app, sight.pid) for arg in args.split()
                             if arg.startswith('--user-data-dir='))
             scratch = Path(root_arg.partition('=')[2])
@@ -125,9 +129,9 @@ def verify(app, controls, server, events, observer_port, observed):
             width = 800 if int(first['width']) > 600 else 1100
             start = len(events)
             control('resize', str(width))
-            viewport = until(lambda: next((e for e in events[start:] if e.get('what') == 'resize'
-                                  and e.get('width') != first['width']), None), 'Chromium content resized')
-            step('edit', 'survey', 'second', marker, what='survey', coordinates=(viewport['x'], viewport['y']))
+            until(lambda: any(e.get('what') == 'resize' and e.get('width') != first['width']
+                              for e in events[start:]), 'Chromium content resized')
+            step('edit', 'survey', 'second', marker, what='survey')
             print('PASS native host, stable tab ID, navigation history, reload, resize and keyboard input', flush=True)
 
             private()
@@ -140,7 +144,9 @@ def verify(app, controls, server, events, observer_port, observed):
             private()
             step('address', base + '/read-private', 'read-private', 'mode=private,private')
             close(2)
+            accessible_document()
             close(1)
+            accessible_document()
             private()
             step('address', base + '/fresh-private', 'fresh-private', 'empty,empty')
             close(1)
