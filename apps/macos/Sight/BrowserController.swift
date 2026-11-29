@@ -156,6 +156,10 @@ final class BrowserController {
   }
 
   func page(for id: UUID) -> PageDriver? { pages[id] as? PageDriver }
+  func audioControl(for id: UUID) -> (any PageAudioMuting)? {
+    guard ready, documents[id] == nil else { return nil }
+    return pages[id] as? any PageAudioMuting
+  }
   func document(for id: UUID) -> (any LocalDocument)? { documents[id] }
   func displayedView(for id: UUID) -> NSView? { documents[id]?.webView ?? pages[id]?.contentView }
   var selectedDisplayedView: NSView? { session.selectedID.flatMap(displayedView(for:)) }

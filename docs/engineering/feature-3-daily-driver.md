@@ -75,6 +75,7 @@ Use **Copy Address** (Cmd+Shift+C) to copy the selected tab’s last committed w
 
 - The app-mediated media permission path covers camera and microphone. Public WKUIDelegate geolocation mediation is not available on the minimum SDK/OS; this feature does not promise location, website notifications, or a general browser permission API.
 - Passkeys and platform credential integration are **not verified**. Do not infer availability from Safari or these unsigned tests; see the [platform feasibility gates](../research/platform.md#platform-feasibility-and-spike-gates).
+- In the Chromium development host, use **Mute Tab** or **Unmute Tab** on a live tab row or in its actions. A background tab keeps playing at its current position while muted. [Tab audio and engine coverage](../research/chromium.md#tab-audibility-and-output-mute)
 - Unencrypted audio/video and device capture depend on the OS, WebKit, codecs and permissions. DRM playback, including FairPlay site compatibility, is **not verified**; there is no Widevine support claim or work-around.
 
 In the exit report include the app SHA, OS build (minimum 15.4 and current supported system), hardware, actual fixture outcomes and any deviation. Separate interactive observation from CI results. Do not record site data or consent fixture secrets.

@@ -52,6 +52,13 @@ extension WKWebView: PageFinding {
   func clearPageFind() { find("", configuration: WKFindConfiguration()) { _ in } }
 }
 
+/// The live tab owns output mute. A nil state means its renderer is unavailable.
+@MainActor
+protocol PageAudioMuting: AnyObject {
+  var outputMuted: Bool? { get }
+  func setOutputMuted(_ muted: Bool)
+}
+
 enum NavigationChange {
   case started
   case committed(URL, String?, restoring: Bool)
@@ -110,7 +117,15 @@ extension SightCEFPage: PageZooming, PageFinding {
 }
 
 @MainActor
-final class ChromiumPage: NavigationPage {
+@Observable
+final class ChromiumPage: NavigationPage, PageAudioMuting {
+  private(set) var outputMuted: Bool?
+
+  func setOutputMuted(_ muted: Bool) {
+    native.setOutputMuted(muted)
+    outputMuted = native.outputMuteState?.boolValue
+  }
+
   let instanceID: UUID
   private let native: SightCEFPage
   private var restoring = false
@@ -145,6 +160,7 @@ final class ChromiumPage: NavigationPage {
     native.downloadRequested = onDownload
     native.changed = { [weak self] event, value in
       guard let self else { return }
+      outputMuted = native.outputMuteState?.boolValue
       switch event {
       case .committed:
         guard let value, let url = URL(string: value), url != committed else { return }
@@ -187,6 +203,9 @@ final class ChromiumPage: NavigationPage {
     if committed != nil { native.reload(ignoringCache: true) }
   }
   func stop() { native.stop() }
-  func close() { native.close() }
+  func close() {
+    native.close()
+    outputMuted = nil
+  }
 }
 #endif
