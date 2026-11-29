@@ -24,6 +24,10 @@ let requests = 0;
 const partitionFrame = `<!doctype html><script>
 (async () => {
   const marker = new URL(location.href).searchParams.get('marker');
+  if (new URL(location.href).searchParams.has('localOnly')) {
+    if (location.hash === '#seed') localStorage.setItem('partition', marker);
+    return [localStorage.getItem('partition') === marker];
+  }
   if (location.hash === '#seed') {
     localStorage.setItem('partition', marker);
     await new Promise((yes, no) => {
@@ -100,10 +104,22 @@ async function inPage(cdp, url, run, browserContextId) {
   }
 }
 
-async function checkPartition(cdp, top, embedded, { seed = false, database = true, browserContextId } = {}) {
-  await inPage(cdp, top + '/', async session => {
+// Capture a live fixture's engine-issued key to test deletion independently of cold discovery.
+async function fixtureFrameKey(cdp, url) {
+  const child = await until(async () => (await cdp.send('Target.getTargets')).targetInfos
+    .find(target => target.type === 'iframe' && target.url === url.href), 'Missing fixture iframe');
+  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: child.targetId, flatten: true });
+  const { frameTree } = await cdp.send('Page.getFrameTree', {}, sessionId);
+  const { storageKey } = await cdp.send('Storage.getStorageKeyForFrame', { frameId: frameTree.frame.id }, sessionId);
+  return storageKey;
+}
+
+async function checkPartition(cdp, top, embedded, { seed = false, database = true, local = true,
+  localOnly = false, captureKey = false, browserContextId } = {}) {
+  return inPage(cdp, top + '/', async session => {
     const frameURL = new URL('/partition-frame', embedded);
     frameURL.searchParams.set('marker', (browserContextId ? 'private-' : 'regular-') + new URL(top).hostname);
+    if (localOnly) frameURL.searchParams.set('localOnly', '1');
     if (seed) frameURL.hash = 'seed';
     const probe = `new Promise(resolve => {
       const frame = document.createElement('iframe');
@@ -113,7 +129,9 @@ async function checkPartition(cdp, top, embedded, { seed = false, database = tru
       });
       document.body.append(frame);
     })`;
-    assert.deepEqual(await evaluate(cdp, session, probe), [true, database, database], 'Unexpected cross-site partition data');
+    assert.deepEqual(await evaluate(cdp, session, probe), localOnly ? [local] : [local, database, database],
+      'Unexpected cross-site partition data');
+    if (captureKey) return fixtureFrameKey(cdp, frameURL);
   }, browserContextId);
 }
 
@@ -168,12 +186,15 @@ const quotaKeys = `(async () => {
   const {entries} = await QuotaInternalsBrowserProxy.getInstance().retrieveBucketsTable();
   return entries.map(entry => entry.storageKey);
 })()`;
-const settingsOrigins = `(async () => {
+const settingsInventory = `(async () => {
   const {addWebUiListener, removeWebUiListener, sendWithPromise} = await import('chrome://resources/js/cr.js');
   return new Promise((resolve, reject) => {
     const listener = addWebUiListener('onStorageListFetched', groups => {
       removeWebUiListener(listener);
-      resolve(groups.flatMap(group => group.origins).filter(row => !row.isPartitioned).map(row => row.origin));
+      resolve(groups.flatMap(group => group.origins.map(row => ({
+        group: group.groupingKey, origin: row.origin, partitioned: row.isPartitioned, usage: row.usage,
+        fields: Object.keys(row),
+      }))));
     });
     sendWithPromise('getAllSites').catch(reject);
   });
@@ -207,12 +228,12 @@ function embeddedKey(rows, origin, top) {
   return matches[0].key;
 }
 
-async function clearDatabaseFootprint(cdp, key) {
+async function clearStorage(cdp, key, category) {
   const before = requests;
   await inPage(cdp, 'about:blank', session => cdp.send('Storage.clearDataForStorageKey', {
-    storageKey: key, storageTypes: 'indexeddb',
+    storageKey: key, storageTypes: category,
   }, session));
-  assert.equal(requests, before, 'IndexedDB removal contacted a fixture site');
+  assert.equal(requests, before, category + ' removal contacted a fixture site');
 }
 
 try {
@@ -223,13 +244,14 @@ try {
   const databaseOnly = await fixtureOrigin('localhost');
   const cacheOnly = await fixtureOrigin('localhost');
   const deletedDatabase = await fixtureOrigin('localhost');
+  const localChild = await fixtureOrigin();
   const otherEmbeddingSite = await fixtureOrigin('other.localhost');
   const privateOnly = await fixtureOrigin();
   const embeddingSite = await fixtureOrigin('localhost');
   const sources = { target, sibling, localOnly, databaseOnly };
   const inspect = (cdp, origin) => inPage(cdp, origin + '/', session => evaluate(cdp, session, state));
 
-  let selectedPartition;
+  let selectedPartition, selectedLocal, siblingLocal;
   await withBrowser(async cdp => {
     for (const origin of [target, sibling]) {
       await inPage(cdp, origin + '/', session => evaluate(cdp, session, seedMixed));
@@ -259,6 +281,11 @@ try {
     });
     await checkPartition(cdp, embeddingSite, target, { seed: true });
     await checkPartition(cdp, otherEmbeddingSite, target, { seed: true });
+    await cdp.send('Target.setDiscoverTargets', { discover: true });
+    selectedLocal = await checkPartition(cdp, embeddingSite, localChild, { seed: true, localOnly: true, captureKey: true });
+    siblingLocal = await checkPartition(cdp, otherEmbeddingSite, localChild, { seed: true, localOnly: true, captureKey: true });
+    assert.ok(selectedLocal && siblingLocal && selectedLocal !== siblingLocal);
+    await inPage(cdp, localChild + '/', session => evaluate(cdp, session, "localStorage.setItem('first', 'first-party')"));
     await inPage(cdp, target + '/', async session => {
       const markers = await evaluate(cdp, session, `(async () => [
         localStorage.getItem('partition'), (await indexedDB.databases()).some(db => db.name === 'partition')
@@ -273,11 +300,27 @@ try {
       await inPage(cdp, privateOnly + '/', session => evaluate(cdp, session, seedMixed), browserContextId);
       await inPage(cdp, target + '/', session => evaluate(cdp, session, seedMixed), browserContextId);
       const before = requests;
-      for (const [name, url, expression] of [
-        ['Quota buckets', 'chrome://quota-internals/', quotaKeys],
-        ['Settings origins', 'chrome://settings/content/all', settingsOrigins],
+      const settings = await inPage(cdp, 'chrome://settings/content/all', session => evaluate(cdp, session, settingsInventory));
+      const quota = await inPage(cdp, 'chrome://quota-internals/', session => evaluate(cdp, session, quotaKeys));
+      assert.ok(!settings.some(row => row.origin === privateOnly + '/'), 'Settings included private storage');
+      const embeddedLocal = settings.filter(row => row.origin === localChild + '/' && row.partitioned);
+      assert.deepEqual(embeddedLocal.map(row => row.group).sort(),
+        [embeddingSite, otherEmbeddingSite].map(top => 'etld:' + new URL(top).hostname).sort());
+      const localRow = settings.find(row => row.origin === localOnly + '/' && !row.partitioned);
+      const cacheRow = settings.find(row => row.origin === cacheOnly + '/' && !row.partitioned);
+      assert.ok(localRow?.usage > 0 && cacheRow?.usage > 0, 'Expected positive usage for both single-category controls');
+      // These are the fields on the pinned engine. Revisit the adapter decision if Chromium exposes more.
+      const fields = ['engagement', 'hasPermissionSettings', 'isInstalled', 'isPartitioned', 'numCookies', 'origin', 'usage'];
+      for (const row of [localRow, cacheRow, ...embeddedLocal]) {
+        assert.deepEqual(row.fields.sort(), fields, 'Review the changed Settings inventory contract');
+        assert.ok(row.usage > 0);
+      }
+      assert.ok(!quota.includes(selectedLocal) && !quota.includes(siblingLocal), 'Requalify local storage in quota buckets');
+      console.log('Settings reports aggregate bytes and domain groups for both local-only partitions; quota lists neither');
+      for (const [name, rows] of [
+        ['Quota buckets', quota],
+        ['Settings origins', settings.filter(row => !row.partitioned).map(row => row.origin)],
       ]) {
-        const rows = await inPage(cdp, url, session => evaluate(cdp, session, expression));
         assert.ok(!rows.includes(privateOnly + '/'), name + ' included a private-only origin');
         assert.ok(rows.includes(target + '/') && rows.includes(sibling + '/'), name + ' missed mixed storage');
         const missing = Object.entries(sources).filter(([, origin]) => !rows.includes(origin + '/'));
@@ -354,9 +397,9 @@ try {
     try {
       await checkPartition(cdp, embeddingSite, target, { seed: true, browserContextId });
       await checkPartition(cdp, embeddingSite, target);
-      await clearDatabaseFootprint(cdp, selectedPartition);
+      await clearStorage(cdp, selectedPartition, 'indexeddb');
       const residual = rows.find(row => row.key === deletedDatabase + '/');
-      if (residual) await clearDatabaseFootprint(cdp, residual.key);
+      if (residual) await clearStorage(cdp, residual.key, 'indexeddb');
       const remaining = await databaseFootprints(cdp);
       assert.ok(!remaining.some(r => r.key === selectedPartition || r.key === deletedDatabase + '/'));
       assert.ok(remaining.some(r => r.key === target + '/'));
@@ -373,11 +416,38 @@ try {
     await checkPartition(cdp, embeddingSite, target, { database: false });
     await checkPartition(cdp, otherEmbeddingSite, target);
     assert.deepEqual(await inspect(cdp, target), [false, true, false, false, true]);
-    // Navigating this control can schedule a worker update after its tab closes.
-    // Verify it after the final request-count measurement.
-    assert.deepEqual(await inspect(cdp, sibling), full);
     assert.equal(await inPage(cdp, cacheOnly + '/', session => evaluate(cdp, session, "caches.has('fixture')")), true);
+    // Clear the mixed partition after its original IndexedDB assertions. Check the private copy
+    // under the same top-level site, and a separate key learned from a local-storage-only frame.
+    const mixed = embeddedKey(rows, target, otherEmbeddingSite);
+    const { browserContextId } = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true });
+    try {
+      await checkPartition(cdp, otherEmbeddingSite, target, { seed: true, browserContextId });
+      await checkPartition(cdp, embeddingSite, localChild, { seed: true, localOnly: true, browserContextId });
+      await clearStorage(cdp, mixed, 'local_storage');
+      await clearStorage(cdp, selectedLocal, 'local_storage');
+      await checkPartition(cdp, otherEmbeddingSite, target, { browserContextId });
+      await checkPartition(cdp, embeddingSite, localChild, { localOnly: true, browserContextId });
+    } finally {
+      await cdp.send('Target.disposeBrowserContext', { browserContextId });
+    }
     console.log('PASS cold IndexedDB inventory, embedded-key removal, private isolation and surviving partition after restart');
+  });
+  await withBrowser(async cdp => {
+    const before = requests;
+    const settings = await inPage(cdp, 'chrome://settings/content/all', session => evaluate(cdp, session, settingsInventory));
+    const remaining = settings.filter(row => row.origin === localChild + '/' && row.partitioned);
+    assert.deepEqual(remaining.map(row => row.group), ['etld:' + new URL(otherEmbeddingSite).hostname]);
+    assert.equal(requests, before, 'Cold remeasurement contacted a site');
+    await checkPartition(cdp, embeddingSite, localChild, { localOnly: true, local: false });
+    await checkPartition(cdp, otherEmbeddingSite, localChild, { localOnly: true });
+    assert.equal(await inPage(cdp, localChild + '/', session => evaluate(cdp, session, "localStorage.getItem('first')")), 'first-party');
+    await checkPartition(cdp, otherEmbeddingSite, target, { local: false });
+    await checkPartition(cdp, embeddingSite, target, { database: false });
+    assert.deepEqual(await inspect(cdp, target), [false, true, false, false, true]);
+    // Visiting the sibling can schedule a background worker update after the tab closes.
+    assert.deepEqual(await inspect(cdp, sibling), full);
+    console.log('PASS embedded local-storage removal, surviving database value, sibling, first-party, cookie, private and restart');
   });
   console.log('PASS exact first-party storage-key removal, cookie, sibling, private and cross-site partition isolation, and restart');
 } finally {
