@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
-/// Reviews WebKit's site groups and the categories selected for removal in one regular profile.
+/// Reviews the active engine’s website data before clearing the selected records.
 struct DiskCleanupView: View {
   let cleanup: DiskCleanup
   let dismiss: () -> Void
@@ -11,14 +11,16 @@ struct DiskCleanupView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       VStack(alignment: .leading, spacing: 2) {
-        Text(cleanup.preview == nil ? "Website Data" : "Review Website Data to Clear")
+        Text(cleanup.preview == nil ? (cleanup.cookiesOnly ? "Chromium Cookies" : "Website Data") : "Review Website Data to Clear")
           .font(.title2.bold())
         Text(verbatim: "\(cleanup.profileName) profile").foregroundStyle(.secondary)
       }
       Divider()
       if let preview = cleanup.preview {
         review(preview)
-      } else if !cleanup.hasLoaded && cleanup.isLoading {
+      } else if !cleanup.hasLoaded && cleanup.feedback != nil && !cleanup.isLoading {
+        ContentUnavailableView("Website data unavailable", systemImage: "externaldrive.badge.exclamationmark")
+      } else if !cleanup.hasLoaded {
         ProgressView("Reading website data…").frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         inventory
@@ -45,29 +47,33 @@ struct DiskCleanupView: View {
     HStack(alignment: .top, spacing: 14) {
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("Sites by category").font(.headline)
-            Text("\(cleanup.sites.count) site groups").font(.subheadline).foregroundStyle(.secondary)
-            Text("Site and category sizes are unknown.").font(.caption).foregroundStyle(.secondary)
-          }
-          ForEach(StorageCategory.allCases.filter { cleanup.counts[$0, default: 0] > 0 }) { category in
-            let count = cleanup.counts[category, default: 0]
-            VStack(spacing: 3) {
-              HStack(alignment: .firstTextBaseline) {
-                Text(verbatim: category.title)
-                Spacer()
-                Text(count, format: .number).monospacedDigit()
+          if cleanup.cookiesOnly {
+            cookieSummary
+          } else {
+            VStack(alignment: .leading, spacing: 4) {
+              Text("Sites by category").font(.headline)
+              Text("\(cleanup.sites.count) site groups").font(.subheadline).foregroundStyle(.secondary)
+              Text("Site and category sizes are unknown.").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(StorageCategory.allCases.filter { cleanup.counts[$0, default: 0] > 0 }) { category in
+              let count = cleanup.counts[category, default: 0]
+              VStack(spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                  Text(verbatim: category.title)
+                  Spacer()
+                  Text(count, format: .number).monospacedDigit()
+                }
+                ProgressView(value: Double(count), total: Double(max(1, cleanup.sites.count)))
+                  .progressViewStyle(.linear)
               }
-              ProgressView(value: Double(count), total: Double(max(1, cleanup.sites.count)))
-                .progressViewStyle(.linear)
+              .font(.callout)
+              .accessibilityRepresentation {
+                Text("\(category.title), \(count) of \(cleanup.sites.count) site groups")
+              }
             }
-            .font(.callout)
-            .accessibilityRepresentation {
-              Text("\(category.title), \(count) of \(cleanup.sites.count) site groups")
-            }
+            Divider()
+            quotaEstimates
           }
-          Divider()
-          quotaEstimates
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
@@ -80,15 +86,21 @@ struct DiskCleanupView: View {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         let sites = query.isEmpty ? cleanup.sites : cleanup.sites.filter { $0.name.localizedCaseInsensitiveContains(query) }
         if sites.isEmpty {
-          Text(cleanup.sites.isEmpty ? "No website data found." : "No matching sites.")
+          Text(cleanup.sites.isEmpty ? (cleanup.cookiesOnly ? "No cookies found." : "No website data found.") : "No matching sites.")
             .foregroundStyle(.secondary)
         } else {
           ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
               ForEach(sites) { site in
                 VStack(alignment: .leading, spacing: 5) {
-                  Text(verbatim: site.name).font(.headline).textSelection(.enabled)
-                    .accessibilityAddTraits(.isHeader)
+                  HStack(alignment: .firstTextBaseline) {
+                    Text(verbatim: site.name).font(.headline).textSelection(.enabled)
+                      .accessibilityAddTraits(.isHeader)
+                    if let count = site.cookieCount {
+                      Spacer()
+                      Text(verbatim: cookieLabel(count)).font(.caption).foregroundStyle(.secondary)
+                    }
+                  }
                   ForEach(site.categories) { category in
                     let item = DiskCleanup.Item(site: site.name, category: category)
                     Toggle(category.title, isOn: Binding(
@@ -115,6 +127,38 @@ struct DiskCleanupView: View {
     }
     .frame(maxHeight: .infinity, alignment: .top)
     .disabled(cleanup.isLoading || cleanup.isClearing)
+  }
+
+  private func cookieLabel(_ count: Int) -> String {
+    count == 1 ? "1 cookie" : "\(count.formatted()) cookies"
+  }
+
+  private var cookieSummary: some View {
+    let ranked = cleanup.sites.sorted {
+      let first = $0.cookieCount ?? 0, second = $1.cookieCount ?? 0
+      return first == second ? $0.name < $1.name : first > second
+    }
+    let total = ranked.reduce(0) { $0 + ($1.cookieCount ?? 0) }
+    let domains = ranked.count == 1 ? "1 domain" : "\(ranked.count.formatted()) domains"
+    let largest = max(1, ranked.first?.cookieCount ?? 0)
+    return VStack(alignment: .leading, spacing: 8) {
+      Text(ranked.count > 5 ? "Top 5 cookie domains" : "Cookies by domain").font(.headline)
+      Text(verbatim: "\(cookieLabel(total)) across \(domains)")
+        .font(.subheadline).foregroundStyle(.secondary)
+      ForEach(ranked.prefix(5)) { site in
+        let count = site.cookieCount ?? 0
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(alignment: .firstTextBaseline) {
+            Text(verbatim: site.name)
+            Spacer()
+            Text(count, format: .number).monospacedDigit()
+          }
+          .font(.caption)
+          ProgressView(value: Double(count), total: Double(largest)).progressViewStyle(.linear)
+        }
+        .accessibilityRepresentation { Text(verbatim: "\(site.name), \(cookieLabel(count))") }
+      }
+    }
   }
 
   private var quotaEstimates: some View {
@@ -152,7 +196,7 @@ struct DiskCleanupView: View {
     let consequences = Set(items.map { $0.category.consequence }).sorted()
     return VStack(alignment: .leading, spacing: 10) {
       Text("Clearing the selected data cannot be undone.").font(.headline)
-      Text("Each site group includes its subdomains. Clearing a category affects the whole group.")
+      Text(cleanup.cookiesOnly ? "Clears cookies stored under the selected domain names. A leading dot indicates a cookie domain shared with subdomains." : "Each site group includes its subdomains. Clearing a category affects the whole group.")
         .font(.callout)
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 8) {

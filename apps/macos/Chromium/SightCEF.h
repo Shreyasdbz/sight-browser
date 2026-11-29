@@ -12,6 +12,10 @@ FOUNDATION_EXPORT void SightCEFShutdown(void (^finished)(void));
 /// An empty profile name selects off-the-record storage. Share one instance per private session.
 @interface SightCEFContext : NSObject
 - (instancetype)initWithProfile:(NSString *_Nullable)profile;
+/// Counts cookies by stored domain. Only explicitly listed domain keys are removed.
+- (void)visitCookieDomainsDeleting:(NSSet<NSString *> *)domains
+                        completion:(void (^)(NSDictionary<NSString *, NSNumber *> *_Nullable))completion
+    NS_SWIFT_NAME(visitCookieDomains(deleting:completion:));
 @end
 
 typedef NS_ENUM(NSInteger, SightCEFEvent) {

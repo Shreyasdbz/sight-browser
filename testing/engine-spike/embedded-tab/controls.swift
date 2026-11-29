@@ -274,7 +274,7 @@ case "download-quarantine":
     let properties = try? file.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties,
     properties[kLSQuarantineTypeKey as String] as? String == kLSQuarantineTypeWebDownload as String
   else { exit(4) }
-case "download-text":
+case "ui-text", "download-text":
   guard descendants(window).contains(where: { hasText($0, value) }) else { exit(4) }
 case "download-popover":
   guard descendants(window).contains(where: {
@@ -289,7 +289,21 @@ case "download-row":
   }
   guard let name = labels.firstIndex(where: { hasText($0, pair[0]) }), name + 1 < labels.count,
     hasText(labels[name + 1], pair[1]) else { exit(4) }
-case "download-button":
+case "profile-item":
+  guard let item = descendants(root).first(where: {
+    attr($0, "AXRole") as? String == "AXMenuItem" && hasText($0, value)
+  }), AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else { exit(4) }
+case "profile-name":
+  guard descendants(root).contains(where: { attr($0, "AXRole") as? String == "AXButton" && hasText($0, "Create Profile") })
+  else { exit(4) }
+  key(0, .maskCommand)
+  key(0, text: value)
+  key(36)
+case "cookie-toggle":
+  guard let checkbox = descendants(window).first(where: {
+    attr($0, "AXRole") as? String == "AXCheckBox" && hasText($0, "Cookies for " + value)
+  }), AXUIElementPerformAction(checkbox, kAXPressAction as CFString) == .success else { exit(4) }
+case "ui-button", "download-button":
   guard let button = descendants(window).first(where: {
     attr($0, "AXRole") as? String == "AXButton" && hasText($0, value)
   }), AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { exit(4) }
