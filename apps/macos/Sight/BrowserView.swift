@@ -178,7 +178,9 @@ struct BrowserView: View {
       .defaultAppStorage(browser.profileDefaults)
       .disabled(!browser.ready)
       .onChange(of: browser.ready) {
-        if browser.ready && browser.selectedDisplayedView == nil { focusAddress() }
+        if browser.ready && browser.selectedDisplayedView == nil && selectedDocumentIdentity == nil {
+          focusAddress()
+        }
       }
       .onChange(of: browser.palette != nil) {
         if browser.palette != nil {
