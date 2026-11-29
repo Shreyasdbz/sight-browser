@@ -41,6 +41,8 @@ final class BrowserController {
   let windowID: UUID?
   @ObservationIgnored var initialDragFrame: NSRect?
   weak var windowRoster: BrowserWindows?
+  weak var browserWindow: NSWindow?
+  private var paletteTextRevision = 0
   var didRestoreProfile: (() -> Void)?
   private var switchingProfile: Task<Void, Never>?
   var workspaceDidChange: ((_ checkOtherProfiles: Bool) -> Void)?
@@ -254,6 +256,7 @@ final class BrowserController {
     cancelRecentTabSwitch()
     pendingPaneFocus = nil
     palette = CommandPalette(browser: self)
+    palette?.observeOtherWindows()
     refreshPalette()
   }
 
@@ -267,7 +270,13 @@ final class BrowserController {
     }
   }
 
-  private func refreshPalette() {
+  func paletteWindowSnapshot(id: UUID, number: Int) -> PaletteSearch.Window {
+    // WebKit supplies captured text asynchronously without changing the session.
+    _ = paletteTextRevision
+    return PaletteSearch.Window(id: id, number: number, session: session, text: pages.compactMapValues { $0.paletteText })
+  }
+
+  func refreshPalette() {
     guard let palette else { return }
     palette.rebuild(session: session, library: isPrivateSelection ? BrowsingLibrary() : library,
                     text: isPrivateSelection ? [:] : pages.compactMapValues { $0.paletteText })
@@ -912,7 +921,7 @@ final class BrowserController {
     focusSelectedPaneContent()
   }
 
-  private func focusSelectedPaneContent() {
+  func focusSelectedPaneContent() {
     if floatingVideoTabID == session.selectedID || selectedDisplayedView == nil {
       focusAddress()
     } else if let view = selectedDisplayedView {
@@ -1888,6 +1897,7 @@ final class BrowserController {
     case .started, .committed, .sameDocument, .failed, .terminated:
       stopFloatingVideo(for: id)
       if id == session.selectedID { floatingVideoMessage = nil }
+      if pages[id]?.paletteText != nil { paletteTextRevision += 1 }
       pages[id]?.invalidatePaletteText()
       if id == session.selectedID {
         clearPageFind()
@@ -1949,7 +1959,10 @@ final class BrowserController {
     default: captureURL = nil
     }
     if !tab.isPrivate, state.error == nil, let url = captureURL, url == state.committedURL, WebOrigin(url) != nil {
-      pages[id]?.capturePaletteText(for: url) { [weak self] in self?.refreshPalette() }
+      pages[id]?.capturePaletteText(for: url) { [weak self] in
+        self?.paletteTextRevision += 1
+        self?.refreshPalette()
+      }
     }
     refreshPalette()
   }

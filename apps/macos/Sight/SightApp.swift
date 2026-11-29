@@ -41,6 +41,7 @@ struct SightApp: App {
           .frame(minWidth: 640, minHeight: 420)
           .focusedSceneValue(browser)
           .background(BrowserWindowObserver(onAttach: { window in
+            browser.browserWindow = window
             if let frame = browser.initialDragFrame {
               browser.initialDragFrame = nil
               window.setFrame(frame, display: true)

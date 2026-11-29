@@ -6,7 +6,27 @@ public struct PaletteSearch: Sendable {
   /// Selecting a tab preserves its identity across Spaces. A bookmark opens its saved address.
   public enum Destination: Hashable, Sendable {
     case tab(UUID)
+    case windowTab(window: UUID, tab: UUID)
     case bookmark(URL)
+  }
+
+  /// Snapshot of another open regular window in the same profile, in device window order.
+  public struct Window: Sendable {
+    let id: UUID
+    let number: Int
+    let tabs: [(tab: BrowserTab, space: String, text: String?)]
+
+    /// Captures existing tab metadata and already-available page text without loading pages.
+    public init(id: UUID, number: Int, session: BrowserSession, text: [UUID: String]) {
+      self.id = id
+      self.number = number
+      tabs = session.spaces.flatMap { space in
+        space.tabs.compactMap { tab in
+          guard tab.isSearchableFromAnotherWindow else { return nil }
+          return (tab, space.name, text[tab.id])
+        }
+      }
+    }
   }
 
   /// Display metadata for one match. Page body text is never returned to the UI.
@@ -19,6 +39,8 @@ public struct PaletteSearch: Sendable {
     public let url: URL?
     /// The owning Space or the bookmark collection.
     public let location: String
+    /// True for a saved destination that has no open local page yet.
+    public let isUnopenedPin: Bool
   }
 
   private struct Entry: Sendable {
@@ -48,29 +70,55 @@ public struct PaletteSearch: Sendable {
   /// Builds from an immutable workspace without realizing any tabs. Private snapshots use
   /// private tab metadata only. The caller supplies transient, eligible regular-page text.
   public init(
-    session: BrowserSession, library: BrowsingLibrary, isPrivate: Bool, text: [UUID: String]
+    session: BrowserSession, library: BrowsingLibrary, isPrivate: Bool, text: [UUID: String],
+    otherWindows: [Window] = []
   ) {
     var entries: [Entry] = []
-    spaces: for space in session.spaces {
+    func entry(_ tab: BrowserTab, id: Destination, location: String, text: String?) -> Entry {
+      let url = tab.url ?? tab.pin?.home
+      return Entry(
+        Match(
+          id: id, title: tab.displayTitle ?? url?.host ?? "New Tab", url: url, location: location,
+          isUnopenedPin: tab.isUnopenedPin),
+        pageTitle: tab.customName == nil ? nil : tab.title, content: text ?? "")
+    }
+    var unopenedPins: [Entry] = []
+    for space in session.spaces {
       for tab in space.tabs where tab.isPrivate == isPrivate {
-        if Task.isCancelled { break spaces }
-        let url = tab.url ?? tab.pin?.home
-        entries.append(
-          Entry(
-            Match(
-              id: .tab(tab.id), title: tab.displayTitle ?? url?.host ?? "New Tab",
-              url: url, location: space.name), pageTitle: tab.customName == nil ? nil : tab.title,
-            content: isPrivate ? "" : text[tab.id] ?? ""))
+        if Task.isCancelled {
+          self.entries = []
+          return
+        }
+        let local = entry(
+          tab, id: .tab(tab.id), location: space.name, text: isPrivate ? nil : text[tab.id])
+        if tab.isUnopenedPin && !otherWindows.isEmpty {
+          unopenedPins.append(local)
+        } else {
+          entries.append(local)
+        }
       }
     }
     if !isPrivate {
+      for window in otherWindows {
+        for (tab, space, text) in window.tabs {
+          if Task.isCancelled {
+            self.entries = []
+            return
+          }
+          entries.append(
+            entry(
+              tab, id: .windowTab(window: window.id, tab: tab.id),
+              location: "Window \(window.number) · " + space, text: text))
+        }
+      }
+      entries.append(contentsOf: unopenedPins)
       for page in library.bookmarks {
         if Task.isCancelled { break }
         entries.append(
           Entry(
             Match(
               id: .bookmark(page.url), title: page.title ?? page.url.host ?? "Bookmark",
-              url: page.url, location: "Bookmark")))
+              url: page.url, location: "Bookmark", isUnopenedPin: false)))
       }
     }
     self.entries = entries

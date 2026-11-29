@@ -70,3 +70,40 @@ import Testing
   #expect(cancelled.0.isEmpty)
   #expect(cancelled.1.isEmpty)
 }
+
+@Test func paletteFindsLivePeerTabsAheadOfSharedPlaceholdersWithoutCrossingPrivateMode() throws {
+  let window = UUID()
+  let home = URL(string: "https://example.test/reference")!
+  var peer = BrowserSession()
+  let pin = peer.open(url: home)
+  peer.update(pin, url: home, title: "Original title")
+  peer.renameTab(pin, to: "Reference")
+  peer.pinTab(pin)
+  let peerPrivate = peer.open(url: URL(string: "https://secret.test/"), isPrivate: true)
+  let doc = peer.openLocalDocument(named: "Secret file", isPrivate: false)
+  let peerBlank = peer.open()
+  var local = BrowserSession()
+  let localID = local.open(url: home)
+  local.update(localID, url: home, title: "Further reference notes")
+  SpaceCatalog(peer).apply(to: &local)
+  #expect(local.tab(pin)?.isUnopenedPin == true)
+  var library = BrowsingLibrary()
+  library.bookmark(home, title: "Reference material", isPrivate: false)
+  let other = PaletteSearch.Window(
+    id: window, number: 2, session: peer,
+    text: [pin: "marginalia", peerPrivate: "forbidden", doc: "forbidden", peerBlank: "forbidden"])
+  let search = PaletteSearch(
+    session: local, library: library, isPrivate: false, text: [:], otherWindows: [other])
+  let remote = PaletteSearch.Destination.windowTab(window: window, tab: pin)
+  #expect(
+    search.matches("Reference").map(\.id) == [remote, .tab(pin), .bookmark(home), .tab(localID)])
+  #expect(search.matches("Reference").filter(\.isUnopenedPin).map(\.id) == [.tab(pin)])
+  for term in ["marginalia", "Original title"] {
+    let result = try #require(search.matches(term).first)
+    #expect(result.id == remote && result.location == "Window 2 · Personal")
+  }
+  #expect(search.matches("secret").isEmpty && search.matches("forbidden").isEmpty)
+  let isolated = PaletteSearch(
+    session: local, library: library, isPrivate: true, text: [:], otherWindows: [other])
+  #expect(isolated.matches("").isEmpty)
+}

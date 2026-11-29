@@ -26,6 +26,59 @@ private extension XCTestCase {
 
 final class BrowserControllerTests: XCTestCase {
   @MainActor
+  func testPaletteUpdatesPeerTabsAndRejectsStaleWindowChoices() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let roster = BrowserWindows(device: DeviceProfileStorage(directory: directory), enableExtensions: false)
+    let source = try XCTUnwrap(roster.controller(for: roster.first))
+    await roster.start(roster.first)
+    let created = await roster.open(from: source)
+    let windowID = try XCTUnwrap(created)
+    let peer = try XCTUnwrap(roster.controller(for: windowID))
+    await roster.start(windowID)
+    let native = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 840),
+                          styleMask: .titled, backing: .buffered, defer: true)
+    peer.browserWindow = native
+    defer { native.orderOut(nil) }
+    let tab = try XCTUnwrap(peer.session.selectedID)
+    let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    peer.addressText = url.absoluteString
+    XCTAssertTrue(peer.submitAddress())
+    let loaded = await waitUntil { peer.status.committedURL == url && !peer.status.isLoading }
+    XCTAssertTrue(loaded)
+    peer.renameTab(tab, to: "Shared reference")
+    source.togglePalette()
+    let palette = try XCTUnwrap(source.palette)
+    let choice = CommandPalette.Choice.match(.windowTab(window: windowID, tab: tab))
+    palette.query = "reference"
+    func expectRow(_ title: String?, line: UInt = #line) async {
+      let reached = await waitUntil {
+        !palette.searching && palette.rows.first(where: { $0.id == choice })?.title == title
+      }
+      XCTAssertTrue(reached, line: line)
+    }
+    await expectRow("Shared reference")
+    peer.renameTab(tab, to: "Updated reference")
+    await expectRow("Updated reference")
+    peer.openPrivateTab()
+    let hidden = peer.session.selectedID
+    roster.activateTab(tab, in: windowID, from: source)
+    XCTAssertEqual(peer.session.selectedID, hidden)
+    await expectRow(nil)
+    peer.selectTab(tab)
+    await expectRow("Updated reference")
+    await peer.createProfile("Other")
+    removeProfileAfterTest(try XCTUnwrap(peer.profile.id))
+    await expectRow(nil)
+    await peer.selectProfile(nil)
+    await expectRow("Updated reference")
+    roster.close(windowID)
+    await expectRow(nil)
+    XCTAssertTrue(source.palette === palette)
+    await roster.prepareToQuit()
+  }
+
+  @MainActor
   func testDragRequiresTheLiveSourceRowAndAnEligibleDestinationAtDrop() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
