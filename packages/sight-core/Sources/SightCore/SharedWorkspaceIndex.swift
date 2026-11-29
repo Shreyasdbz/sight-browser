@@ -42,7 +42,6 @@ public struct SharedWorkspaceIndex: Equatable, Sendable {
     self.appearance = appearance
   }
 
-  private struct Header: Decodable { let version: Int }
   private struct File: Codable {
     let version: Int
     let profileOrder: [UUID?]
@@ -51,21 +50,35 @@ public struct SharedWorkspaceIndex: Equatable, Sendable {
 
   /// Writes the versioned index in deterministic order for folder providers.
   public func encode() throws -> Data {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
-    return try encoder.encode(File(version: 1, profileOrder: profileOrder, appearance: appearance))
+    try SharedFolderFile.encode(
+      File(version: 1, profileOrder: profileOrder, appearance: appearance))
   }
 
   /// Validates the schema version and profile identities before reading any profile files.
   public static func decode(_ data: Data) throws -> Self {
+    let file = try SharedFolderFile.decode(File.self, from: data)
+    return try Self(profileOrder: file.profileOrder, appearance: file.appearance)
+  }
+}
+
+enum SharedFolderFile {
+  private struct Header: Decodable { let version: Int }
+
+  static func encode<T: Encodable>(_ value: T) throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    return try encoder.encode(value)
+  }
+
+  static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
     let decoder = JSONDecoder()
     guard let header = try? decoder.decode(Header.self, from: data) else {
       throw SessionStoreError.corruptSnapshot
     }
     guard header.version == 1 else { throw SessionStoreError.unsupportedVersion(header.version) }
-    guard let file = try? decoder.decode(File.self, from: data) else {
+    guard let value = try? decoder.decode(type, from: data) else {
       throw SessionStoreError.corruptSnapshot
     }
-    return try Self(profileOrder: file.profileOrder, appearance: file.appearance)
+    return value
   }
 }

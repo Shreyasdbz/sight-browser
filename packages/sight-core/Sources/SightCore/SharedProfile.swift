@@ -41,7 +41,6 @@ public struct SharedProfile: Equatable, Sendable {
     readingList = library.readingList
   }
 
-  private struct Header: Decodable { let version: Int }
   private struct File: Codable {
     let version: Int
     let id: UUID?
@@ -54,9 +53,7 @@ public struct SharedProfile: Equatable, Sendable {
   /// Writes a versioned, deterministic JSON document for a folder provider.
   public func encode() throws -> Data {
     try validate()
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
-    return try encoder.encode(
+    try SharedFolderFile.encode(
       File(
         version: 1, id: id, name: name, spaces: spaces, bookmarks: bookmarks,
         readingList: readingList))
@@ -64,14 +61,7 @@ public struct SharedProfile: Equatable, Sendable {
 
   /// Reads and validates a shared document before the platform host uses any record.
   public static func decode(_ data: Data) throws -> Self {
-    let decoder = JSONDecoder()
-    guard let header = try? decoder.decode(Header.self, from: data) else {
-      throw SessionStoreError.corruptSnapshot
-    }
-    guard header.version == 1 else { throw SessionStoreError.unsupportedVersion(header.version) }
-    guard let file = try? decoder.decode(File.self, from: data) else {
-      throw SessionStoreError.corruptSnapshot
-    }
+    let file = try SharedFolderFile.decode(File.self, from: data)
     let profile = Self(file: file)
     try profile.validate()
     return profile
