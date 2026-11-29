@@ -24,18 +24,21 @@ public struct PaletteSearch: Sendable {
   private struct Entry: Sendable {
     let match: Match
     let title: String
+    let pageTitle: String?
     let host: String
     let metadata: Data
     let content: Data
 
-    init(_ match: Match, content: String = "") {
+    init(_ match: Match, pageTitle: String? = nil, content: String = "") {
       self.match = match
       title = match.title.lowercased()
+      self.pageTitle = pageTitle?.lowercased()
       host = match.url?.host?.lowercased() ?? ""
       // Query words cannot cross the separator. Cache normalized UTF-8 so each keystroke
       // can search the fields together without repeating Foundation string conversions.
       let address = match.url?.absoluteString.lowercased() ?? ""
-      metadata = Data((title + "\n" + address).precomposedStringWithCanonicalMapping.utf8)
+      let fields = [title, self.pageTitle, address].compactMap { $0 }.joined(separator: "\n")
+      metadata = Data(fields.precomposedStringWithCanonicalMapping.utf8)
       self.content = Data(content.lowercased().precomposedStringWithCanonicalMapping.utf8)
     }
   }
@@ -55,8 +58,9 @@ public struct PaletteSearch: Sendable {
         entries.append(
           Entry(
             Match(
-              id: .tab(tab.id), title: tab.title ?? url?.host ?? "New Tab",
-              url: url, location: space.name), content: isPrivate ? "" : text[tab.id] ?? ""))
+              id: .tab(tab.id), title: tab.displayTitle ?? url?.host ?? "New Tab",
+              url: url, location: space.name), pageTitle: tab.customName == nil ? nil : tab.title,
+            content: isPrivate ? "" : text[tab.id] ?? ""))
       }
     }
     if !isPrivate {
@@ -84,9 +88,11 @@ public struct PaletteSearch: Sendable {
     for entry in entries {
       if Task.isCancelled { return [] }
       let rank: Int
-      if entry.title == term || entry.host == term {
+      if entry.title == term || entry.pageTitle == term || entry.host == term {
         rank = 0
-      } else if entry.title.hasPrefix(term) || entry.host.hasPrefix(term) {
+      } else if entry.title.hasPrefix(term) || entry.pageTitle?.hasPrefix(term) == true
+        || entry.host.hasPrefix(term)
+      {
         rank = 1
       } else if buckets[0].count + buckets[1].count + buckets[2].count >= limit {
         // At this point only another exact match or prefix can enter the visible results.

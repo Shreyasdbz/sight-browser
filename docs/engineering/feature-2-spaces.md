@@ -51,3 +51,9 @@ Drag a tab onto a sibling to take its position within ordinary tabs, root pins, 
 The native drag source keeps the row identity in Sight. The drag pasteboard contains an empty marker. Reordering requires sibling rows in the same window, profile and Space, and the session rechecks both rows before saving. Ordinary tabs also support [moving to another window](feature-1-session.md#opening-and-restoring-windows).
 
 Exact macOS 15.4 and signed distribution were outside this run. The VM figures describe the fixture workspace and leave release budgets on physical Apple silicon open.
+
+## Naming tabs and pins
+
+Choose **Rename Tab…** from a tab’s context menu or Selected Tab Actions. The name follows the tab as you browse. Cmd+K finds it by either its chosen name or the current page title. Clear the name to restore the usual label.
+
+Ordinary tab names restore with the device’s session. A pinned tab’s name travels with its saved home through the workspace folder, so each device can keep browsing its own page under that name. Private tab names last for the private session.

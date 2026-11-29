@@ -76,6 +76,7 @@ enum ProfileRecord {
           && group.parentID != id
       case (.pin(let id), .pin(_, let pin)):
         return pin.id == id && AddressIntent.allowsNavigation(to: pin.home)
+          && pin.customName == pin.customName.flatMap(BrowserSession.cleanName)
       case (.bookmark(let id), .page(let page)), (.reading(let id), .page(let page)):
         return AddressIntent.allowsNavigation(to: page.url) && ProfileRecord.pageID(page.url) == id
       case (.spaces, .ids(let ids)), (.groups, .ids(let ids)), (.pins, .ids(let ids)):
@@ -169,7 +170,7 @@ enum ProfileRecord {
         let pin = saved[id]!
         return SharedProfile.Pin(
           id: id, home: pin.home, savedTitle: pin.savedTitle,
-          groupID: pin.groupID.flatMap { folders[$0]?.id })
+          groupID: pin.groupID.flatMap { folders[$0]?.id }, customName: pin.customName)
       }
       return SharedProfile.Space(
         id: space, name: spaces[space]!,

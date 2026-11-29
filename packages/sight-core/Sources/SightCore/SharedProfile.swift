@@ -17,6 +17,8 @@ public struct SharedProfile: Equatable, Sendable {
     public let home: URL
     public let savedTitle: String?
     public let groupID: UUID?
+    /// Explicit pin label, shared independently of the page open on each device.
+    public internal(set) var customName: String? = nil
   }
 
   /// A nil identity denotes Sight’s built-in Default profile on every device.
@@ -101,6 +103,7 @@ public struct SharedProfile: Equatable, Sendable {
       groupIDs.formUnion(groups)
       for pin in space.pins {
         guard pinIDs.insert(pin.id).inserted, AddressIntent.allowsNavigation(to: pin.home),
+          pin.customName == pin.customName.flatMap(BrowserSession.cleanName),
           pin.groupID.map(groups.contains) ?? true
         else { throw SessionStoreError.corruptSnapshot }
       }
@@ -130,7 +133,7 @@ extension BrowserSession {
         guard tab.isRestorable, let pin = tab.pin else { return nil }
         return SharedProfile.Pin(
           id: pin.sharedID ?? tab.id, home: pin.home, savedTitle: pin.savedTitle,
-          groupID: pin.groupID)
+          groupID: pin.groupID, customName: tab.customName)
       }
       return SharedProfile.Space(id: space.id, name: space.name, groups: space.groups, pins: pins)
     }
@@ -160,6 +163,7 @@ extension BrowserSession {
             tab.url = pin.home
             tab.title = pin.savedTitle
           }
+          tab.customName = pin.customName
           tab.pin = BrowserPin(
             sharedID: tab.id == pin.id ? nil : pin.id, home: pin.home, savedTitle: pin.savedTitle,
             groupID: pin.groupID)

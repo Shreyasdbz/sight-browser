@@ -432,7 +432,7 @@ private struct BrowserCommands: Commands {
     let group = browser.session.activeSplit
     Menu(group == nil ? "Split Tab With" : "Add Tab to Split") {
       ForEach(candidates) { tab in
-        Button(tab.title ?? tab.url?.host ?? "New Tab") {
+        Button(tab.displayTitle ?? tab.url?.host ?? "New Tab") {
           if let selected = browser.session.selectedID {
             browser.placeSplitTab(tab.id, beside: selected, before: false)
           }

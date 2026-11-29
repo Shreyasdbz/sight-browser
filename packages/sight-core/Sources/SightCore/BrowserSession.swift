@@ -12,6 +12,10 @@ public struct BrowserTab: Equatable, Identifiable, Sendable {
   public let id: UUID
   public internal(set) var url: URL?
   public internal(set) var title: String?
+  /// A user-chosen label that survives page navigation.
+  public internal(set) var customName: String?
+  /// The tab label before the interface applies its URL or empty-tab fallback.
+  public var displayTitle: String? { customName ?? title }
   public let isPrivate: Bool
   /// The file and its display name belong only to this running session.
   public internal(set) var isLocalDocument = false
@@ -296,7 +300,7 @@ public struct BrowserSession: Equatable, Sendable {
     named name: String, isPrivate: Bool, reusingEmptyTab: Bool = false
   ) -> UUID {
     if reusingEmptyTab, let id = selectedID, let position = locate(id), let tab = tab(id),
-      tab.url == nil, tab.title == nil, tab.pin == nil, !tab.isLocalDocument,
+      tab.url == nil, tab.title == nil, tab.customName == nil, tab.pin == nil, !tab.isLocalDocument,
       tab.isPrivate == isPrivate
     {
       spaces[position.space].tabs[position.tab].title = name
@@ -311,6 +315,7 @@ public struct BrowserSession: Equatable, Sendable {
   public mutating func leaveLocalDocument(_ id: UUID) {
     guard let location = locate(id), spaces[location.space].tabs[location.tab].isLocalDocument
     else { return }
+    spaces[location.space].tabs[location.tab].customName = nil
     spaces[location.space].tabs[location.tab].isLocalDocument = false
     spaces[location.space].tabs[location.tab].title = nil
   }
@@ -417,6 +422,12 @@ public struct BrowserSession: Equatable, Sendable {
     destination.spaces[target].tabs.insert(moved, at: index)
     destination.spaces[target].selectedID = id
     return true
+  }
+
+  /// Sets the label independently of the page title. A blank name restores the page label.
+  public mutating func renameTab(_ id: UUID, to name: String) {
+    guard let location = locate(id) else { return }
+    spaces[location.space].tabs[location.tab].customName = Self.cleanName(name)
   }
 
   /// Pins a public tab at its current web URL without changing its identity.
@@ -570,6 +581,7 @@ public struct BrowserSession: Equatable, Sendable {
       var tab = tab
       tab.url = nil
       tab.title = nil
+      tab.customName = nil
       return tab
     }
     var changed = false
@@ -857,11 +869,13 @@ extension BrowserSession {
       let id: UUID
       let url: URL?
       let title: String?
+      let customName: String?
 
       init(_ tab: BrowserTab) {
         id = tab.id
         url = tab.url
         title = tab.title
+        customName = tab.customName
       }
 
       func restore(allowExtensionPages: Bool) throws -> BrowserTab {
@@ -875,7 +889,10 @@ extension BrowserSession {
         {
           throw SessionStoreError.corruptSnapshot
         }
-        return BrowserTab(id: id, url: url, title: title, isPrivate: false)
+        guard customName == customName.flatMap(BrowserSession.cleanName) else {
+          throw SessionStoreError.corruptSnapshot
+        }
+        return BrowserTab(id: id, url: url, title: title, customName: customName, isPrivate: false)
       }
     }
 

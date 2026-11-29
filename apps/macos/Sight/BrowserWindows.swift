@@ -166,7 +166,7 @@ final class BrowserWindows {
         target.profile.id == source.profile.id else { return nil }
       let tab = target.session.selectedID.flatMap(target.session.tab)
       let webTab = tab.flatMap { $0.isLocalDocument ? nil : $0 }
-      let name = webTab?.title ?? webTab?.url?.host ?? target.session.selectedSpace.name
+      let name = webTab?.displayTitle ?? webTab?.url?.host ?? target.session.selectedSpace.name
       return TabDestination(id: record.id, label: "Window \(index + 1) — \(name)")
     }
   }

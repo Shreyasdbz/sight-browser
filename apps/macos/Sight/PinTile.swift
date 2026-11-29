@@ -98,7 +98,7 @@ struct PinTile: View {
       if let icon {
         Image(nsImage: icon).resizable().scaledToFit().frame(width: 19, height: 19)
       } else {
-        Text(String((tab.pin.map(Self.label) ?? "?").prefix(1)).uppercased())
+        Text(String((tab.customName ?? tab.pin.map(Self.label) ?? "?").prefix(1)).uppercased())
           .font(.system(size: 17, weight: .semibold, design: .rounded))
       }
     }
