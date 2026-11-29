@@ -4,8 +4,9 @@ import Foundation
 /// Evaluates short arithmetic expressions locally for the command palette.
 public enum PaletteCalculation {
   /// Returns a copyable result rounded to 12 significant digits. Start with `=` to opt in
-  /// explicitly. Bare arithmetic must include a distinctive operator or a spaced minus or
-  /// slash so dates, fractions used as search terms, and bare numbers keep their usual meaning.
+  /// explicitly. Decimal literals can include scientific notation. Bare arithmetic must
+  /// include a distinctive operator or a spaced minus or slash so dates, fractions used as
+  /// search terms, and bare numbers keep their usual meaning.
   public static func result(for query: String) -> String? {
     guard query.utf8.count <= 128 else { return nil }
     var expression = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -90,6 +91,13 @@ public enum PaletteCalculation {
           digitCount += offset - fractionStart
         }
         guard digitCount > 0 else { return nil }
+        if offset < characters.count, "eE".contains(characters[offset]) {
+          offset += 1
+          if offset < characters.count, "+-".contains(characters[offset]) { offset += 1 }
+          let exponentStart = offset
+          while offset < characters.count, characters[offset].isASCIIDecimalDigit { offset += 1 }
+          guard offset > exponentStart else { return nil }
+        }
         return Decimal(
           string: String(characters[start..<offset]), locale: Locale(identifier: "en_US_POSIX"))
       }
