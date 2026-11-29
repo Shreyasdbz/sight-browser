@@ -345,7 +345,6 @@ try {
     assert.equal(embeddedKey(rows, target, embeddingSite), selectedPartition);
     assert.deepEqual(await inspect(cdp, target), [false, false, false, false, true]);
     await checkPartition(cdp, embeddingSite, target);
-    assert.deepEqual(await inspect(cdp, sibling), full);
     assert.equal(await inPage(cdp, localOnly + '/', session => evaluate(cdp, session, "localStorage.getItem('fixture')")), 'kept');
     assert.equal(await inPage(cdp, databaseOnly + '/', session =>
       evaluate(cdp, session, "indexedDB.databases().then(dbs => dbs.some(db => db.name === 'fixture'))")), true);
@@ -374,6 +373,9 @@ try {
     await checkPartition(cdp, embeddingSite, target, { database: false });
     await checkPartition(cdp, otherEmbeddingSite, target);
     assert.deepEqual(await inspect(cdp, target), [false, true, false, false, true]);
+    // Navigating this control can schedule a worker update after its tab closes.
+    // Verify it after the final request-count measurement.
+    assert.deepEqual(await inspect(cdp, sibling), full);
     assert.equal(await inPage(cdp, cacheOnly + '/', session => evaluate(cdp, session, "caches.has('fixture')")), true);
     console.log('PASS cold IndexedDB inventory, embedded-key removal, private isolation and surviving partition after restart');
   });
