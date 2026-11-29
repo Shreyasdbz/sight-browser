@@ -23,16 +23,28 @@ let requests = 0;
 // The child is a normal cross-site web document. Its parent only receives fixture booleans.
 const partitionFrame = `<!doctype html><script>
 (async () => {
+  const marker = new URL(location.href).searchParams.get('marker');
   if (location.hash === '#seed') {
-    localStorage.setItem('partition', 'kept');
+    localStorage.setItem('partition', marker);
     await new Promise((yes, no) => {
       const db = indexedDB.open('partition', 1);
-      db.onupgradeneeded = () => db.result.createObjectStore('notes').put('kept', 'key');
+      db.onupgradeneeded = () => db.result.createObjectStore('notes').put(marker, 'key');
       db.onsuccess = () => { db.result.close(); yes(); };
       db.onerror = no;
     });
   }
-  return [localStorage.getItem('partition') === 'kept', (await indexedDB.databases()).some(db => db.name === 'partition')];
+  const exists = (await indexedDB.databases()).some(db => db.name === 'partition');
+  const matches = exists && await new Promise((yes, no) => {
+    const request = indexedDB.open('partition');
+    request.onerror = no;
+    request.onsuccess = () => {
+      const db = request.result;
+      const read = db.transaction('notes').objectStore('notes').get('key');
+      read.onerror = no;
+      read.onsuccess = () => { db.close(); yes(read.result === marker); };
+    };
+  });
+  return [localStorage.getItem('partition') === marker, exists, matches];
 })().then(state => parent.postMessage(state, new URL(document.referrer).origin),
           () => parent.postMessage([], new URL(document.referrer).origin));
 </script>`;
@@ -45,7 +57,9 @@ async function fixtureOrigin(host = '127.0.0.1') {
       response.end("self.addEventListener('activate', e => e.waitUntil(clients.claim()));");
     } else {
       response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
-      response.end(request.url === '/partition-frame' ? partitionFrame : '<!doctype html><title>Origin storage fixture</title>');
+      // A late default favicon fetch would be counted as traffic from the subsequent inventory.
+      const page = '<!doctype html><link rel="icon" href="data:,"><title>Origin storage fixture</title>';
+      response.end(request.url.split('?')[0] === '/partition-frame' ? partitionFrame : page);
     }
   });
   servers.push(server);
@@ -88,16 +102,18 @@ async function inPage(cdp, url, run, browserContextId) {
 
 async function checkPartition(cdp, top, embedded, { seed = false, database = true, browserContextId } = {}) {
   await inPage(cdp, top + '/', async session => {
-    const frameURL = embedded + '/partition-frame' + (seed ? '#seed' : '');
+    const frameURL = new URL('/partition-frame', embedded);
+    frameURL.searchParams.set('marker', (browserContextId ? 'private-' : 'regular-') + new URL(top).hostname);
+    if (seed) frameURL.hash = 'seed';
     const probe = `new Promise(resolve => {
       const frame = document.createElement('iframe');
-      frame.src = ${JSON.stringify(frameURL)};
+      frame.src = ${JSON.stringify(frameURL.href)};
       addEventListener('message', event => {
         if (event.source === frame.contentWindow && event.origin === new URL(frame.src).origin) resolve(event.data);
       });
       document.body.append(frame);
     })`;
-    assert.deepEqual(await evaluate(cdp, session, probe), [true, database], 'Unexpected cross-site partition data');
+    assert.deepEqual(await evaluate(cdp, session, probe), [true, database, database], 'Unexpected cross-site partition data');
   }, browserContextId);
 }
 
@@ -338,6 +354,7 @@ try {
     const { browserContextId } = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true });
     try {
       await checkPartition(cdp, embeddingSite, target, { seed: true, browserContextId });
+      await checkPartition(cdp, embeddingSite, target);
       await clearDatabaseFootprint(cdp, selectedPartition);
       const residual = rows.find(row => row.key === deletedDatabase + '/');
       if (residual) await clearDatabaseFootprint(cdp, residual.key);
