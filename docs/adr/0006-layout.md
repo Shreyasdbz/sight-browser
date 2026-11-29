@@ -6,7 +6,7 @@
 
 **Decision:** Use lowercase filesystem paths `apps/macos` and `apps/ios`. Each owns its app entry point, platform bindings, entitlements, resources, Xcode project/schemes and UI/integration tests; iOS remains reserved. Both consume `packages/sight-core`, a standalone SwiftPM package exporting `SightCore` with pure Swift/Foundation code and Linux-testable contracts. The core cannot depend on either app or import Apple-only frameworks. Keep WebKit and UI platform-specific first; extract `SightWebKit` or `SightUI` packages only when a second app demonstrates a stable shared boundary. Avoid an umbrella `apple-core` that merges portable state with platform APIs.
 
-Put all hostable products under `apps/` rather than introducing a top-level services directory. Name hosted backends with the `service-` prefix: reserve `apps/service-sync` for Railway sync. Reserve `apps/web-site` for the marketing website, not a backend. Neither product is scaffolded or imported by the native app. This keeps runnable products together while allowing independent builds and deploys. See [module layout](../architecture/overview.md#repository-layout).
+Put all hostable products under `apps/` rather than introducing a top-level services directory. Name hosted backends with the `service-` prefix. Reserve `apps/web-site` for the marketing website. Workspace sync uses the user’s chosen folder as specified in [ADR 0010](0010-workspace-folder.md). This keeps runnable products together while allowing independent builds and deploys. See [module layout](../architecture/overview.md#repository-layout).
 
 ## Alternatives and tradeoffs
 

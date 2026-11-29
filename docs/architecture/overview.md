@@ -12,7 +12,7 @@ Sight’s first deliverable is a native SwiftUI/AppKit desktop client using syst
 | `apps/ios/` | Reserved for the later iPhone target, its own project and mobile UI tests. Shares core contracts, not native chrome. |
 | `packages/sight-core/` | Standalone SwiftPM package for `SightCore`: tab/workspace state, navigation intent parsing, repository protocols and versioned interchange. Linux-testable; no AppKit, SwiftUI or WebKit imports. |
 | `apps/web-site/` | Future Railway marketing site. Not scaffolded; deployable independently of hosted sync. |
-| `apps/service-sync/` | Future Railway sync backend. Not scaffolded or a dependency of the native app. |
+| `apps/service-sync/` | Reserved backend name. Account-free workspace sync uses the [user’s folder](../adr/0010-workspace-folder.md) in the native app. |
 | `testing/`, `tools/` | Cross-surface fixtures and persona evals; add shared tooling only as needed. Colocate unit tests with their package and platform tests with their app. |
 | `infra/`, `media/`, `docs/` | Deployment/runbooks, approved design assets, decisions and product planning respectively. |
 

@@ -11,3 +11,4 @@ Records state whether the decision is accepted or proposed. Acceptance settles d
 7. [Railway services](0007-railway.md)
 8. [MPL-2.0 licensing](0008-license.md)
 9. [WebKit and Chromium engine choice](0009-engine-choice.md)
+10. [Account-free workspace folder](0010-workspace-folder.md)
