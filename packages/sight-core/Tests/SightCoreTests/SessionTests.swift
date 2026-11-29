@@ -344,3 +344,153 @@ private struct InterruptedWrite: Error {}
   #expect(second != initial)
   #expect(session.tab(first)?.title == "first.md")
 }
+
+@Test func additionalWindowStartsInTheSameSpaceWithOnlySavedPinsAndOneRegularTab() async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  let store = disk.store
+  let originalID = UUID()
+  let legacy = """
+    {"version":1,"session":{"tabs":[{"id":"\(originalID)","url":"https://legacy.test/"}],"closed":[],"selectedID":"\(originalID)"}}
+    """
+  try Data(legacy.utf8).write(to: disk.primary)
+  #expect(try await store.additionalWindows().isEmpty)
+  guard case .restored(var first) = try await store.load() else {
+    throw SessionStoreError.corruptSnapshot
+  }
+  #expect(first.selectedID == originalID)
+  let newSpace = first.createSpace("Work")
+  let work = try #require(newSpace)
+  first.selectSpace(work)
+  let home = URL(string: "https://pin.test/home")!
+  let pin = first.open(url: home)
+  first.pinTab(pin)
+  first.update(pin, url: URL(string: "https://navigated.test/"), title: "Current pin page")
+  let ordinary = first.open(url: URL(string: "https://ordinary.test/"))
+  let paired = first.pairSelected(with: pin)
+  #expect(paired)
+  let closed = first.open()
+  first.close(closed)
+  _ = first.openLocalDocument(named: "draft-fixture.md", isPrivate: false)
+  first.open(url: URL(string: "https://private.test/"), isPrivate: true)
+  let id = try await store.createWindow(from: first)
+  #expect(try Data(contentsOf: disk.primary) == Data(legacy.utf8))
+  let relaunched = disk.store
+  #expect(try await relaunched.additionalWindows() == [id])
+  guard case .restored(let second) = try await relaunched.load(window: id) else {
+    throw SessionStoreError.corruptSnapshot
+  }
+  #expect(second.selectedSpaceID == work)
+  #expect(second.spaces.map(\.id) == first.spaces.map(\.id))
+  #expect(
+    second.tabs.count == 2 && second.tab(pin)?.isUnopenedPin == true && second.tab(pin)?.url == home
+  )
+  let blank = try #require(second.selectedID.flatMap(second.tab))
+  #expect(blank.pin == nil && blank.url == nil && !blank.isPrivate)
+  #expect(second.activeSplit == nil && second.canReopen == false && second.tab(ordinary) == nil)
+  let shared = SharedProfile(id: nil, name: "Default", session: second, library: BrowsingLibrary())
+  #expect(
+    shared == SharedProfile(id: nil, name: "Default", session: first, library: BrowsingLibrary()))
+  let directory = disk.directory.appendingPathComponent("Windows/" + id.uuidString)
+  let text = try String(
+    contentsOf: directory.appendingPathComponent("session.json"), encoding: .utf8)
+  for localOnly in [
+    "legacy.test", "private.test", "draft-fixture", "navigated.test", "ordinary.test",
+    closed.uuidString,
+  ] {
+    #expect(!text.contains(localOnly))
+  }
+}
+
+@Test func concurrentWindowSavesAndLateWritesAfterClosePreserveSiblings() async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  let store = disk.store
+  var primary = BrowserSession()
+  primary.open()
+  let first = try await store.createWindow(from: primary)
+  let second = try await store.createWindow(from: primary)
+  var sibling = BrowserSession()
+  let chosen = sibling.open(url: URL(string: "https://second.test/"))
+  sibling.open()
+  sibling.select(chosen)
+  let one = primary
+  let two = sibling
+  async let savePrimary: Void = store.save(one)
+  async let saveFirst: Void = store.save(one, window: first)
+  async let saveSecond: Void = store.save(two, window: second)
+  _ = try await (savePrimary, saveFirst, saveSecond)
+  #expect(try await store.load(window: second) == .restored(two))
+  #expect(try await store.load(window: first) == .restored(one))
+  #expect(
+    try await store.additionalWindows() == [first, second].sorted { $0.uuidString < $1.uuidString })
+  try await store.closeWindow(first)
+  try await store.closeWindow(first)
+  await #expect(throws: SessionStoreError.unknownWindow) {
+    try await store.save(two, window: first)
+  }
+  await #expect(throws: SessionStoreError.unknownWindow) { try await store.load(window: first) }
+  let reopened = disk.store
+  #expect(try await reopened.additionalWindows() == [second])
+  #expect(try await reopened.load() == .restored(one))
+  #expect(try await reopened.load(window: second) == .restored(two))
+}
+
+@Test func failedWindowCreationOrReplacementDoesNotPublishPartialState() async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  var primary = BrowserSession()
+  primary.open(url: URL(string: "https://first.test/"))
+  try await disk.store.save(primary)
+  let accepted = try await disk.store.createWindow(from: primary)
+  let before = try await disk.store.load(window: accepted)
+  let failing = SessionStore(directory: disk.directory) { data, url in
+    if url.lastPathComponent == "session.json" { throw InterruptedWrite() }
+    try data.write(to: url, options: .atomic)
+  }
+  await #expect(throws: InterruptedWrite.self) { try await failing.createWindow(from: primary) }
+  await #expect(throws: InterruptedWrite.self) { try await failing.save(primary, window: accepted) }
+  let reopened = disk.store
+  #expect(try await reopened.additionalWindows() == [accepted])
+  #expect(try await reopened.load(window: accepted) == before)
+  #expect(try await reopened.load() == .restored(primary))
+  let root = disk.directory.appendingPathComponent("Windows")
+  let active = root.appendingPathComponent(accepted.uuidString)
+  try FileManager.default.removeItem(at: active.appendingPathComponent("session.json"))
+  guard case .restored(let original) = before else { throw SessionStoreError.corruptSnapshot }
+  #expect(try await reopened.load(window: accepted) == .recovered(original))
+  // Simulate a crash between retirement and cleanup, and an interrupted first publication.
+  let retired = root.appendingPathComponent("." + accepted.uuidString + ".closing")
+  try FileManager.default.moveItem(at: active, to: retired)
+  let staged = root.appendingPathComponent("." + UUID().uuidString + ".opening")
+  try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: false)
+  let unrelated = root.appendingPathComponent(".notes")
+  try Data().write(to: unrelated)
+  #expect(try await reopened.additionalWindows().isEmpty)
+  #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [".notes"])
+}
+
+@Test func damagedOrAliasedWindowCannotReplaceAnotherSnapshot() async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  let store = disk.store
+  let source = BrowserSession()
+  let id = try await store.createWindow(from: source)
+  let before = try await store.load(window: id)
+  await #expect(throws: (any Error).self) { try await store.createWindow(from: source, id: id) }
+  let root = disk.directory.appendingPathComponent("Windows")
+  let active = root.appendingPathComponent(id.uuidString)
+  let alias = UUID()
+  try FileManager.default.createSymbolicLink(
+    at: root.appendingPathComponent(alias.uuidString), withDestinationURL: active)
+  #expect(try await store.additionalWindows() == [id])
+  await #expect(throws: SessionStoreError.corruptSnapshot) {
+    try await store.save(source, window: alias)
+  }
+  #expect(try await store.load(window: id) == before)
+  try FileManager.default.removeItem(at: active.appendingPathComponent("session.json"))
+  await #expect(throws: SessionStoreError.corruptSnapshot) { try await store.load(window: id) }
+  await #expect(throws: SessionStoreError.corruptSnapshot) {
+    try await store.save(source, window: id)
+  }
+}

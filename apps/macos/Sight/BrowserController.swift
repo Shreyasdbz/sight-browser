@@ -36,7 +36,9 @@ final class BrowserController {
 
   private static let signposter = OSSignposter(
     subsystem: "com.sightbrowser.Sight", category: "Session")
-  let sessionDirectory: URL
+  var sessionDirectory: URL { deviceStorage.directory }
+  let deviceStorage: DeviceProfileStorage
+  let windowID: UUID?
   var workspaceDidChange: ((_ checkOtherProfiles: Bool) -> Void)?
   let appearance: BrowserAppearance
   private let trackerProtection: TrackerProtection
@@ -57,7 +59,6 @@ final class BrowserController {
   }
   private(set) var recentTabGesture: RecentTabGesture?
   let profileDefaults: UserDefaults
-  private var localStores: [UUID?: LocalProfileStores]
   private var profileGeneration = 0
   private var inactiveWrite: Task<Bool, Error>?
   private var store: SessionStore
@@ -119,7 +120,7 @@ final class BrowserController {
   private var privateDataStore: WKWebsiteDataStore?
   private var pendingExternalLinks: [(url: URL, isPrivate: Bool)] = []
 
-  init(
+  convenience init(
     store: SessionStore? = nil, sessionDirectory: URL? = nil,
     profileDefaults: UserDefaults? = nil, downloads: DownloadCenter? = nil,
     extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)? = nil,
@@ -127,23 +128,37 @@ final class BrowserController {
     trackerProtection: TrackerProtection? = nil,
     saveSession: ((BrowserSession) async throws -> Void)? = nil
   ) {
-    let directory = sessionDirectory ?? Self.defaultSessionDirectory()
-    let defaults = profileDefaults ?? Self.defaultProfilePreferences(directory: directory)
-    self.sessionDirectory = directory
+    let storage = DeviceProfileStorage(directory: sessionDirectory ?? Self.defaultSessionDirectory(), defaultSession: store)
+    self.init(deviceStorage: storage, windowID: nil, profileDefaults: profileDefaults, downloads: downloads,
+              extensionControllerForProfile: extensionControllerForProfile, enableExtensions: enableExtensions,
+              trackerProtection: trackerProtection, saveSession: saveSession)
+  }
+
+  init(
+    deviceStorage: DeviceProfileStorage, windowID: UUID?, profile: Profile = Profile(id: nil, name: "Default"),
+    profileDefaults: UserDefaults? = nil, downloads: DownloadCenter? = nil,
+    extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)? = nil,
+    enableExtensions: Bool = false, trackerProtection: TrackerProtection? = nil,
+    saveSession: ((BrowserSession) async throws -> Void)? = nil
+  ) {
+    self.deviceStorage = deviceStorage
+    self.windowID = windowID
+    self.profile = profile
+    let defaults = profileDefaults ?? Self.defaultProfilePreferences(directory: deviceStorage.directory)
     self.profileDefaults = defaults
     self.trackerProtection = trackerProtection ?? TrackerProtection()
     trackerPreferences = TrackerPreferences(defaults)
     paletteShortcuts = PaletteShortcuts(defaults)
     appearance = BrowserAppearance(defaults: defaults)
-    let local = LocalProfileStores(directory: directory, session: store)
-    localStores = [nil: local]
+    let local = deviceStorage.stores(for: profile.id)
     self.store = local.session
     self.downloads = downloads ?? DownloadCenter()
     libraryStore = local.library
     saveOverride = saveSession
     self.extensionControllerForProfile = extensionControllerForProfile
     self.enableExtensions = enableExtensions
-    regularExtensionController = extensionControllerForProfile?(nil)
+    regularExtensionController = extensionControllerForProfile?(profile.id)
+    if let id = profile.id { regularDataStore = WKWebsiteDataStore(forIdentifier: id) }
     let saved =
       defaults.data(forKey: "local-profiles").flatMap {
         try? JSONDecoder().decode([Profile].self, from: $0)
@@ -153,6 +168,10 @@ final class BrowserController {
     var restored = saved.filter { seen.insert($0.id).inserted }.map { $0.id == nil ? builtIn : $0 }
     if !seen.contains(nil) { restored.insert(builtIn, at: 0) }
     profiles = restored
+    if profile.id != nil {
+      trackerPreferences.load(profile: profile.id)
+      paletteShortcuts.load(profile: profile.id)
+    }
   }
 
   func page(for id: UUID) -> PageDriver? { pages[id] as? PageDriver }
@@ -394,13 +413,14 @@ final class BrowserController {
     let sessionWrite = pendingWrite
     let libraryWrite = pendingLibraryWrite
     let sessionStore = store
+    let window = windowID
     let pages = libraryStore
     let target = profile
     let receipt = Task {
       await sessionWrite?.value
       await libraryWrite?.value
       let saved: BrowserSession
-      switch try await sessionStore.load(allowExtensionPages: true) {
+      switch try await sessionStore.load(window: window, allowExtensionPages: true) {
       case .empty: saved = BrowserSession()
       case .restored(let restored): saved = restored
       case .recovered: return false
@@ -449,17 +469,6 @@ final class BrowserController {
     return true
   }
 
-  private func stores(for id: UUID?) -> LocalProfileStores {
-    if let existing = localStores[id] { return existing }
-    let directory = id.map {
-      sessionDirectory.appendingPathComponent("Profiles", isDirectory: true)
-        .appendingPathComponent($0.uuidString, isDirectory: true)
-    } ?? sessionDirectory
-    let local = LocalProfileStores(directory: directory)
-    localStores[id] = local
-    return local
-  }
-
   /// Exchange an inactive profile without switching the running browser. A switch can
   /// interrupt provider I/O. Once local application starts, opening the profile drains it.
   func synchronizeInactiveProfile(
@@ -474,7 +483,7 @@ final class BrowserController {
       try Task.checkCancellation()
       guard ready, generation == profileGeneration else { return false }
     } else { discovered = nil }
-    let local = stores(for: id)
+    let local = deviceStorage.stores(for: id)
     let original = try await local.load()
     guard ready, generation == profileGeneration else { return false }
     let offered: SharedProfile
@@ -562,19 +571,21 @@ final class BrowserController {
     trackerPreferences.load(profile: id)
     regularExtensionController = extensionControllerForProfile?(id)
     regularDataStore = id.map { WKWebsiteDataStore(forIdentifier: $0) } ?? .default()
-    let local = stores(for: id)
+    let local = deviceStorage.stores(for: id)
     store = local.session
     libraryStore = local.library
-    await start()
+    await start(enteringProfile: true)
   }
 
   /// Restores metadata and only wakes the selected page.
-  func start() async {
+  func start() async { await start(enteringProfile: false) }
+
+  private func start(enteringProfile: Bool) async {
     guard !ready else { return }
     let interval = Self.signposter.beginInterval("RestoreWindow")
     defer { Self.signposter.endInterval("RestoreWindow", interval) }
     do {
-      switch try await store.load(allowExtensionPages: true) {
+      switch try await restoreSession(enteringProfile: enteringProfile) {
       case .empty: break
       case .restored(let saved): session = saved
       case .recovered(let saved):
@@ -599,10 +610,7 @@ final class BrowserController {
     updateRegularTrackerRules()
     await waitForRegularTrackerRules()
     if enableExtensions {
-      let root =
-        profile.id.map {
-          sessionDirectory.appendingPathComponent("Profiles").appendingPathComponent($0.uuidString)
-        } ?? sessionDirectory
+      let root = deviceStorage.directory(for: profile.id)
       let manager = ExtensionManager(
         directory: root.appendingPathComponent("Extensions", isDirectory: true),
         profileID: profile.id, dataStore: regularDataStore, browser: self)
@@ -611,6 +619,24 @@ final class BrowserController {
     }
     finishWorkspaceTransition(revealRestoredSelection: true)
     workspaceDidChange?(true)
+  }
+
+  private func restoreSession(enteringProfile: Bool) async throws -> SessionLoad {
+    do {
+      return try await store.load(window: windowID, allowExtensionPages: true)
+    } catch SessionStoreError.unknownWindow {
+      // Only an explicit switch can create this window's first session in a profile.
+      // Restoring a missing record must never silently replace it.
+      guard enteringProfile, let windowID else { throw SessionStoreError.unknownWindow }
+      let source: BrowserSession
+      switch try await store.load(allowExtensionPages: true) {
+      case .empty: source = BrowserSession()
+      case .restored(let primary): source = primary
+      case .recovered: throw SessionStoreError.corruptSnapshot
+      }
+      _ = try await store.createWindow(from: source, id: windowID)
+      return try await store.load(window: windowID, allowExtensionPages: true)
+    }
   }
 
   private func finishWorkspaceTransition(revealRestoredSelection: Bool = false) {
@@ -1821,13 +1847,14 @@ final class BrowserController {
     let previous = pendingWrite
     let store = store
     let saveOverride = saveOverride
+    let window = windowID
     pendingWrite = Task { [weak self] in
       await previous?.value
       do {
         if let saveOverride {
           try await saveOverride(snapshot)
         } else {
-          try await store.save(snapshot, uninstallingExtensionHost: host)
+          try await store.save(snapshot, window: window, uninstallingExtensionHost: host)
         }
       } catch {
         self?.sessionWarning =
@@ -1867,7 +1894,7 @@ final class BrowserController {
     if let saveOverride {
       try await saveOverride(snapshot)
     } else {
-      try await store.save(snapshot)
+      try await store.save(snapshot, window: windowID)
     }
   }
 

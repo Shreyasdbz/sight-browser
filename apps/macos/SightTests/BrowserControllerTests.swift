@@ -2245,6 +2245,88 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testWindowsShareProfileStorageAndRestoreTheirOwnTabsAcrossProfileSwitches() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let suite = "Sight.WindowSessions." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let root = directory.appendingPathComponent("Device")
+    let device = DeviceProfileStorage(directory: root)
+    let first = BrowserController(deviceStorage: device, windowID: nil, profileDefaults: defaults)
+    await first.start()
+    first.openRegularTab()
+    let defaultSelection = try XCTUnwrap(first.session.selectedID)
+    await first.createProfile("Work")
+    let work = first.profile
+    let workID = try XCTUnwrap(work.id)
+    first.createSpace("Research")
+    first.openRegularTab()
+    let workSpace = first.session.selectedSpaceID
+    let firstSelection = try XCTUnwrap(first.session.selectedID)
+    let store = device.stores(for: workID).session
+    let id = try await store.createWindow(from: first.session)
+    let second = BrowserController(deviceStorage: device, windowID: id, profile: work, profileDefaults: defaults)
+    await second.start()
+    XCTAssertEqual(second.session.selectedSpaceID, workSpace)
+    XCTAssertEqual(second.session.tabs.count, 1)
+    XCTAssertNil(second.session.tab(firstSelection))
+    first.openRegularTab()
+    second.openRegularTab()
+    first.selectTab(firstSelection)
+    let secondSelection = try XCTUnwrap(second.session.selectedID)
+    second.addressText = "unsent-fixture"
+    async let firstWrite: Void = first.flush()
+    async let secondWrite: Void = second.flush()
+    _ = await (firstWrite, secondWrite)
+    let shared = directory.appendingPathComponent("Exchange")
+    try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+    let folder = try SharedProfileFolder(root: shared, stateDirectory: root.appendingPathComponent("Receipts"))
+    let acknowledged = try await first.synchronizeProfile(with: folder)
+    XCTAssertTrue(acknowledged)
+    let files = try FileManager.default.contentsOfDirectory(at: shared, includingPropertiesForKeys: nil)
+    XCTAssertEqual(files.count, 1)
+    let bytes = try Data(contentsOf: XCTUnwrap(files.first))
+    let journal = try ProfileJournal.decode(bytes, for: workID)
+    XCTAssertEqual(try journal.resolved(), first.currentSharedProfile)
+    let contents = String(decoding: bytes, as: UTF8.self)
+    for tab in (first.session.spaces + second.session.spaces).flatMap(\.tabs) {
+      XCTAssertFalse(contents.contains(tab.id.uuidString))
+    }
+    XCTAssertFalse(contents.contains(id.uuidString))
+    XCTAssertFalse(contents.contains("unsent-fixture"))
+    let firstBytes = try Data(contentsOf: device.directory(for: workID).appendingPathComponent("session.json"))
+    await second.selectProfile(nil)
+    XCTAssertNil(second.session.tab(defaultSelection))
+    XCTAssertNil(second.sessionWarning)
+    second.openRegularTab()
+    let secondDefaultTab = try XCTUnwrap(second.session.selectedID)
+    second.openPrivateTab()
+    await second.selectProfile(workID)
+    XCTAssertEqual(second.session.selectedID, secondSelection)
+    XCTAssertEqual(first.session.selectedID, firstSelection)
+    await second.flush()
+    XCTAssertEqual(try Data(contentsOf: device.directory(for: workID).appendingPathComponent("session.json")), firstBytes)
+
+    let reopened = DeviceProfileStorage(directory: root)
+    let a = BrowserController(deviceStorage: reopened, windowID: nil, profile: work, profileDefaults: defaults)
+    let b = BrowserController(deviceStorage: reopened, windowID: id, profile: work, profileDefaults: defaults)
+    await a.start()
+    await b.start()
+    XCTAssertEqual(a.session, first.session)
+    XCTAssertEqual(b.session, second.session)
+    XCTAssertFalse(b.addressText.contains("unsent-fixture"))
+    await a.selectProfile(nil)
+    await b.selectProfile(nil)
+    XCTAssertEqual(a.session.selectedID, defaultSelection)
+    XCTAssertEqual(b.session.selectedID, secondDefaultTab)
+    XCTAssertFalse(b.session.tabs.contains(where: \.isPrivate))
+    await a.flush()
+    await b.flush()
+    try await WKWebsiteDataStore.remove(forIdentifier: workID)
+  }
+
+  @MainActor
   func testWorkspaceRestoreKeepsOtherSpacesDormantAndRetainsPinnedHomeAfterClose() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

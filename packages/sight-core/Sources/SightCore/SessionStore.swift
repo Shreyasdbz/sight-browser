@@ -7,6 +7,8 @@ public enum SessionStoreError: Error, Equatable, Sendable {
   case unsupportedVersion(Int)
   /// A snapshot could not be decoded or violated the session invariants.
   case corruptSnapshot
+  /// An additional window was closed or never created in this profile.
+  case unknownWindow
 }
 
 /// The provenance of a restored window's state.
@@ -17,30 +19,121 @@ public enum SessionLoad: Equatable, Sendable {
   case recovered(BrowserSession)
 }
 
-/// Serializes reads and atomic writes for one window directory within a process.
+/// Serializes reads and atomic writes for the device-local windows of one regular profile.
 /// Clients must use a single store per directory and must not edit its files concurrently.
 public actor SessionStore {
   private let directory: URL
-  private let primary: URL
-  private let backup: URL
+  private var windowsDirectory: URL {
+    directory.appendingPathComponent("Windows", isDirectory: true)
+  }
   private let write: @Sendable (Data, URL) throws -> Void
 
-  /// Creates a store for the given window directory; the directory is created on save.
+  /// Creates a store for the given profile directory; the directory is created on save.
   public init(directory: URL) {
     self.init(directory: directory, write: { try $0.write(to: $1, options: .atomic) })
   }
 
   init(directory: URL, write: @escaping @Sendable (Data, URL) throws -> Void) {
     self.directory = directory
-    primary = directory.appendingPathComponent("session.json")
-    backup = directory.appendingPathComponent("session.previous.json")
     self.write = write
+  }
+
+  private func files(for window: UUID?) throws -> (primary: URL, backup: URL) {
+    let root: URL
+    if let window {
+      root = windowsDirectory.appendingPathComponent(window.uuidString, isDirectory: true)
+      do {
+        let attributes = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard attributes.isDirectory == true, attributes.isSymbolicLink != true else {
+          throw SessionStoreError.corruptSnapshot
+        }
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        throw SessionStoreError.unknownWindow
+      }
+    } else {
+      root = directory
+    }
+    return (
+      root.appendingPathComponent("session.json"),
+      root.appendingPathComponent("session.previous.json")
+    )
+  }
+
+  /// Commits a new regular window in the source's selected Space. Its pins start at their
+  /// saved homes. Supply the existing window ID when it first enters another profile.
+  /// An existing record is never replaced. The UUID is returned after the initial tab is durable.
+  public func createWindow(from source: BrowserSession, id: UUID = UUID()) throws -> UUID {
+    var fresh = BrowserSession()
+    fresh.applySharedSpaces(source.sharedSpaces)
+    fresh.selectSpace(source.selectedSpaceID)
+    fresh.open()
+    let destination = windowsDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
+    let stage = windowsDirectory.appendingPathComponent(
+      "." + id.uuidString + ".opening", isDirectory: true)
+    let files = FileManager.default
+    try files.createDirectory(at: windowsDirectory, withIntermediateDirectories: true)
+    try files.createDirectory(at: stage, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: stage) }
+    try write(WorkspaceArchive.encodeSnapshot(fresh), stage.appendingPathComponent("session.json"))
+    try files.moveItem(at: stage, to: destination)
+    return id
+  }
+
+  /// Lists committed additional windows without decoding tabs. Best-effort cleanup retries
+  /// on each enumeration so a locked retired record cannot prevent healthy windows reopening.
+  public func additionalWindows() throws -> [UUID] {
+    let entries: [URL]
+    let files = FileManager.default
+    do {
+      entries = try files.contentsOfDirectory(
+        at: windowsDirectory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return []
+    }
+    var ids: [UUID] = []
+    for entry in entries {
+      let name = entry.lastPathComponent
+      let properties = try entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+      guard properties.isDirectory == true, properties.isSymbolicLink != true else { continue }
+      if let id = UUID(uuidString: name), id.uuidString == name {
+        ids.append(id)
+      } else if name.hasPrefix("."),
+        let id = UUID(uuidString: String(name.dropFirst().prefix(36))),
+        name == "." + id.uuidString + ".opening" || name == "." + id.uuidString + ".closing"
+      {
+        try? files.removeItem(at: entry)
+      }
+    }
+    return ids.sorted { $0.uuidString < $1.uuidString }
+  }
+
+  /// Atomically retires an additional window and its recovery file. A late save cannot
+  /// recreate it. A retry or the next enumeration finishes interrupted cleanup.
+  public func closeWindow(_ id: UUID) throws {
+    let files = FileManager.default
+    let active = windowsDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
+    let retired = windowsDirectory.appendingPathComponent(
+      "." + id.uuidString + ".closing", isDirectory: true)
+    do {
+      try files.moveItem(at: active, to: retired)
+    } catch let error as CocoaError
+      where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile
+    {
+      // Already retired, possibly by an interrupted close.
+    }
+    do {
+      try files.removeItem(at: retired)
+    } catch let error as CocoaError where error.code == .fileNoSuchFile {
+      return
+    }
   }
 
   /// Loads the primary, falling back to the last valid snapshot only for a missing or corrupt file.
   /// Throws for unsupported schemas or I/O failures so callers do not replace the original.
   /// Opt in to retaining extension URLs only if the caller checks availability before opening them.
-  public func load(allowExtensionPages: Bool = false) throws -> SessionLoad {
+  /// A nil window selects the original window. A missing additional window throws unknownWindow.
+  public func load(window: UUID? = nil, allowExtensionPages: Bool = false) throws -> SessionLoad {
+    let (primary, backup) = try files(for: window)
     func decode(_ data: Data) throws -> BrowserSession {
       var session = try WorkspaceArchive.decodeSnapshot(data)
       if !allowExtensionPages { session.discardUnavailableExtensionPages { _ in false } }
@@ -55,15 +148,20 @@ public actor SessionStore {
         return .recovered(try decode(previous))
       }
     }
-    guard let previous = try read(backup) else { return .empty }
+    guard let previous = try read(backup) else {
+      if window != nil { throw SessionStoreError.corruptSnapshot }
+      return .empty
+    }
     return .recovered(try decode(previous))
   }
 
   /// Saves only non-private metadata and keeps the preceding primary as a recovery snapshot.
   /// If saving fails, the primary remains unchanged. A corrupt or unsupported primary is protected.
   /// On explicit uninstall, removes the given profile-bound extension host from both snapshots.
-  public func save(_ session: BrowserSession, uninstallingExtensionHost host: String? = nil) throws
-  {
+  public func save(
+    _ session: BrowserSession, window: UUID? = nil, uninstallingExtensionHost host: String? = nil
+  ) throws {
+    let (primary, backup) = try files(for: window)
     var session = session
     if let host { session.discardUninstalledExtensionPages(host: host) }
     let bytes = try WorkspaceArchive.encodeSnapshot(session)
@@ -71,7 +169,9 @@ public actor SessionStore {
     let changed = existing != bytes
     if !changed, host == nil { return }
     let precedingPrimary = changed ? existing : nil
-    if let recovery = try precedingPrimary ?? read(backup) {
+    let recovery = try precedingPrimary ?? read(backup)
+    if window != nil, existing == nil, recovery == nil { throw SessionStoreError.corruptSnapshot }
+    if let recovery {
       var previous = try WorkspaceArchive.decodeSnapshot(recovery)
       if let host, previous.discardUninstalledExtensionPages(host: host) {
         try write(WorkspaceArchive.encodeSnapshot(previous), backup)
@@ -80,7 +180,9 @@ public actor SessionStore {
       }
     }
     guard changed else { return }
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    if window == nil {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
     try write(bytes, primary)
   }
 
