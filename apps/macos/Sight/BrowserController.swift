@@ -60,9 +60,7 @@ final class BrowserController {
   private(set) var recentTabGesture: RecentTabGesture?
   let profileDefaults: UserDefaults
   private var profileGeneration = 0
-  private var inactiveWrite: Task<Bool, Error>?
   private var store: SessionStore
-  private var libraryStore: BrowsingLibraryStore
   private let saveOverride: ((BrowserSession) async throws -> Void)?
   private let enableExtensions: Bool
   private let extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)?
@@ -73,8 +71,9 @@ final class BrowserController {
   private var synchronizingProfile = false
   private(set) var profiles: [Profile]
   private(set) var profile = Profile(id: nil, name: "Default")
-  private(set) var library = BrowsingLibrary()
-  private(set) var libraryWarning: String?
+  private(set) var profileLibrary: ProfileLibrary
+  var library: BrowsingLibrary { profileLibrary.pages }
+  var libraryWarning: String? { profileLibrary.warning }
   var libraryPanel: LibraryPanel?
   private(set) var diskCleanup: DiskCleanup?
   private(set) var memoryCleanup: MemoryCleanup?
@@ -102,12 +101,9 @@ final class BrowserController {
     didSet { if addressIsFocused { pendingPaneFocus = nil } }
   }
   private var allowsWrites = true
-  private var allowsLibraryWrites = true
   private var pendingWrite: Task<Void, Never>?
-  private var pendingLibraryWrite: Task<Void, Never>?
   private var pendingDataRemoval: Task<Void, Never>?
-  private(set) var savingBookmarkImport = false
-  private var deferredLibrarySave = false
+  var savingBookmarkImport: Bool { profileLibrary.importing }
   private var pages: [UUID: any NavigationPage] = [:]
   #if DEBUG && SIGHT_CHROMIUM_STUDY
   private var chromiumRegularContext: SightCEFContext?
@@ -153,7 +149,7 @@ final class BrowserController {
     let local = deviceStorage.stores(for: profile.id)
     self.store = local.session
     self.downloads = downloads ?? DownloadCenter()
-    libraryStore = local.library
+    self.profileLibrary = deviceStorage.openLibrary(for: profile.id)
     saveOverride = saveSession
     self.extensionControllerForProfile = extensionControllerForProfile
     self.enableExtensions = enableExtensions
@@ -172,6 +168,7 @@ final class BrowserController {
       trackerPreferences.load(profile: profile.id)
       paletteShortcuts.load(profile: profile.id)
     }
+    deviceStorage.windows.add(self)
   }
 
   func page(for id: UUID) -> PageDriver? { pages[id] as? PageDriver }
@@ -265,7 +262,7 @@ final class BrowserController {
   }
   var siteUsesPaletteKey: Bool { paletteOrigin.map(paletteExceptions.contains) ?? false }
   var canSavePalettePage: Bool {
-    ready && allowsLibraryWrites && !isPrivateSelection && !status.isLoading && status.error == nil && paletteOrigin != nil
+    ready && profileLibrary.allowsWrites && !isPrivateSelection && !status.isLoading && status.error == nil && paletteOrigin != nil
   }
 
   func togglePalette() {
@@ -295,7 +292,7 @@ final class BrowserController {
 
   func saveSelectedForReading() {
     guard canSavePalettePage, let url = status.committedURL else { return }
-    library.saveForReading(url, title: session.selectedID.flatMap(session.tab)?.title, isPrivate: false)
+    profileLibrary.pages.saveForReading(url, title: session.selectedID.flatMap(session.tab)?.title, isPrivate: false)
     saveLibrary()
   }
 
@@ -394,7 +391,7 @@ final class BrowserController {
   /// Exchanges the active regular profile and acknowledges only records verified in both
   /// device-local stores. A concurrent edit or profile switch leaves the offer pending for retry.
   func synchronizeProfile(with folder: SharedProfileFolder, online: Bool = true) async throws -> Bool {
-    guard ready, allowsWrites, allowsLibraryWrites, !savingBookmarkImport, !synchronizingProfile
+    guard ready, allowsWrites, profileLibrary.allowsWrites, !savingBookmarkImport, !synchronizingProfile
     else { return false }
     synchronizingProfile = true
     defer { synchronizingProfile = false }
@@ -411,10 +408,10 @@ final class BrowserController {
     try Task.checkCancellation()
     guard ready, input == currentSharedProfile, try applySharedProfile(offered) else { return false }
     let sessionWrite = pendingWrite
-    let libraryWrite = pendingLibraryWrite
+    let libraryWrite = profileLibrary.pendingWrite
     let sessionStore = store
     let window = windowID
-    let pages = libraryStore
+    let pages = profileLibrary.store
     let target = profile
     let receipt = Task {
       await sessionWrite?.value
@@ -433,7 +430,7 @@ final class BrowserController {
     // restart can distinguish the undo from a receive which never finished writing to disk.
     let barrier = Task { _ = await receipt.result }
     pendingWrite = barrier
-    pendingLibraryWrite = barrier
+    profileLibrary.pendingWrite = barrier
     let acknowledged = try await receipt.value
     if let providerError { throw providerError }
     return acknowledged
@@ -442,7 +439,7 @@ final class BrowserController {
   /// Applies a resolved catalog for the active profile. A folder reader retries while a
   /// profile switch or bookmark import owns the local stores.
   func applySharedProfile(_ shared: SharedProfile) throws -> Bool {
-    guard ready, allowsWrites, allowsLibraryWrites, !savingBookmarkImport,
+    guard ready, allowsWrites, profileLibrary.allowsWrites, !savingBookmarkImport,
       shared.id == profile.id else { return false }
     var workspace = session
     var savedPages = library
@@ -462,7 +459,7 @@ final class BrowserController {
       save()
     }
     if library != savedPages {
-      library = savedPages
+      profileLibrary.pages = savedPages
       saveLibrary()
     }
     refreshPalette()
@@ -474,18 +471,24 @@ final class BrowserController {
   func synchronizeInactiveProfile(
     _ id: UUID?, with folder: SharedProfileFolder, listing: SharedProfileFolder.Listing
   ) async throws -> Bool {
-    guard ready, profile.id != id, inactiveWrite == nil else { return false }
+    guard ready, profile.id != id, deviceStorage.inactiveWrite == nil else { return false }
+    if let live = deviceStorage.window(in: id) {
+      return try await live.synchronizeProfile(with: folder)
+    }
     let generation = profileGeneration
+    func stillInactive() -> Bool {
+      ready && generation == profileGeneration && deviceStorage.inactiveWrite == nil && deviceStorage.window(in: id) == nil
+    }
     let known = profiles.first { $0.id == id }
     let discovered: SharedProfile?
     if known == nil, let id {
       discovered = try await folder.receiveNewProfile(id, from: listing)
       try Task.checkCancellation()
-      guard ready, generation == profileGeneration else { return false }
+      guard stillInactive() else { return false }
     } else { discovered = nil }
     let local = deviceStorage.stores(for: id)
     let original = try await local.load()
-    guard ready, generation == profileGeneration else { return false }
+    guard stillInactive() else { return false }
     let offered: SharedProfile
     if let discovered {
       offered = discovered
@@ -493,14 +496,14 @@ final class BrowserController {
       offered = try await folder.prepare(original.shared(id: id, name: known.name), listing: listing)
     } else { return false }
     try Task.checkCancellation()
-    guard ready, generation == profileGeneration else { return false }
+    guard stillInactive() else { return false }
     let commit = Task {
       guard try await local.save(offered, over: original) else { return false }
       if let id { try registerProfile(id, name: offered.name) }
       return try await folder.acknowledge(offered)
     }
-    inactiveWrite = commit
-    defer { inactiveWrite = nil }
+    deviceStorage.inactiveWrite = commit
+    defer { deviceStorage.inactiveWrite = nil }
     return try await commit.value
   }
 
@@ -550,7 +553,6 @@ final class BrowserController {
     extensions = nil
     await flush()
     pendingWrite = nil
-    pendingLibraryWrite = nil
     clearDocuments()
     closePages()
     releasedPages.removeAll()
@@ -561,9 +563,6 @@ final class BrowserController {
     recentTabIDs.removeAll { !retained.contains($0) }
     session = BrowserSession()
     sessionWarning = nil
-    library = BrowsingLibrary()
-    libraryWarning = nil
-    allowsLibraryWrites = true
     libraryPanel = nil
     allowsWrites = true
     profile = profiles.first { $0.id == target.id } ?? target
@@ -573,7 +572,7 @@ final class BrowserController {
     regularDataStore = id.map { WKWebsiteDataStore(forIdentifier: $0) } ?? .default()
     let local = deviceStorage.stores(for: id)
     store = local.session
-    libraryStore = local.library
+    profileLibrary = deviceStorage.openLibrary(for: id, excluding: self)
     await start(enteringProfile: true)
   }
 
@@ -582,6 +581,7 @@ final class BrowserController {
 
   private func start(enteringProfile: Bool) async {
     guard !ready else { return }
+    _ = await deviceStorage.inactiveWrite?.result
     let interval = Self.signposter.beginInterval("RestoreWindow")
     defer { Self.signposter.endInterval("RestoreWindow", interval) }
     do {
@@ -599,12 +599,7 @@ final class BrowserController {
       sessionWarning =
         "Sight could not read the saved session. The original files will not be changed."
     }
-    do {
-      library = try await libraryStore.load()
-    } catch {
-      allowsLibraryWrites = false
-      libraryWarning = "Sight could not read the browsing library. Its file will not be changed."
-    }
+    await profileLibrary.load()
     if session.spaces.count == 1, session.tabs.isEmpty { session.open() }
     trackerRules = await trackerProtection.prepare()
     updateRegularTrackerRules()
@@ -1422,7 +1417,7 @@ final class BrowserController {
   }
 
   var canImportBookmarks: Bool {
-    ready && !isPrivateSelection && allowsLibraryWrites && !savingBookmarkImport
+    ready && !isPrivateSelection && profileLibrary.allowsWrites && !savingBookmarkImport
   }
 
   @discardableResult
@@ -1443,44 +1438,17 @@ final class BrowserController {
   private func saveBookmarkChange(
     _ change: @escaping @Sendable (inout BrowsingLibrary) -> Bool
   ) async -> Bool {
-    savingBookmarkImport = true
-    let previous = pendingLibraryWrite
-    let original = library
-    let store = libraryStore
-    let write = Task {
-      await previous?.value
-      defer {
-        savingBookmarkImport = false
-        if deferredLibrarySave {
-          deferredLibrarySave = false
-          saveLibrary()
-        }
-      }
-      let updated = await Task.detached(priority: .userInitiated) {
-        var candidate = original
-        return change(&candidate) ? candidate : nil
-      }.value
-      guard let updated else { return true }
-      do {
-        try await store.save(updated)
-        library.useSavedBookmarks(from: updated)
-        workspaceDidChange?(false)
-        libraryWarning = nil
-        return true
-      } catch {
-        libraryWarning = "Could not save the bookmark change. You can try again."
-        return false
-      }
-    }
-    pendingLibraryWrite = Task { _ = await write.value }
-    return await write.value
+    let origin = profile.id
+    let saved = await profileLibrary.saveBookmarkChange(change)
+    if saved { libraryDidChange(in: origin, shared: true) }
+    return saved
   }
 
   func bookmarkSelected() {
     guard ready, !savingBookmarkImport, let tab = session.selectedID.flatMap(session.tab), !tab.isPrivate,
       let url = status.committedURL
     else { return }
-    library.bookmark(url, title: tab.title, isPrivate: false)
+    profileLibrary.pages.bookmark(url, title: tab.title, isPrivate: false)
     saveLibrary()
   }
 
@@ -1496,13 +1464,13 @@ final class BrowserController {
   func removeLibraryPage(_ entry: BrowsingLibrary.Page, from panel: LibraryPanel) {
     guard ready, !isPrivateSelection else { return }
     switch panel {
-    case .readingList: library.removeFromReadingList(entry.url)
-    case .history: library.removeVisit(entry.url)
+    case .readingList: profileLibrary.pages.removeFromReadingList(entry.url)
+    case .history: profileLibrary.pages.removeVisit(entry.url)
     case .bookmarks:
       guard !savingBookmarkImport else { return }
-      library.removeBookmark(entry.url)
+      profileLibrary.pages.removeBookmark(entry.url)
     }
-    saveLibrary()
+    saveLibrary(shared: panel != .history)
   }
 
   func requestFind() {
@@ -1537,9 +1505,9 @@ final class BrowserController {
   /// Drains the save queue, including snapshots submitted while waiting on a write.
   func flush() async {
     while true {
-      let inactive = inactiveWrite
+      let inactive = deviceStorage.inactiveWrite
       let workspace = pendingWrite
-      let library = pendingLibraryWrite
+      let library = profileLibrary.pendingWrite
       let removal = pendingDataRemoval
       let trackerUpdate = regularTrackerUpdate
       _ = await inactive?.result
@@ -1547,8 +1515,8 @@ final class BrowserController {
       await library?.value
       await removal?.value
       await trackerUpdate?.value
-      if pendingWrite == workspace && pendingLibraryWrite == library && pendingDataRemoval == removal
-        && inactiveWrite == inactive && regularTrackerUpdate == nil { return }
+      if pendingWrite == workspace && profileLibrary.pendingWrite == library && pendingDataRemoval == removal
+        && deviceStorage.inactiveWrite == inactive && regularTrackerUpdate == nil { return }
     }
   }
 
@@ -1800,8 +1768,8 @@ final class BrowserController {
         guard isWebPage else { break }
         switch change {
         case .committed(_, _, restoring: false), .sameDocument:
-          library.visit(url, title: title, isPrivate: false)
-          saveLibrary()
+          profileLibrary.pages.visit(url, title: title, isPrivate: false)
+          saveLibrary(shared: false)
         case .finished:
           updateVisitTitle(title, url: url)
         default: break
@@ -1863,31 +1831,23 @@ final class BrowserController {
     }
   }
 
-  private func saveLibrary() {
-    workspaceDidChange?(false)
-    guard allowsLibraryWrites else { return }
-    if savingBookmarkImport {
-      deferredLibrarySave = true
-      return
-    }
-    let snapshot = library
-    let store = libraryStore
-    let previous = pendingLibraryWrite
-    pendingLibraryWrite = Task { [weak self] in
-      await previous?.value
-      do {
-        try await store.save(snapshot)
-        self?.libraryWarning = nil
-      } catch {
-        self?.libraryWarning = "Sight could not save changes to the browsing library."
-      }
+  private func saveLibrary(shared: Bool = true) {
+    profileLibrary.save()
+    libraryDidChange(in: profile.id, shared: shared)
+  }
+
+  private func libraryDidChange(in profileID: UUID?, shared: Bool) {
+    for window in deviceStorage.windows.allObjects {
+      let sameProfile = window.profile.id == profileID
+      if sameProfile { window.refreshPalette() }
+      if shared { window.workspaceDidChange?(!sameProfile) }
     }
   }
 
   private func updateVisitTitle(_ title: String?, url: URL) {
     let previous = library
-    library.updateVisitTitle(title, for: url)
-    if library != previous { saveLibrary() }
+    profileLibrary.pages.updateVisitTitle(title, for: url)
+    if library != previous { saveLibrary(shared: false) }
   }
 
   private func writeSession(_ snapshot: BrowserSession) async throws {

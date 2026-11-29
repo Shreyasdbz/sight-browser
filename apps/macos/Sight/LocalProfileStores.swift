@@ -8,9 +8,22 @@ final class DeviceProfileStorage {
   let directory: URL
   private var stores: [UUID?: LocalProfileStores]
 
+  let windows = NSHashTable<BrowserController>.weakObjects()
+  var inactiveWrite: Task<Bool, Error>?
+
   init(directory: URL, defaultSession: SessionStore? = nil) {
     self.directory = directory
     stores = [nil: LocalProfileStores(directory: directory, session: defaultSession)]
+  }
+
+  func window(in profile: UUID?, excluding current: BrowserController? = nil) -> BrowserController? {
+    windows.allObjects.filter { $0 !== current && $0.profile.id == profile }.min {
+      ($0.windowID?.uuidString ?? "") < ($1.windowID?.uuidString ?? "")
+    }
+  }
+
+  func openLibrary(for profile: UUID?, excluding current: BrowserController? = nil) -> ProfileLibrary {
+    window(in: profile, excluding: current)?.profileLibrary ?? ProfileLibrary(store: stores(for: profile).library)
   }
 
   func directory(for profile: UUID?) -> URL {

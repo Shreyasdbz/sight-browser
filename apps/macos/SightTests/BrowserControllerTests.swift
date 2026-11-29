@@ -2245,6 +2245,111 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testTwoWindowsRetainBothVisitsAndCoordinateBookmarkImportAndReadingListEdits() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let device = DeviceProfileStorage(directory: directory)
+    let first = BrowserController(deviceStorage: device, windowID: nil)
+    await first.start()
+    let window = try await device.stores(for: nil).session.createWindow(from: first.session)
+    let second = BrowserController(deviceStorage: device, windowID: window)
+    await second.start()
+    let a = URL(string: "http://127.0.0.1:8765/index.html")!
+    let b = URL(string: "http://127.0.0.1:8765/second.html")!
+    for (browser, url) in [(first, a), (second, b)] {
+      browser.addressText = url.absoluteString
+      XCTAssertTrue(browser.submitAddress())
+      let loaded = await waitUntil { browser.status.committedURL == url && !browser.status.isLoading }
+      XCTAssertTrue(loaded)
+      browser.bookmarkSelected()
+    }
+    XCTAssertEqual(first.library.history.map(\.url), [b, a])
+    XCTAssertEqual(second.library.bookmarks.map(\.url), [b, a])
+    await first.flush()
+    let disk = try await device.stores(for: nil).library.load()
+    XCTAssertEqual(disk, first.library)
+
+    var file = BookmarkImport()
+    file.append(address: "https://imported.test/", title: "From export", folderPath: [])
+    let preview = file.preview(in: first.library)
+    let gate = AsyncStream<Void>.makeStream()
+    first.profileLibrary.pendingWrite = Task { for await _ in gate.stream {} }
+    let importing = Task { await first.importBookmarks(preview, into: first.profile) }
+    let locked = await waitUntil { second.savingBookmarkImport }
+    XCTAssertTrue(locked)
+    second.saveSelectedForReading()
+    second.removeLibraryPage(try XCTUnwrap(second.library.history.last), from: .history)
+    let overlapping = await second.importBookmarks(preview, into: second.profile)
+    XCTAssertFalse(overlapping)
+    gate.continuation.finish()
+    let saved = await importing.value
+    XCTAssertTrue(saved)
+    await second.flush()
+    let updated = try await device.stores(for: nil).library.load()
+    XCTAssertEqual(updated.readingList.map(\.url), [b])
+    XCTAssertEqual(updated.history.map(\.url), [b])
+    XCTAssertEqual(updated.bookmarks.map(\.url), [b, a] + preview.additions.map(\.url))
+    let undone = await second.undoBookmarkImport()
+    XCTAssertTrue(undone)
+    XCTAssertEqual(first.library.bookmarks.map(\.url), [b, a])
+    second.openPrivateTab()
+    let secret = URL(string: "http://127.0.0.1:8765/index.html?fixture=private")!
+    second.addressText = secret.absoluteString
+    XCTAssertTrue(second.submitAddress())
+    let privateLoaded = await waitUntil { second.status.committedURL == secret }
+    XCTAssertTrue(privateLoaded)
+    second.bookmarkSelected()
+    await second.flush()
+    let reopened = BrowserController(sessionDirectory: directory)
+    await reopened.start()
+    XCTAssertEqual(reopened.library, first.library)
+    XCTAssertFalse(reopened.library.history.contains { $0.url == secret })
+    XCTAssertFalse(reopened.library.bookmarks.contains { $0.url == secret })
+  }
+
+  @MainActor
+  func testFolderExchangeUsesTheWindowStillBrowsingTheOtherProfile() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let suite = "Sight.WindowLibrary." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let device = DeviceProfileStorage(directory: directory.appendingPathComponent("Device"))
+    let primary = BrowserController(deviceStorage: device, windowID: nil, profileDefaults: defaults)
+    await primary.start()
+    let id = try await device.stores(for: nil).session.createWindow(from: primary.session)
+    let other = BrowserController(deviceStorage: device, windowID: id, profileDefaults: defaults)
+    await other.start()
+    await primary.createProfile("Work")
+    let named = try XCTUnwrap(primary.profile.id)
+    var imported = BookmarkImport()
+    let url = URL(string: "https://window-bookmark.test/")!
+    imported.append(address: url.absoluteString, title: "Window bookmark", folderPath: [])
+    let accepted = await other.importBookmarks(imported.preview(in: other.library), into: other.profile)
+    XCTAssertTrue(accepted)
+    let root = directory.appendingPathComponent("Exchange")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let sender = try SharedProfileFolder(root: root, stateDirectory: directory.appendingPathComponent("Peer"))
+    let folder = try SharedProfileFolder(root: root, stateDirectory: directory.appendingPathComponent("Local"))
+    let sent = try await primary.synchronizeInactiveProfile(nil, with: folder, listing: folder.list())
+    XCTAssertTrue(sent)
+    let remote = URL(string: "https://remote-bookmark.test/")!
+    let catalog = try await sender.prepare(other.currentSharedProfile)
+    var session = BrowserSession()
+    var library = BrowsingLibrary()
+    try catalog.apply(to: nil, session: &session, library: &library)
+    library.bookmark(remote, title: "Remote bookmark", isPrivate: false)
+    _ = try await sender.prepare(SharedProfile(id: nil, name: "Default", session: session, library: library))
+    let received = try await primary.synchronizeInactiveProfile(nil, with: folder, listing: folder.list())
+    XCTAssertTrue(received)
+    XCTAssertEqual(Set(other.library.bookmarks.map(\.url)), [url, remote])
+    XCTAssertTrue(primary.library.bookmarks.isEmpty)
+    await primary.selectProfile(nil)
+    XCTAssertEqual(primary.library, other.library)
+    try await WKWebsiteDataStore.remove(forIdentifier: named)
+  }
+
+  @MainActor
   func testWindowsShareProfileStorageAndRestoreTheirOwnTabsAcrossProfileSwitches() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
