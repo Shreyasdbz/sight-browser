@@ -29,6 +29,8 @@ As of November 29, 2026, the WebKit shell supports the three tab layouts, page-o
 | Hardware and release | [Camera and microphone](https://github.com/Shreyasdbz/sight-browser/issues/28) need physical permission and revocation checks. [Minimum macOS and performance](https://github.com/Shreyasdbz/sight-browser/issues/16) need the 15.4 journeys and dedicated-Mac measurements. The [release gate](https://github.com/Shreyasdbz/sight-browser/issues/14) covers signed distribution, update and rollback. |
 | Later work | [Permissioned local MCP and assistant tools](https://github.com/Shreyasdbz/sight-browser/issues/13) follow the earlier feature gates. [Automated Chromium security delivery](https://github.com/Shreyasdbz/sight-browser/issues/118) follows browser parity. Railway remains a candidate for the upstream watcher. |
 
+GitHub declined to start both hosted Browser CI jobs for the November 29 checkpoint, citing billing or the account spending limit. The local macOS and Linux runs are recorded separately. [Hosted CI recovery and acceptance criteria](https://github.com/Shreyasdbz/sight-browser/issues/195)
+
 ## GitHub Project: Feature 1
 
 Epic: [**Navigate and recover a local desktop session (#3)**](https://github.com/Shreyasdbz/sight-browser/issues/3). Scenario: on an offline-capable Mac, open local fixtures in a couple of tabs, work keyboard-first, close one, quit or crash, and return with order, selected tab and retained work intact. Dependencies: Foundation CI and WebKit minimum OS gate; no extensions, sync, AI, profile UI or mobile UI implementation.
