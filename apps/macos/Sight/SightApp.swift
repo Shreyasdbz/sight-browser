@@ -55,7 +55,8 @@ struct SightApp: App {
     .defaultSize(BrowserWindowSize.standard)
     .restorationBehavior(.disabled)
     .commands {
-      BrowserCommands(primaryBrowser: delegate.browser, settingsPage: $settingsPage) { source in
+      BrowserCommands(primaryBrowser: delegate.browser, settingsPage: $settingsPage) { focused in
+        let source = focused ?? delegate.windows.device.lastKeyBrowser ?? delegate.browser
         Task {
           if let id = await delegate.windows.open(from: source), !delegate.windows.quitting {
             openWindow(id: "sight-browser", value: id)
@@ -322,7 +323,7 @@ private struct BrowserCommands: Commands {
   let primaryBrowser: BrowserController
   @FocusedValue(BrowserController.self) private var focusedBrowser
   @Binding var settingsPage: SettingsPage
-  let newWindow: (BrowserController) -> Void
+  let newWindow: (BrowserController?) -> Void
   @Environment(\.openSettings) private var openSettings
   @FocusedValue(\.revealSightRail) private var revealRail
   @FocusedValue(\.numberedSightTabs) private var numberedTabs
@@ -462,7 +463,7 @@ private struct BrowserCommands: Commands {
     }
     #endif
     CommandGroup(replacing: .newItem) {
-      Button("New Window") { newWindow(focusedBrowser ?? primaryBrowser.deviceStorage.lastKeyBrowser ?? primaryBrowser) }
+      Button("New Window") { newWindow(focusedBrowser) }
         .keyboardShortcut("n", modifiers: .command)
       windowItems { browser in
         Button("New Tab", action: browser.openTab)
