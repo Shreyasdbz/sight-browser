@@ -542,8 +542,6 @@ final class BrowserController {
     closeDiskCleanup()
     closeMemoryCleanup()
     cancelRecentTabSwitch()
-    // A fresh profile's initial tab may never have triggered a session write.
-    if allowsWrites { enqueueSessionWrite() }
     ready = false
     profileGeneration += 1
     extensions?.stop()
@@ -628,6 +626,7 @@ final class BrowserController {
   }
 
   private func restoreSession(enteringProfile: Bool) async throws -> SessionLoad {
+    if windowID == nil { return try await store.openPrimaryWindow(allowExtensionPages: true) }
     do {
       return try await store.load(window: windowID, allowExtensionPages: true)
     } catch SessionStoreError.unknownWindow {

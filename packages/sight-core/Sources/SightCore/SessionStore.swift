@@ -155,6 +155,18 @@ public actor SessionStore {
     return .recovered(try decode(previous))
   }
 
+  /// Opens the profile's original window. On first use, commits the initial blank tab so
+  /// leaving and reopening an untouched profile restores its selection. Existing files
+  /// retain the same recovery and extension-page behavior as a read-only load.
+  public func openPrimaryWindow(allowExtensionPages: Bool = false) throws -> SessionLoad {
+    let existing = try load(allowExtensionPages: allowExtensionPages)
+    guard case .empty = existing else { return existing }
+    var fresh = BrowserSession()
+    fresh.open()
+    try save(fresh)
+    return .restored(fresh)
+  }
+
   /// Saves only non-private metadata and keeps the preceding primary as a recovery snapshot.
   /// If saving fails, the primary remains unchanged. A corrupt or unsupported primary is protected.
   /// On explicit uninstall, removes the given profile-bound extension host from both snapshots.
