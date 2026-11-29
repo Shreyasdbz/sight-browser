@@ -1388,17 +1388,24 @@ final class BrowserControllerTests: XCTestCase {
     func testProfileExtensionHostSharesGrantsAndKeepsPinnedTabHandlesWindowLocal() async throws {
       let directory = temporaryDirectory()
       defer { try? FileManager.default.removeItem(at: directory) }
-      let profiles = try await exerciseProfileExtensionWindows(in: directory)
-      for profile in profiles { try await WKWebsiteDataStore.remove(forIdentifier: profile) }
-    }
-
-    @MainActor
-    private func exerciseProfileExtensionWindows(in directory: URL) async throws -> [UUID] {
+      func cleanUpProfile(_ id: UUID) {
+        addTeardownBlock {
+          // WebKit can briefly retain the named store in its network process after the window leaves.
+          for attempt in 0...20 {
+            do { try await WKWebsiteDataStore.remove(forIdentifier: id); return }
+            catch {
+              if attempt == 20 { throw error }
+              try await Task.sleep(for: .milliseconds(200))
+            }
+          }
+        }
+      }
       let device = DeviceProfileStorage(directory: directory)
       let first = BrowserController(deviceStorage: device, windowID: nil, enableExtensions: true)
       await first.start()
       await first.createProfile("Shared")
       let shared = try XCTUnwrap(first.profile.id)
+      cleanUpProfile(shared)
       let address = URL(string: "http://127.0.0.1:8765/index.html")!
       func visit(_ window: BrowserController, _ path: String) async throws -> WKWebView {
         let url = address.appending(queryItems: [.init(name: "visit", value: path)])
@@ -1470,7 +1477,7 @@ final class BrowserControllerTests: XCTestCase {
       let reenabled = try await marked(visit(first, "enabled"))
       XCTAssertTrue(reenabled)
       await first.createProfile("Other")
-      let named = try XCTUnwrap(first.profile.id)
+      cleanUpProfile(try XCTUnwrap(first.profile.id))
       XCTAssertFalse(first.extensions?.controller === b.controller)
       XCTAssertTrue(first.extensions?.items.isEmpty == true)
       XCTAssertNil(firstHandle.webView?(for: context))
@@ -1504,7 +1511,6 @@ final class BrowserControllerTests: XCTestCase {
       XCTAssertFalse(removed)
       await first.selectProfile(nil)
       await second.selectProfile(nil)
-      return [shared, named]
     }
   #endif
 
