@@ -111,10 +111,11 @@ final class ChromiumPage: NavigationPage {
   var canGoBack: Bool { native.canGoBack }
   var canGoForward: Bool { native.canGoForward }
 
-  init(instanceID: UUID, context: SightCEFContext,
+  init(instanceID: UUID, context: SightCEFContext, onLinkTab: @escaping (URL, Bool) -> Void,
        onDownload: @escaping (SightCEFDownload, String) -> Void, publish: @escaping (NavigationChange) -> Void) {
     self.instanceID = instanceID
     native = SightCEFPage(context: context)
+    native.linkTabRequested = onLinkTab
     native.downloadRequested = onDownload
     native.changed = { [weak self] event, value in
       guard let self else { return }

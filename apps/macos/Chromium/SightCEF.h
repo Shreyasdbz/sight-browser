@@ -39,6 +39,8 @@ typedef NS_ENUM(NSInteger, SightCEFDownloadState) {
 @interface SightCEFPage : NSView
 - (instancetype)initWithContext:(SightCEFContext *)context;
 @property(nonatomic, copy, nullable) void (^changed)(SightCEFEvent, NSString *_Nullable);
+/// Explicit web-link navigation from this tab. The flag selects the new tab when true.
+@property(nonatomic, copy, nullable) void (^linkTabRequested)(NSURL *, BOOL);
 @property(nonatomic, copy, nullable) void (^downloadRequested)(SightCEFDownload *, NSString *);
 @property(nonatomic, readonly) BOOL canGoBack;
 @property(nonatomic, readonly) BOOL canGoForward;

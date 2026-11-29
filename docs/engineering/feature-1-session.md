@@ -2,6 +2,10 @@
 
 Sight targets macOS 15.4+ on Apple silicon and restores one local window. Session files contain the last committed public tab URLs, titles, order, selection and recent closes; they never contain private tabs. A force-quit restores the last completed atomic write, not an in-flight navigation. A corrupt original is preserved; if a previous snapshot can be recovered, the app clearly labels the session read-only. The app does not resume form data or network connections.
 
+## Opening links in tabs
+
+Command-click a web link to open it in the current Space and continue reading the source page. Shift-Command-click selects the destination tab. Both inherit the source tab’s regular or private session. The experimental Chromium host can start a background page when its native view first mounts. [Search’s modified-link behavior](https://github.com/driceroland/Search/blob/10ed7b29db4b90f60fd9abf31355b073d2d5bec4/Sources/Search/Browser.swift)
+
 ## Links from other Mac apps
 
 Sight accepts HTTP and HTTPS links from macOS. Use **Sight → Make Sight the Default Browser…** to ask the system to send web links to this copy of Sight. The command checks both scheme handlers after the request. A first launch otherwise uses the usual startup workspace. A running window opens links in its selected Space and profile. Selecting a private tab also makes incoming links private.
