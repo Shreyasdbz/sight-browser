@@ -324,6 +324,38 @@ final class BrowserController {
     await selectProfile(entry.id)
   }
 
+  /// Applies a resolved catalog for the active profile. A folder reader retries while a
+  /// profile switch or bookmark import owns the local stores.
+  func applySharedProfile(_ shared: SharedProfile) throws -> Bool {
+    guard ready, allowsWrites, allowsLibraryWrites, !savingBookmarkImport,
+      shared.id == profile.id else { return false }
+    var workspace = session
+    var savedPages = library
+    try shared.apply(to: profile.id, session: &workspace, library: &savedPages)
+    if let id = shared.id, shared.name != profile.name,
+      let index = profiles.firstIndex(where: { $0.id == id }) {
+      var renamed = profiles
+      renamed[index] = Profile(id: id, name: shared.name)
+      let data = try JSONEncoder().encode(renamed.filter { $0.id != nil })
+      profileDefaults.set(data, forKey: "local-profiles")
+      profiles = renamed
+      profile = renamed[index]
+    }
+    if workspace != session {
+      let previousSelection = session.selectedID
+      session = workspace
+      if session.selectedID != previousSelection { revealSelection() }
+      else { extensions?.syncTabs() }
+      save()
+    }
+    if library != savedPages {
+      library = savedPages
+      saveLibrary()
+    }
+    refreshPalette()
+    return true
+  }
+
   func selectProfile(_ id: UUID?) async {
     guard ready, profile.id != id, let target = profiles.first(where: { $0.id == id })
     else { return }
