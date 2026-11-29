@@ -123,12 +123,18 @@ struct BrowserView: View {
           .background(Color(nsColor: .windowBackgroundColor))
       } else { browserContent }
     }
-    .background { RailTitlebar(integrated: usesIntegratedTitlebar) }
-    .ignoresSafeArea(.container, edges: usesIntegratedTitlebar ? .top : [])
     .accessibilityHidden(showAddressOverlay || browser.palette != nil)
     .disabled(showAddressOverlay || browser.palette != nil)
     .navigationTitle(browser.isPrivateSelection ? "Sight — Private" : "Sight")
     .toolbar(removing: usesIntegratedTitlebar ? .title : nil)
+    .toolbar {
+      if usesIntegratedTitlebar {
+        ToolbarItemGroup(placement: .navigation) {
+          navigationButtons
+          control("Home", image: "house", id: "go-home", action: browser.goHome)
+        }
+      }
+    }
     .navigationSubtitle(
       browser.appearance.layout == .vertical && browser.appearance.autoHidesRail
         ? selectedDocumentIdentity ?? browser.origin : ""
@@ -1077,16 +1083,14 @@ struct BrowserView: View {
 
   private var railNavigation: some View {
     VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 0) {
-        if usesIntegratedTitlebar {
-          Spacer(minLength: 67)
-            .contentShape(Rectangle()).gesture(WindowDragGesture())
+      if !usesIntegratedTitlebar {
+        HStack(spacing: 0) {
+          navigationButtons
+          control("Home", image: "house", id: "go-home", action: browser.goHome)
+          Spacer(minLength: 0)
         }
-        navigationButtons
-        control("Home", image: "house", id: "go-home", action: browser.goHome)
-        if !usesIntegratedTitlebar { Spacer(minLength: 0) }
+        .buttonStyle(.plain)
       }
-      .buttonStyle(.plain)
       HStack(spacing: 6) {
         Button(action: focusAddress) {
           HStack(spacing: 6) {
