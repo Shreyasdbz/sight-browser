@@ -21,19 +21,39 @@ static void setString(cef_string_t* out, NSString* value) {
   cef_string_utf8_to_utf16(utf8, strlen(utf8), out);
 }
 
+static bool alloyStudy() {
+  return [NSProcessInfo.processInfo.environment[@"SIGHT_STUDY_ALLOY"] isEqual:@"1"];
+}
+
+static cef_browser_t* alloyBrowser;
+static cef_client_t alloyClient;
+static cef_life_span_handler_t alloyLife;
+
 static bool openBrowser(cef_request_context_t* context, NSString* address) {
   cef_window_info_t window = {};
   window.size = sizeof(window);
   window.runtime_style = CEF_RUNTIME_STYLE_CHROME;
-  window.bounds.width = 920;
-  window.bounds.height = 680;
+  window.bounds.width = 1280;
+  window.bounds.height = 840;
+  if (alloyStudy()) {
+    static NSWindow *host;
+    host = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, window.bounds.width, window.bounds.height)
+                                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                         backing:NSBackingStoreBuffered defer:NO];
+    host.releasedWhenClosed = NO;
+    [host center];
+    [host orderFront:nil];
+    window.parent_view = (__bridge void*)host.contentView;
+    window.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+  }
   cef_browser_settings_t settings = {};
   settings.size = sizeof(settings);
   cef_string_t url = {};
   setString(&url, address);
   // CEF consumes the reference passed across the C API. Keep the caller’s reference.
   context->base.base.add_ref(&context->base.base);
-  const bool queued = cef_browser_host_create_browser(&window, nullptr, &url, &settings, nullptr, context);
+  cef_client_t* client = alloyStudy() ? &alloyClient : nullptr;
+  const bool queued = cef_browser_host_create_browser(&window, client, &url, &settings, nullptr, context);
   cef_string_utf16_clear(&url);
   return queued;
 }
@@ -59,7 +79,7 @@ static void openContexts(cef_browser_process_handler_t*) {
   auto* regular = cef_request_context_get_global_context();
   if (!regular || !openBrowser(regular, @"about:blank#sight-regular")) abort();
   regular->base.base.release(&regular->base.base);
-  openPrivate();
+  if (!alloyStudy()) openPrivate();
 }
 
 static void appendSwitch(cef_command_line_t* command, NSString* value) {
@@ -90,6 +110,28 @@ int main(int argc, char** argv) { @autoreleasepool {
   setString(&settings.root_cache_path, root);
   setString(&settings.cache_path, [root stringByAppendingPathComponent:@"Default"]);
   staticLifetime(processHandler.base, sizeof(processHandler));
+  if (alloyStudy()) {
+    staticLifetime(alloyClient.base, sizeof(alloyClient));
+    staticLifetime(alloyLife.base, sizeof(alloyLife));
+    alloyClient.get_life_span_handler = [](cef_client_t*) { return &alloyLife; };
+    alloyLife.on_after_created = [](cef_life_span_handler_t*, cef_browser_t* browser) {
+      browser->base.add_ref(&browser->base);
+      alloyBrowser = browser;
+    };
+    alloyLife.do_close = [](cef_life_span_handler_t*, cef_browser_t* browser) {
+      // Alloy is a child view. Detach it to complete the close as Sight does.
+      auto* host = browser->get_host(browser);
+      NSView* child = (__bridge NSView*)host->get_window_handle(host);
+      dispatch_async(dispatch_get_main_queue(), ^{ [child removeFromSuperview]; });
+      host->base.release(&host->base);
+      return 1;
+    };
+    alloyLife.on_before_close = [](cef_life_span_handler_t*, cef_browser_t*) {
+      alloyBrowser->base.release(&alloyBrowser->base);
+      alloyBrowser = nullptr;
+      dispatch_async(dispatch_get_main_queue(), ^{ cef_quit_message_loop(); });
+    };
+  }
   processHandler.on_context_initialized = openContexts;
   staticLifetime(application.base, sizeof(application));
   application.on_before_command_line_processing = [](cef_app_t*, const cef_string_t*, cef_command_line_t* command) {
@@ -108,11 +150,19 @@ int main(int argc, char** argv) { @autoreleasepool {
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     char line[32];
     while (fgets(line, sizeof(line), stdin)) {
-      if (strcmp(line, "new-private\n") == 0) {
+      if (!alloyStudy() && strcmp(line, "new-private\n") == 0) {
         dispatch_async(dispatch_get_main_queue(), ^{ openPrivate(); });
       }
     }
-    dispatch_async(dispatch_get_main_queue(), ^{ cef_quit_message_loop(); });
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (alloyBrowser) {
+        auto* host = alloyBrowser->get_host(alloyBrowser);
+        host->close_browser(host, 1);
+        host->base.release(&host->base);
+      } else {
+        cef_quit_message_loop();
+      }
+    });
   });
   cef_run_message_loop();
   cef_shutdown();

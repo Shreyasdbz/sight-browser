@@ -5,11 +5,26 @@
 <style>
   @media screen { section:first-of-type { min-height: var(--section-height, 2200px); } }
   @media print { section + section { break-before: page; } .screen-only { display: none; } }
+  @media (min-width: 1101px) { .narrow { display: none; } }
+  @media (max-width: 1100px) { .wide { display: none; } }
 </style>
 <section><h1>Field notebook</h1><p>First page specimen.</p><p class="screen-only">Screen layout specimen.</p></section>
 <section><h1>Second observation</h1><p>Last page specimen.</p></section>
 <script>
   const params = new URLSearchParams(location.search);
+  if (params.has("columns")) {
+    for (const width of ["Wide", "Narrow"]) {
+      const marker = document.createElement("p");
+      marker.className = width.toLowerCase();
+      marker.textContent = width + " column";
+      document.body.append(marker);
+    }
+  }
+  if (params.has("paper") || params.has("break")) {
+    const style = document.createElement("style");
+    style.textContent = params.has("paper") ? "@page { size: A5; margin: 20mm; }" : "section + section { break-before: page; }";
+    document.head.append(style);
+  }
   if (params.has("long")) document.body.style.setProperty("--section-height", "18000px");
   if (params.get("private") === "true") {
     document.querySelector("h1").textContent = "Private notebook";

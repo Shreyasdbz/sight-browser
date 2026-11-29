@@ -265,3 +265,26 @@ For the interactive comparison, copy [counter.html](../../testing/engine-spike/c
 Sight’s desktop release maintainer owns the bundled Chromium channel. Monitor upstream stable and security releases daily, triage security releases on publication, and record the CEF revision, Chromium version and archive digest for each release candidate. Exercise the site-grant, private-context and renderer-recovery checks before promoting a patch. If a safe build is unavailable, pause distribution of the optional engine and preserve users’ local workspaces.
 
 Keep the framework and helper applications in the desktop distribution. Initialize the macOS sandbox for helper processes, sign nested code with the required entitlements, and verify a notarized build on a clean Mac. Include CEF’s license and Chromium’s bundled third-party notices. Stage updates atomically. Rehearse rollback with compatible profiles or use a forward repair when an engine data migration prevents downgrade. Account-free workspace export and recovery remain available. A signed update drill is still open. [CEF embedding guide](https://github.com/chromiumembedded/cef/blob/23f1736/docs/general_usage.md) · [CEF license](https://github.com/chromiumembedded/cef/blob/23f1736/LICENSE.txt) · [Sight release gates](../engineering/release.md#desktop)
+
+### Full-page PDF export
+
+Sight’s WebKit File → Export as PDF… saves the continuous screen layout. Orbit calls CEF’s `print_to_pdf` with default print settings. These workflows produce different documents on a responsive page. Keep screen-layout export WebKit-only until Chromium can retain the page’s layout, selectable text and content below the fold across all four fixtures. A downstream engine patch for PDF capture alone would add another change to qualify on every security update. Defer that patch. [Search export](https://github.com/driceroland/Search/blob/10ed7b29db4b90f60fd9abf31355b073d2d5bec4/Sources/Search/Browser.swift#L6322-L6329) · [Orbit PDF settings](https://github.com/emilnator/orbit/blob/8dec3ea3f90287b77f262d2fe5a9bbd2c6bb7658/crates/gpui-cef/src/platform/cef/mod.rs#L1359-L1372) · [Engine qualification](https://github.com/Shreyasdbz/sight-browser/issues/41)
+
+On arm64 macOS 27.2.1, the standalone Alloy study used a 1280 × 840 CSS-pixel viewport with Chromium 158.0.8127.89. It compared DevTools `Page.printToPDF` in three configurations. Letter paper selected the narrow column and omitted the screen-only line. Sizing paper from `Page.getLayoutMetrics` preserved the wide column. Adding `Emulation.setEmulatedMedia` with `screen` also retained the screen-only text. With that last configuration, PDFKit measured:
+
+| Screen fixture | PDF sheets | First sheet (points, rounded) |
+| --- | ---: | --- |
+| Ordinary tall section | 1 | 960 × 1778 |
+| 18,000 CSS-pixel section | 1 | 960 × 13,628 |
+| Ordinary section with an A5 page rule and 20 mm margins | 4 | 960 × 1778 |
+| Ordinary section with a forced page break | 2 | 960 × 1778 |
+
+PDFKit found the first and last specimen text in every file. The four-file comparison measures pagination and responsive content on a real CEF window. It does not exercise Sight’s save panel or demonstrate printed output on physical paper.
+
+To repeat, build the existing study host with the matching SDK and client as in [the native policy matrix](#repeat-the-native-policy-matrix), then run:
+
+```sh
+node testing/engine-spike/check-screen-pdf.mjs "$study/SightGrantStudy.app/Contents/MacOS/SightGrantStudy"
+```
+
+The driver selects Alloy, opens the bundled local fixture and inspects twelve exports in a disposable directory. It uses a mock Keychain and an inherited debugging pipe. Exit 2 reports fragmentation by author paper rules after the content checks pass. Exit 1 indicates a failed check or setup problem. Exit 0 means the fixture set passed and Sight’s tab, picker, private-mode and cancellation paths can enter qualification.
