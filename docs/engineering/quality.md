@@ -508,3 +508,9 @@ A separate WebKit run dragged an ordinary tab over a selected pin, reordered two
 At 1280 × 840 on physical Apple silicon macOS 27.2.1, the WebKit app and extension-disabled CEF development host each opened a loopback page, renamed the tab through its context menu, then navigated to a differently titled page. Cmd+K found the same named tab by both its name and its current document title. After quitting and reopening the app, clearing the name restored the second page’s title. Pinning and renaming that tab updated the pin’s accessible label.
 
 The Linux core fixtures restore an ordinary name through close, archive and reopen. They check private search isolation and the absence of private names from disk. An independently opened receiver applies a pin rename and clear from a serialized workspace journal while keeping its selection, live URL and page title. This exercises the workspace format locally. Two-Mac iCloud transport remains tracked in [#107](https://github.com/Shreyasdbz/sight-browser/issues/107).
+
+## Find field keyboard navigation
+
+On physical Apple silicon macOS 27.2.1 at 1280 × 840, the WebKit and extension-disabled Chromium builds at `3a8f177` both missed the previous match on Shift+Return. A loopback page also received no test keystroke after closing Find with Escape or the Close button.
+
+With the fix, WebKit visibly moved from the second heading back to the first and wrapped to the third. Chromium reported the same ordinals. On both engines the fixture received the next keystroke after either dismissal, and opening Cmd+K from Find put keyboard focus in the palette. The Chromium viewport still stayed at its first heading. Its strict test continues to require scrolling. [Keyboard issue](https://github.com/Shreyasdbz/sight-browser/issues/188) · [Chromium scrolling issue](https://github.com/Shreyasdbz/sight-browser/issues/105)

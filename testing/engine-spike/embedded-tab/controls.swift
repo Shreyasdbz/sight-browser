@@ -218,6 +218,7 @@ case "find-type", "find-type-and-next":
   if value.isEmpty { key(51) } else { key(0, text: value) }
   if action == "find-type-and-next" { key(36) }
 case "find-submit": key(36)
+case "find-submit-backwards": key(36, .maskShift)
 case "find-toggle-case": key(8, [.maskAlternate, .maskCommand])
 case "find-escape": key(53)
 case "find-result":
