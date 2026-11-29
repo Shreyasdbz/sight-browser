@@ -513,6 +513,11 @@ final class BrowserJourneyTests: XCTestCase {
     app.typeKey("b", modifierFlags: .command)
     let reveal = app.buttons["reveal-rail"]
     XCTAssertTrue(reveal.waitForExistence(timeout: 5))
+    XCTAssertFalse(compact.exists)
+    app.typeKey("b", modifierFlags: [.option, .command])
+    XCTAssertTrue(app.buttons["hide-rail"].waitForExistence(timeout: 5))
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(reveal.waitForExistence(timeout: 5))
     app.typeKey("l", modifierFlags: .command)
     XCTAssertTrue(address.waitForExistence(timeout: 5))
     address.typeKey(.escape, modifierFlags: [])

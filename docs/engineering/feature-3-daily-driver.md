@@ -115,3 +115,7 @@ Timing starts at process launch and uses native accessibility readiness. Footpri
 Choose **Settings → General → Browser layout → Full Vertical**. With a fixed rail, the traffic lights and navigation share the top row. Click the compact address or press Cmd+L to edit. The committed origin stays visible. Root pins appear as tiles above ordinary tabs and collapsible pin groups. The current Space, library and settings sit below the scrolling list. The workspace menu includes profiles, new Spaces and groups, selected-tab actions, export and import.
 
 A tile uses the pin’s saved label or hostname for its initial. Once a regular WebKit pin visits its home origin, it can display the page’s declared raster icon. Sight caps image input and resolution, omits request credentials and referrers, and skips third-party URLs, redirects, private pages and dormant tabs. Cmd+B toggles rail auto-hide. Cmd+Shift+D toggles bookmarks.
+
+### Zen mode
+
+With **Full Vertical** selected, press **Cmd+B** or choose **Enter Zen Mode** from the Browser menu. The page fills the window beneath the native close, minimize and full-screen controls. Move the pointer to the left edge or press **Cmd+Option+B** to reveal the rail. Escape returns keyboard focus to the page. Press **Cmd+L** to see the address and committed origin. The revealed rail and address overlay identify private browsing. **Cmd+K** opens the command palette on sites where Sight owns that shortcut. **Cmd+B** returns to the fixed rail. The green control toggles macOS full screen independently of Zen mode.

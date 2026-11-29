@@ -48,8 +48,6 @@ struct BrowserView: View {
   @State private var transferredAddressSelection: NSRange?
   @State private var railRevealed = false
   @State private var keyboardRail = false
-  @FocusState private var railFocused: Bool
-  @AccessibilityFocusState private var accessibleRailFocused: Bool
   @State private var showWorkspace = false
   @FocusState private var addressFocused: Bool
   @State private var suggestingAddresses = false
@@ -102,6 +100,8 @@ struct BrowserView: View {
     }
   }
 
+  private var zenMode: Bool { browser.appearance.zenMode }
+
   private var usesIntegratedTitlebar: Bool {
     browser.appearance.layout == .vertical && !browser.appearance.autoHidesRail
   }
@@ -115,7 +115,7 @@ struct BrowserView: View {
     ) {
       sidebar
     } content: {
-      if browser.appearance.layout == .vertical {
+      if usesIntegratedTitlebar {
         browserContent
           .background(.background)
           .clipShape(.rect(cornerRadius: 12))
@@ -123,6 +123,9 @@ struct BrowserView: View {
           .background(Color(nsColor: .windowBackgroundColor))
       } else { browserContent }
     }
+    .focusedSceneValue(\.revealSightRail,
+      browser.appearance.layout != .horizontal && browser.appearance.autoHidesRail
+        && browser.ready && !showAddressOverlay && browser.palette == nil ? revealRail : nil)
     .accessibilityHidden(showAddressOverlay || browser.palette != nil)
     .disabled(showAddressOverlay || browser.palette != nil)
     .navigationTitle(browser.isPrivateSelection ? "Sight — Private" : "Sight")
@@ -139,12 +142,20 @@ struct BrowserView: View {
         }
       }
     }
-    .navigationSubtitle(
-      browser.appearance.layout == .vertical && browser.appearance.autoHidesRail
-        ? selectedDocumentIdentity ?? browser.origin : ""
-    )
+    .toolbarVisibility(zenMode ? .hidden : .automatic, for: .windowToolbar)
+    .overlay(alignment: .topLeading) {
+      ZenWindowControls(enabled: zenMode)
+        .frame(width: zenMode ? 70 : 0, height: zenMode ? 30 : 0)
+        .accessibilityHidden(!zenMode)
+    }
+    .ignoresSafeArea(.container, edges: zenMode ? .top : [])
     .background {
-      WindowKeyMonitor { event, _ in
+      WindowKeyMonitor { event, window in
+        if event.keyCode == 53, keyboardRail, railRevealed, !showAddressOverlay,
+           browser.palette == nil, window.attachedSheet == nil {
+          dismissRail()
+          return true
+        }
         guard event.charactersIgnoringModifiers?.lowercased() == "k",
           event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
           browser.ready, browser.libraryPanel == nil, !browser.siteUsesPaletteKey
@@ -346,14 +357,14 @@ struct BrowserView: View {
           WorkspaceBookmarks(browser: browser, inRail: false)
         }
       }
-      if showFind { findBar }
+      if showFind { findBar.padding(.leading, zenMode ? 70 : 0) }
       if let warning = browser.sessionWarning {
         Text(warning).padding(6).accessibilityIdentifier("session-warning")
       }
       if let message = browser.floatingVideoMessage {
         Text(verbatim: message).padding(6).accessibilityIdentifier("floating-video-unavailable")
       }
-      Divider()
+      if !zenMode { Divider() }
       if let split = browser.session.activeSplit {
         splitContent(split)
       } else if let id = browser.session.selectedID {
@@ -578,16 +589,8 @@ struct BrowserView: View {
     let space = browser.session.selectedSpace
     return VStack(alignment: .leading, spacing: 10) {
       if browser.appearance.autoHidesRail && railRevealed {
-        Button("Hide Tab Rail", systemImage: "sidebar.leading", action: dismissRail)
-          .accessibilityIdentifier("hide-rail")
-          .focused($railFocused)
-          .accessibilityFocused($accessibleRailFocused)
-          .onAppear {
-            if keyboardRail {
-              railFocused = true
-              accessibleRailFocused = true
-            }
-          }
+        RailDismissButton(takesFocus: keyboardRail, action: dismissRail)
+          .fixedSize()
       }
       if browser.appearance.layout == .vertical {
         railNavigation
@@ -643,6 +646,7 @@ struct BrowserView: View {
       }
     }
     .padding(10)
+    .padding(.top, zenMode ? 24 : 0)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(.regularMaterial)
     .onExitCommand { if railRevealed { dismissRail() } }
@@ -1028,8 +1032,6 @@ struct BrowserView: View {
   private func revealRail() {
     keyboardRail = true
     railRevealed = true
-    railFocused = true
-    accessibleRailFocused = true
   }
 
   private func dismissRail() {
