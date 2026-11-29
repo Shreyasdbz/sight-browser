@@ -16,14 +16,18 @@ final class ProfileWindowSessions {
 final class DeviceProfileStorage {
   let directory: URL
   let defaults: UserDefaults
+  let trackerProtection: TrackerProtection
   let appearance: BrowserAppearance
   private(set) var profiles: [BrowserController.Profile]
   @ObservationIgnored private var stores: [UUID?: LocalProfileStores]
 
   let windows = NSHashTable<BrowserController>.weakObjects()
+  weak var lastKeyBrowser: BrowserController?
   @ObservationIgnored var inactiveWrite: Task<Bool, Error>?
 
-  init(directory: URL, defaultSession: SessionStore? = nil, defaults provided: UserDefaults? = nil) {
+  init(directory: URL, defaultSession: SessionStore? = nil, defaults provided: UserDefaults? = nil,
+       trackerProtection: TrackerProtection? = nil) {
+    self.trackerProtection = trackerProtection ?? TrackerProtection()
     let defaults = provided ?? Self.defaultProfilePreferences(directory: directory)
     self.defaults = defaults
     appearance = BrowserAppearance(defaults: defaults)
@@ -60,6 +64,14 @@ final class DeviceProfileStorage {
   func window(in profile: UUID?, excluding current: BrowserController? = nil) -> BrowserController? {
     windows.allObjects.filter { $0 !== current && $0.profile.id == profile }.min {
       ($0.windowID?.uuidString ?? "") < ($1.windowID?.uuidString ?? "")
+    }
+  }
+
+  func openSitePreferences(for profile: UUID?, excluding current: BrowserController? = nil) -> ProfileSitePreferences {
+    if let existing = window(in: profile, excluding: current) { return existing.sitePreferences }
+    return ProfileSitePreferences(profile: profile, defaults: defaults, protection: trackerProtection) { [weak self] in
+      guard let self else { return }
+      for window in windows.allObjects where window.profile.id == profile { window.refreshTrackerProtection() }
     }
   }
 

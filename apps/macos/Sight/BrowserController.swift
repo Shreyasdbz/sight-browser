@@ -41,16 +41,14 @@ final class BrowserController {
   let windowID: UUID?
   var workspaceDidChange: ((_ checkOtherProfiles: Bool) -> Void)?
   var appearance: BrowserAppearance { deviceStorage.appearance }
-  private let trackerProtection: TrackerProtection
-  private let trackerPreferences: TrackerPreferences
+  private(set) var sitePreferences: ProfileSitePreferences
   private var trackerRules: WKContentRuleList?
-  private var regularTrackerRules: WKContentRuleList?
-  private var regularTrackerUpdate: Task<Void, Never>?
+  private var privateTrackerEnabled = true
+  private var privatePaletteExceptions: Set<String> = []
   var trackerProtectionUnavailable: Bool { ready && trackerRules == nil }
   var trackerExceptionsUnavailable: Bool {
-    ready && !isPrivateSelection && trackerRules != nil && regularTrackerRules == nil && regularTrackerUpdate == nil
+    ready && !isPrivateSelection && trackerRules != nil && sitePreferences.rules == nil && sitePreferences.pendingRules == nil
   }
-  let paletteShortcuts: PaletteShortcuts
   private(set) var palette: CommandPalette?
   @ObservationIgnored private var recentIDsByProfile: [UUID?: [UUID]] = [:]
   private var recentTabIDs: [UUID] {
@@ -130,26 +128,23 @@ final class BrowserController {
     saveSession: ((BrowserSession) async throws -> Void)? = nil
   ) {
     let storage = DeviceProfileStorage(directory: sessionDirectory ?? Self.defaultSessionDirectory(),
-                                       defaultSession: store, defaults: profileDefaults)
+                                       defaultSession: store, defaults: profileDefaults, trackerProtection: trackerProtection)
     self.init(deviceStorage: storage, windowID: nil, downloads: downloads,
               extensionControllerForProfile: extensionControllerForProfile, enableExtensions: enableExtensions,
-              trackerProtection: trackerProtection, saveSession: saveSession)
+              saveSession: saveSession)
   }
 
   init(
     deviceStorage: DeviceProfileStorage, windowID: UUID?, profile: Profile = Profile(id: nil, name: "Default"),
     downloads: DownloadCenter? = nil,
     extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)? = nil,
-    enableExtensions: Bool = false, trackerProtection: TrackerProtection? = nil,
+    enableExtensions: Bool = false,
     saveSession: ((BrowserSession) async throws -> Void)? = nil
   ) {
     self.deviceStorage = deviceStorage
     self.windowID = windowID
     self.selectedProfile = profile
-    let defaults = deviceStorage.defaults
-    self.trackerProtection = trackerProtection ?? TrackerProtection()
-    trackerPreferences = TrackerPreferences(defaults)
-    paletteShortcuts = PaletteShortcuts(defaults)
+    sitePreferences = deviceStorage.openSitePreferences(for: profile.id)
     let local = deviceStorage.stores(for: profile.id)
     self.store = local.session
     self.downloads = downloads ?? DownloadCenter()
@@ -160,10 +155,6 @@ final class BrowserController {
     self.enableExtensions = enableExtensions
     regularExtensionController = extensionControllerForProfile?(profile.id)
     if let id = profile.id { regularDataStore = WKWebsiteDataStore(forIdentifier: id) }
-    if profile.id != nil {
-      trackerPreferences.load(profile: profile.id)
-      paletteShortcuts.load(profile: profile.id)
-    }
     deviceStorage.windows.add(self)
   }
 
@@ -192,7 +183,7 @@ final class BrowserController {
   }
 
   var trackerProtectionEnabled: Bool {
-    isPrivateSelection ? trackerPreferences.privateEnabled : trackerPreferences.regular.enabled
+    isPrivateSelection ? privateTrackerEnabled : sitePreferences.tracker.enabled
   }
   var trackerSiteHost: String? {
     guard ready, !isPrivateSelection, !status.isLoading, status.error == nil, let page = selectedPage,
@@ -200,53 +191,30 @@ final class BrowserController {
       let host = WebOrigin(url)?.host, TrackerProtection.canRepresent(host: host) else { return nil }
     return host
   }
-  var trackerSiteExcepted: Bool { trackerSiteHost.map(trackerPreferences.regular.exceptions.contains) ?? false }
+  var trackerSiteExcepted: Bool { trackerSiteHost.map(sitePreferences.tracker.exceptions.contains) ?? false }
 
   func setTrackerProtectionEnabled(_ enabled: Bool) {
     guard ready else { return }
     if isPrivateSelection {
-      trackerPreferences.privateEnabled = enabled
+      privateTrackerEnabled = enabled
+      refreshTrackerProtection()
     } else {
-      trackerPreferences.updateRegular { $0.enabled = enabled }
+      sitePreferences.setProtectionEnabled(enabled)
     }
-    refreshTrackerProtection()
   }
 
   func setTrackerSiteExcepted(_ excepted: Bool) {
     guard let host = trackerSiteHost else { return }
-    trackerPreferences.updateRegular { policy in
-      if excepted { policy.exceptions.insert(host) } else { policy.exceptions.remove(host) }
-    }
-    updateRegularTrackerRules()
-  }
-
-  private func updateRegularTrackerRules() {
-    regularTrackerUpdate?.cancel()
-    // Restrict all regular tabs immediately while WebKit compiles a new set of host exceptions.
-    regularTrackerRules = trackerRules
-    refreshTrackerProtection()
-    let id = profile.id
-    let hosts = trackerPreferences.regular.exceptions
-    regularTrackerUpdate = Task { [weak self, trackerProtection] in
-      let rules = await trackerProtection.prepareRegular(profile: id, excepting: hosts)
-      guard let self, !Task.isCancelled, profile.id == id else { return }
-      regularTrackerRules = rules
-      regularTrackerUpdate = nil
-      refreshTrackerProtection()
-    }
-  }
-
-  private func waitForRegularTrackerRules() async {
-    while let update = regularTrackerUpdate { await update.value }
+    sitePreferences.setTrackerException(excepted, host: host)
   }
 
   private func trackerRuleList(isPrivate: Bool) -> WKContentRuleList? {
-    if isPrivate { return trackerPreferences.privateEnabled ? trackerRules : nil }
+    if isPrivate { return privateTrackerEnabled ? trackerRules : nil }
     // A failed exception compilation leaves the bundled protection in effect.
-    return trackerPreferences.regular.enabled ? (regularTrackerRules ?? trackerRules) : nil
+    return sitePreferences.tracker.enabled ? (sitePreferences.rules ?? trackerRules) : nil
   }
 
-  private func refreshTrackerProtection() {
+  func refreshTrackerProtection() {
     for (id, page) in pages {
       (page as? PageDriver)?.setTrackerRules(trackerRuleList(isPrivate: session.tab(id)?.isPrivate == true))
     }
@@ -254,8 +222,21 @@ final class BrowserController {
 
   var paletteOrigin: String? { status.committedURL.flatMap(WebOrigin.init)?.displayName }
   var paletteExceptions: Set<String> {
-    isPrivateSelection ? paletteShortcuts.temporary : paletteShortcuts.regular
+    isPrivateSelection ? privatePaletteExceptions : sitePreferences.paletteExceptions
   }
+  func setPaletteException(_ disabled: Bool, origin: String) {
+    if isPrivateSelection {
+      if disabled { privatePaletteExceptions.insert(origin) } else { privatePaletteExceptions.remove(origin) }
+    } else {
+      sitePreferences.setPaletteException(disabled, origin: origin)
+    }
+  }
+
+  private func resetPrivateSitePreferences() {
+    privatePaletteExceptions.removeAll()
+    privateTrackerEnabled = true
+  }
+
   var siteUsesPaletteKey: Bool { paletteOrigin.map(paletteExceptions.contains) ?? false }
   var canSavePalettePage: Bool {
     ready && profileLibrary.allowsWrites && !isPrivateSelection && !status.isLoading && status.error == nil && paletteOrigin != nil
@@ -560,8 +541,8 @@ final class BrowserController {
     libraryPanel = nil
     allowsWrites = true
     selectedProfile = target
-    paletteShortcuts.load(profile: id)
-    trackerPreferences.load(profile: id)
+    resetPrivateSitePreferences()
+    sitePreferences = deviceStorage.openSitePreferences(for: id, excluding: self)
     regularExtensionController = extensionControllerForProfile?(id)
     regularDataStore = id.map { WKWebsiteDataStore(forIdentifier: $0) } ?? .default()
     let local = deviceStorage.stores(for: id)
@@ -601,9 +582,8 @@ final class BrowserController {
     }
     await profileLibrary.load()
     if session.spaces.count == 1, session.tabs.isEmpty { session.open() }
-    trackerRules = await trackerProtection.prepare()
-    updateRegularTrackerRules()
-    await waitForRegularTrackerRules()
+    trackerRules = await deviceStorage.trackerProtection.prepare()
+    await sitePreferences.prepareRules()
     if enableExtensions {
       let root = deviceStorage.directory(for: profile.id)
       let manager = ExtensionManager(
@@ -1028,8 +1008,7 @@ final class BrowserController {
       #if DEBUG && SIGHT_CHROMIUM_STUDY
       chromiumPrivateContext = nil
       #endif
-      trackerPreferences.clearPrivate()
-      paletteShortcuts.clearPrivate()
+      resetPrivateSitePreferences()
       downloads.clear(privateOnly: true)
     }
     if session.tabs.isEmpty || session.selectedID.map(closing.contains) == true { session.open() }
@@ -1223,8 +1202,7 @@ final class BrowserController {
       pageState.removeAll()
       privateDataStore = nil
       downloads.clear(privateOnly: true)
-      trackerPreferences.clearPrivate()
-      paletteShortcuts.clearPrivate()
+      resetPrivateSitePreferences()
       recentTabIDs.removeAll()
       session = candidate
       publishSpaces()
@@ -1535,14 +1513,14 @@ final class BrowserController {
       let workspace = pendingWrite
       let library = profileLibrary.pendingWrite
       let removal = pendingDataRemoval
-      let trackerUpdate = regularTrackerUpdate
+      let trackerUpdate = sitePreferences.pendingRules
       _ = await inactive?.result
       await workspace?.value
       await library?.value
       await removal?.value
       await trackerUpdate?.value
       if pendingWrite == workspace && profileLibrary.pendingWrite == library && pendingDataRemoval == removal
-        && deviceStorage.inactiveWrite == inactive && regularTrackerUpdate == nil { return }
+        && deviceStorage.inactiveWrite == inactive && sitePreferences.pendingRules == nil { return }
     }
   }
 
@@ -1712,7 +1690,7 @@ final class BrowserController {
       extensionContext: extensionContext, extensionConfiguration: extensionConfiguration,
       trackerRules: trackerRuleList(isPrivate: isPrivate),
       awaitTrackerRules: { [weak self] in
-        if !isPrivate { await self?.waitForRegularTrackerRules() }
+        if !isPrivate { await self?.sitePreferences.waitForRules() }
       },
       isSelected: { [weak self] in
         self?.ready == true && self?.session.selectedID == id
