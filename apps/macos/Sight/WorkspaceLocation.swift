@@ -233,14 +233,14 @@ actor WorkspaceLocation {
     let state = stateDirectory(binding.generation)
     return try Destination(
       url: url, generation: binding.generation, custom: binding.custom, unavailable: unavailable,
-      folder: SharedProfileFolder(root: url, stateDirectory: state) { [cloud] in
+      folder: SharedProfileFolder(root: url, stateDirectory: state, verifyDirectory: { [cloud] in
         if let reason = try Self.accountIssue(binding.account, at: url, drive: cloud()) {
           throw reason
         }
         guard try WorkspaceDirectoryID(url) == binding.directory else {
           throw LocationError.differentDirectory
         }
-      })
+      }))
   }
 
   private func stateDirectory(_ generation: UUID) -> URL {
