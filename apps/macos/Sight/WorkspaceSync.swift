@@ -24,6 +24,9 @@ final class WorkspaceSync {
   private var force = false
   private var lastProfile: SharedProfile?
   private var joiningProfile: SharedProfile?
+  private var joiningIndex: SharedWorkspaceIndex?
+  private var lastIndex: SharedWorkspaceIndex?
+  private var indexReceipt: Task<Void, Error>?
 
   init(browser: BrowserController, locations: WorkspaceLocation) {
     self.browser = browser
@@ -34,6 +37,8 @@ final class WorkspaceSync {
     guard !started else { return }
     started = true
     joiningProfile = browser.currentSharedProfile
+    joiningIndex = try? browser.workspaceIndex()
+    browser.appearance.didChange = { [weak self] in self?.request() }
     browser.workspaceDidChange = { [weak self] allProfiles in self?.request(force: allProfiles) }
     request(force: true)
     timer = Task { [weak self] in
@@ -48,6 +53,7 @@ final class WorkspaceSync {
   func stop() {
     started = false
     browser.workspaceDidChange = nil
+    browser.appearance.didChange = nil
     timer?.cancel()
     scheduled?.cancel()
     scheduled = nil
@@ -82,6 +88,7 @@ final class WorkspaceSync {
     guard !changing else { return }
     changing = true
     let beforeSelection = browser.currentSharedProfile
+    let indexBeforeSelection = try? browser.workspaceIndex()
     selectionError = nil
     scheduled?.cancel()
     scheduled = nil
@@ -90,12 +97,16 @@ final class WorkspaceSync {
     do {
       let target: WorkspaceLocation.Destination
       if let url {
-        target = try await locations.choose(url, joiningFrom: beforeSelection)
+        target = try await locations.choose(
+          url, joiningFrom: beforeSelection, index: indexBeforeSelection)
       } else {
-        target = try await locations.useCloud(joiningFrom: beforeSelection)
+        target = try await locations.useCloud(
+          joiningFrom: beforeSelection, index: indexBeforeSelection)
       }
       display(target)
       lastProfile = nil
+      joiningIndex = indexBeforeSelection
+      lastIndex = nil
       status = "Syncing saved profile…"
     } catch WorkspaceLocation.LocationError.localStorageOverlap {
       selectionError = "Choose a folder outside Sight’s local browser data."
@@ -109,9 +120,15 @@ final class WorkspaceSync {
   }
 
   private func exchange(force: Bool) async {
-    guard browser.ready, force || browser.currentSharedProfile != lastProfile else { return }
+    guard browser.ready else { return }
     do {
-      guard let target = try await locations.resolve(joiningFrom: joiningProfile) else {
+      let index = try browser.workspaceIndex()
+      guard force || browser.currentSharedProfile != lastProfile || index != lastIndex else {
+        return
+      }
+      guard
+        let target = try await locations.resolve(joiningFrom: joiningProfile, index: joiningIndex)
+      else {
         path = nil
         custom = false
         watch(nil)
@@ -133,6 +150,15 @@ final class WorkspaceSync {
         }
       } catch { activeError = error }
       try Task.checkCancellation()
+      var otherError: Error?
+      if force, target.unavailable == nil {
+        do {
+          let othersSaved = try await exchangeOtherProfiles(in: target.folder)
+          saved = saved && othersSaved
+        } catch { otherError = error }
+      }
+      try Task.checkCancellation()
+      let indexSaved = try await synchronizeIndex(in: target)
       if let reason = target.unavailable {
         switch reason {
         case .differentDirectory, .differentAccount:
@@ -141,19 +167,14 @@ final class WorkspaceSync {
         }
         return
       }
-      if force {
-        do {
-          let othersSaved = try await exchangeOtherProfiles(in: target.folder)
-          saved = saved && othersSaved
-        } catch SharedProfileFolder.FolderError.awaitingDownload {
-          throw SharedProfileFolder.FolderError.awaitingDownload
-        } catch {
-          try Task.checkCancellation()
-          if let activeError { throw activeError }
-          status = "Some profiles couldn’t sync. Sight will retry."
-          return
-        }
+      if let otherError {
+        if otherError is CancellationError { throw otherError }
+        if case SharedProfileFolder.FolderError.awaitingDownload = otherError { throw otherError }
+        if let activeError { throw activeError }
+        status = "Some profiles couldn’t sync. Sight will retry."
+        return
       }
+      saved = saved && indexSaved
       if let activeError { throw activeError }
       status =
         saved ? "Saved to the workspace folder." : "Waiting for the local profile to finish saving."
@@ -164,6 +185,41 @@ final class WorkspaceSync {
       status = "Sync unavailable. Changes are saved on this Mac."
     }
   }
+
+  private func synchronizeIndex(in target: WorkspaceLocation.Destination) async throws -> Bool {
+    let input = try browser.workspaceIndex()
+    var providerError: Error?
+    let offer: SharedWorkspaceIndex?
+    do {
+      offer = try await target.folder.prepareIndex(
+        input, joiningFrom: joiningIndex, online: target.unavailable == nil)
+    } catch {
+      try Task.checkCancellation()
+      guard let cached = try await target.folder.cachedIndex(for: input) else { throw error }
+      offer = cached
+      providerError = error
+    }
+    guard let offered = offer else { return false }
+    try Task.checkCancellation()
+    guard try browser.workspaceIndex() == input else {
+      request(force: true)
+      return false
+    }
+    let applied = try browser.applyWorkspaceIndex(offered)
+    if applied != input {
+      let receipt = Task { try await target.folder.acknowledgeIndex(applied) }
+      indexReceipt = receipt
+      defer { indexReceipt = nil }
+      try await receipt.value
+    }
+    lastIndex = applied
+    joiningIndex = nil
+    if let providerError { throw providerError }
+    return true
+  }
+
+  /// Drain just the device-local receipt at quit, independently of any provider request.
+  func flushLocalReceipt() async { _ = await indexReceipt?.result }
 
   private func exchangeOtherProfiles(in folder: SharedProfileFolder) async throws -> Bool {
     let listing = try await folder.list()

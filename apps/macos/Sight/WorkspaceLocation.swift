@@ -67,15 +67,20 @@ actor WorkspaceLocation {
     self.cloud = cloud
   }
 
-  func resolve(joiningFrom initial: SharedProfile? = nil) throws -> Destination? {
+  func resolve(joiningFrom initial: SharedProfile? = nil, index: SharedWorkspaceIndex? = nil) throws
+    -> Destination?
+  {
     let binding: Binding
     do {
       binding = try JSONDecoder().decode(Binding.self, from: Data(contentsOf: record))
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
       guard let drive = cloud() else { return nil }
-      return try bindCloud(drive, initial: initial)
+      return try bindCloud(drive, initial: initial, index: index)
     }
     guard binding.version == 1 else { throw CocoaError(.fileReadUnknown) }
+    if let index {
+      try WorkspaceIndexCheckpoint.stageJoin(index, in: stateDirectory(binding.generation))
+    }
     let previousURL = URL(fileURLWithPath: binding.path, isDirectory: true)
     var defaultURL = previousURL
     if binding.account != nil {
@@ -111,7 +116,9 @@ actor WorkspaceLocation {
     return resolved
   }
 
-  func choose(_ url: URL, joiningFrom initial: SharedProfile? = nil) throws -> Destination {
+  func choose(
+    _ url: URL, joiningFrom initial: SharedProfile? = nil, index: SharedWorkspaceIndex? = nil
+  ) throws -> Destination {
     var account: NSObject?
     if let drive = cloud(),
       url.resolvingSymlinksInPath().standardizedFileURL.pathComponents.starts(
@@ -119,15 +126,19 @@ actor WorkspaceLocation {
     {
       account = drive.account
     }
-    return try bind(url, account: account, custom: true, initial: initial)
+    return try bind(url, account: account, custom: true, initial: initial, index: index)
   }
 
-  func useCloud(joiningFrom initial: SharedProfile? = nil) throws -> Destination {
+  func useCloud(joiningFrom initial: SharedProfile? = nil, index: SharedWorkspaceIndex? = nil)
+    throws -> Destination
+  {
     guard let drive = cloud() else { throw LocationError.needsDrive }
-    return try bindCloud(drive, initial: initial)
+    return try bindCloud(drive, initial: initial, index: index)
   }
 
-  private func bindCloud(_ drive: CloudDrive, initial: SharedProfile?) throws -> Destination {
+  private func bindCloud(_ drive: CloudDrive, initial: SharedProfile?, index: SharedWorkspaceIndex?)
+    throws -> Destination
+  {
     _ = try WorkspaceDirectoryID(drive.url)
     let url = drive.url.appendingPathComponent("Sight", isDirectory: true)
     // Never manufacture an unavailable Drive or re-create a previously bound workspace.
@@ -137,10 +148,13 @@ actor WorkspaceLocation {
     guard try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
       throw LocationError.differentDirectory
     }
-    return try bind(url, account: drive.account, custom: false, initial: initial)
+    return try bind(url, account: drive.account, custom: false, initial: initial, index: index)
   }
 
-  private func bind(_ input: URL, account: NSObject?, custom: Bool, initial: SharedProfile?) throws
+  private func bind(
+    _ input: URL, account: NSObject?, custom: Bool, initial: SharedProfile?,
+    index: SharedWorkspaceIndex?
+  ) throws
     -> Destination
   {
     let url = input.standardizedFileURL.resolvingSymlinksInPath()
@@ -165,6 +179,7 @@ actor WorkspaceLocation {
     if let initial {
       try DeviceProfileCheckpoint.stageJoin(initial, in: stateDirectory(generation))
     }
+    if let index { try WorkspaceIndexCheckpoint.stageJoin(index, in: stateDirectory(generation)) }
     try save(binding)
     return target
   }

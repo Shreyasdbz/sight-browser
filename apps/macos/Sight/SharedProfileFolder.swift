@@ -16,7 +16,7 @@ actor SharedProfileFolder {
 
   private let verifyDirectory: @Sendable () throws -> Void
   private let root: URL
-  private let stateDirectory: URL
+  let stateDirectory: URL
   private static let maximumBytes = 64 * 1024 * 1024
 
   /// The location owner supplies a separate local state directory for each workspace selection.
@@ -98,6 +98,7 @@ actor SharedProfileFolder {
 
   /// A single provider enumeration can serve every inactive profile in the same pass.
   struct Listing: Sendable {
+    fileprivate(set) var indexFiles: [URL] = []
     fileprivate var files: [UUID?: [URL]] = [:]
     var namedIDs: [UUID] { files.keys.compactMap { $0 }.sorted { $0.uuidString < $1.uuidString } }
   }
@@ -114,7 +115,12 @@ actor SharedProfileFolder {
       let visible =
         name.hasPrefix(".") && name.hasSuffix(".json.icloud")
         ? name.dropFirst().dropLast(".icloud".count) : name[...]
-      guard visible.hasPrefix(prefix), visible.hasSuffix(".json") else { continue }
+      guard visible.hasSuffix(".json") else { continue }
+      if visible.hasPrefix("sight-index-") {
+        listing.indexFiles.append(url)
+        continue
+      }
+      guard visible.hasPrefix(prefix) else { continue }
       let scope = visible.dropFirst(prefix.count)
       if scope.hasPrefix("default-") {
         listing.files[nil, default: []].append(url)
@@ -146,13 +152,17 @@ actor SharedProfileFolder {
   private func readJournals(_ id: UUID?, from listing: Listing, merging baseline: ProfileJournal?)
     throws -> ProfileJournal?
   {
-    try verifyDirectory()
     var journal = baseline
-    func incorporate(_ item: URL) throws {
-      let peer = try ProfileJournal.decode(Self.read(item), for: id)
+    try readRecords(listing.files[id] ?? []) { data in
+      let peer = try ProfileJournal.decode(data, for: id)
       if journal == nil { journal = peer } else { try journal?.merge(peer) }
     }
-    for url in listing.files[id] ?? [] {
+    return journal
+  }
+
+  func readRecords(_ urls: [URL], incorporate: (Data) throws -> Void) throws {
+    try verifyDirectory()
+    for url in urls {
       try Task.checkCancellation()
       let status = try url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
       if url.lastPathComponent.hasSuffix(".json.icloud")
@@ -162,13 +172,12 @@ actor SharedProfileFolder {
         throw FolderError.awaitingDownload
       }
       try coordinatedRead(url) { item in
-        try incorporate(item)
+        try incorporate(Self.read(item))
         for conflict in NSFileVersion.unresolvedConflictVersionsOfItem(at: item) ?? [] {
-          try incorporate(conflict.url)
+          try incorporate(Self.read(conflict.url))
         }
       }
     }
-    return journal
   }
 
   private func exchange(
@@ -176,7 +185,6 @@ actor SharedProfileFolder {
     joiningFrom initial: SharedProfile?, listing: Listing?
   ) throws -> ProfileJournal {
     let prefix = "sight-profile-" + (local.id?.uuidString ?? "default") + "-"
-    let own = root.appendingPathComponent(prefix + writer.uuidString + ".json")
     let journal = try readJournals(local.id, from: listing ?? list(), merging: baseline)
     var merged: ProfileJournal
     if baseline != nil, let journal {
@@ -190,8 +198,20 @@ actor SharedProfileFolder {
       if original != local { try merged.record(local, since: original, writer: writer) }
     }
 
+    return try publish(
+      merged, name: prefix + writer.uuidString + ".json", encode: { try $0.encode() }
+    ) { result, bytes in
+      try result.merge(ProfileJournal.decode(bytes, for: local.id))
+    }
+  }
+
+  func publish<T>(
+    _ journal: T, name: String, encode: (T) throws -> Data, merge: (inout T, Data) throws -> Void
+  ) throws -> T {
+    let own = root.appendingPathComponent(name)
+    var merged = journal
     var coordinationError: NSError?
-    var publication: Result<ProfileJournal, Error>?
+    var publication: Result<T, Error>?
     NSFileCoordinator().coordinate(
       writingItemAt: own, options: .forMerging, error: &coordinationError
     ) { item in
@@ -204,10 +224,10 @@ actor SharedProfileFolder {
         {}
         // Recheck inside the write coordination. A restored copy of this writer can appear
         // between listing the folder and replacing our file.
-        var data = try merged.encode()
+        var data = try encode(merged)
         if let current, data != current {
-          try merged.merge(ProfileJournal.decode(current, for: local.id))
-          data = try merged.encode()
+          try merge(&merged, current)
+          data = try encode(merged)
         }
         guard data.count <= Self.maximumBytes else { throw FolderError.recordTooLarge }
         try Task.checkCancellation()
