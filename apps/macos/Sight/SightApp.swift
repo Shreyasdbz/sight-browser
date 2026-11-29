@@ -4,14 +4,35 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The desktop entry point owns one restorable browser window.
+#if DEBUG && SIGHT_CHROMIUM_STUDY
+import SightCEF
+#endif
+
 @main
+private enum SightMain {
+  @MainActor static func main() {
+    #if DEBUG && SIGHT_CHROMIUM_STUDY
+    guard SightCEFStart() else { fatalError("The Chromium fixture could not start.") }
+    #endif
+    SightApp.main()
+  }
+}
+
 @MainActor
 struct SightApp: App {
   @NSApplicationDelegateAdaptor(SightDelegate.self) private var delegate
   @State private var settingsPage = SettingsPage.general
 
+  private var windowTitle: LocalizedStringKey {
+    #if DEBUG && SIGHT_CHROMIUM_STUDY
+    "Sight — Chromium Development"
+    #else
+    "Sight"
+    #endif
+  }
+
   var body: some Scene {
-    Window("Sight", id: "sight-browser") {
+    Window(windowTitle, id: "sight-browser") {
       BrowserView(browser: delegate.browser)
         .frame(minWidth: 640, minHeight: 420)
         .focusedSceneValue(\.sightBrowserWindow, true)
@@ -134,7 +155,11 @@ private struct TrackerProtectionSettings: View {
 
 @MainActor
 final class SightDelegate: NSObject, NSApplicationDelegate {
+  #if DEBUG && SIGHT_CHROMIUM_STUDY
+  let browser = BrowserController(enableExtensions: false)
+  #else
   let browser = BrowserController(enableExtensions: true)
+  #endif
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
@@ -142,7 +167,12 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
     browser.endFloatingVideo()
     Task {
       await browser.flush()
+      #if DEBUG && SIGHT_CHROMIUM_STUDY
+      browser.closePages()
+      SightCEFShutdown { sender.reply(toApplicationShouldTerminate: true) }
+      #else
       sender.reply(toApplicationShouldTerminate: true)
+      #endif
     }
     return .terminateLater
   }
@@ -280,11 +310,13 @@ private struct BrowserCommands: Commands {
   }
 
   var body: some Commands {
+    #if !(DEBUG && SIGHT_CHROMIUM_STUDY)
     CommandGroup(after: .appSettings) {
       Button("Make Sight the Default Browser…", action: requestDefaultBrowser)
         .disabled(requestingDefault)
       if let defaultBrowserResult { Text(defaultBrowserResult) }
     }
+    #endif
     CommandGroup(replacing: .newItem) {
       Button("New Tab", action: browser.openTab)
         .keyboardShortcut("t", modifiers: .command)
@@ -330,7 +362,7 @@ private struct BrowserCommands: Commands {
     CommandGroup(after: .textEditing) {
       Button("Find in Page", action: browser.requestFind)
         .keyboardShortcut("f", modifiers: .command)
-        .disabled(browser.selectedDisplayedView == nil)
+        .disabled(!browser.canFindAndZoom)
     }
     CommandGroup(after: .toolbar) {
       Picker("Browser Layout", selection: Binding(
@@ -447,12 +479,15 @@ private struct BrowserCommands: Commands {
         .disabled(!browser.canToggleReader)
       Button("Zoom In") { browser.zoom(by: 0.1) }
         .keyboardShortcut("=", modifiers: .command)
+        .disabled(!browser.canFindAndZoom)
       Button("Zoom Out") { browser.zoom(by: -0.1) }
         .keyboardShortcut("-", modifiers: .command)
+        .disabled(!browser.canFindAndZoom)
       Button("Actual Size", action: browser.resetZoom)
         .keyboardShortcut("0", modifiers: .command)
+        .disabled(!browser.canFindAndZoom)
       Button("Revoke Camera and Microphone Access", action: browser.revokePagePermissions)
-        .disabled(browser.status.committedURL == nil)
+        .disabled(browser.selectedPage == nil || browser.status.committedURL == nil)
     }
   }
 }

@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: MPL-2.0
+#import "SightCEF.h"
+#import <crt_externs.h>
+#include "include/cef_app.h"
+#include "include/cef_application_mac.h"
+#include "include/cef_client.h"
+#include "include/wrapper/cef_library_loader.h"
+#include <algorithm>
+#include <charconv>
+#include <memory>
+
+@interface SightCEFApplication : NSApplication<CefAppProtocol>
+@property(nonatomic, assign, getter=isHandlingSendEvent) BOOL handlingSendEvent;
+@end
+@implementation SightCEFApplication
+@synthesize handlingSendEvent = _handlingSendEvent;
+- (void)sendEvent:(NSEvent *)event {
+  CefScopedSendingEvent scope;
+  [super sendEvent:event];
+}
+@end
+
+namespace {
+std::unique_ptr<CefScopedLibraryLoader> loader;
+NSString *scratch;
+NSInteger fixturePort;
+NSUInteger browserCount;
+bool pumping;
+bool initialized;
+NSTimer *pumpTimer;
+void (^shutdownCompletion)(void);
+
+void removeScratch() {
+  if (scratch) [NSFileManager.defaultManager removeItemAtPath:scratch error:nil];
+  scratch = nil;
+}
+
+void finishShutdownIfReady() {
+  if (browserCount || !shutdownCompletion) return;
+  // OnBeforeClose must return before shutting down the runtime.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!initialized || browserCount || !shutdownCompletion) return;
+    initialized = false;
+    [pumpTimer invalidate];
+    pumpTimer = nil;
+    CefShutdown();
+    loader.reset();
+    removeScratch();
+    auto completion = shutdownCompletion;
+    shutdownCompletion = nil;
+    completion();
+  });
+}
+
+// Native Chromium also produces work without a new scheduling callback (including IPC).
+// Match the maximum wait used by CEF's external AppKit pump.
+void schedulePump(int64_t delay) {
+  if (!initialized) return;
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:std::clamp<int64_t>(delay, 0, 33) / 1000.0];
+  if (pumpTimer && [pumpTimer.fireDate compare:deadline] != NSOrderedDescending) return;
+  [pumpTimer invalidate];
+  pumpTimer = [[NSTimer alloc] initWithFireDate:deadline interval:0 repeats:NO block:^(NSTimer *) {
+    pumpTimer = nil;
+    if (!pumping) {
+      pumping = true;
+      CefDoMessageLoopWork();
+      pumping = false;
+    }
+    schedulePump(33);
+  }];
+  [NSRunLoop.mainRunLoop addTimer:pumpTimer forMode:NSRunLoopCommonModes];
+}
+
+class Runtime final : public CefApp, public CefBrowserProcessHandler {
+ public:
+  CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+  void OnBeforeCommandLineProcessing(const CefString&, CefRefPtr<CefCommandLine> args) override {
+    args->AppendSwitch("disable-extensions");
+    args->AppendSwitch("disable-background-networking");
+    // This executable uses a fresh, synthetic session on a loopback fixture.
+    args->AppendSwitch("use-mock-keychain");
+  }
+  void OnScheduleMessagePumpWork(int64_t delay) override {
+    dispatch_async(dispatch_get_main_queue(), ^{ schedulePump(delay); });
+  }
+ private:
+  IMPLEMENT_REFCOUNTING(Runtime);
+};
+
+bool fixtureURL(NSURL *url) {
+  return [url.scheme.lowercaseString isEqual:@"http"] && [url.host isEqual:@"127.0.0.1"]
+      && url.port.integerValue == fixturePort && !url.user && !url.password;
+}
+NSString *nativeString(const CefString& text) {
+  return [NSString stringWithUTF8String:text.ToString().c_str()];
+}
+}
+
+BOOL SightCEFStart(void) {
+  const char *port = getenv("SIGHT_CHROMIUM_FIXTURE_PORT");
+  if (!port) return NO;
+  const char *end = port + strlen(port);
+  auto parsed = std::from_chars(port, end, fixturePort);
+  if (parsed.ec != std::errc() || parsed.ptr != end || fixturePort < 1 || fixturePort > 65535) return NO;
+  NSString *pattern = [NSTemporaryDirectory() stringByAppendingPathComponent:@"sight-chromium.XXXXXX"];
+  std::string path(pattern.fileSystemRepresentation);
+  if (!mkdtemp(path.data())) return NO;
+  char canonical[PATH_MAX];
+  if (!realpath(path.c_str(), canonical)) {
+    rmdir(path.c_str());
+    return NO;
+  }
+  scratch = @(canonical);
+  NSString *workspace = [scratch stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+  if (setenv("SIGHT_TEST_SESSION_PATH", workspace.fileSystemRepresentation, 1) != 0) {
+    removeScratch();
+    return NO;
+  }
+  [SightCEFApplication sharedApplication];
+  if (![NSApp conformsToProtocol:@protocol(CefAppProtocol)]) {
+    removeScratch();
+    return NO;
+  }
+  loader = std::make_unique<CefScopedLibraryLoader>();
+  if (!loader->LoadInMain()) {
+    removeScratch();
+    return NO;
+  }
+  CefMainArgs args(*_NSGetArgc(), *_NSGetArgv());
+  CefSettings settings;
+  settings.external_message_pump = true;
+  settings.command_line_args_disabled = true;
+  settings.log_severity = LOGSEVERITY_DISABLE;
+  NSString *frameworks = NSBundle.mainBundle.privateFrameworksPath;
+  CefString(&settings.browser_subprocess_path) =
+      [frameworks stringByAppendingPathComponent:@"cefclient Helper.app/Contents/MacOS/cefclient Helper"].fileSystemRepresentation;
+  CefString(&settings.root_cache_path) = scratch.UTF8String;
+  CefString(&settings.cache_path) = std::string(scratch.UTF8String) + "/Default";
+  initialized = CefInitialize(args, settings, new Runtime(), nullptr);
+  if (initialized) schedulePump(0);
+  else removeScratch();
+  return initialized;
+}
+
+void SightCEFShutdown(void (^finished)(void)) {
+  shutdownCompletion = finished;
+  finishShutdownIfReady();
+}
+
+namespace {
+class FixtureRequests final : public CefRequestContextHandler, public CefResourceRequestHandler {
+ public:
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+      CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, bool, bool,
+      const CefString&, bool&) override { return this; }
+  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+                                   CefRefPtr<CefRequest> request, CefRefPtr<CefCallback>) override {
+    return fixtureURL([NSURL URLWithString:nativeString(request->GetURL())]) ? RV_CONTINUE : RV_CANCEL;
+  }
+ private:
+  IMPLEMENT_REFCOUNTING(FixtureRequests);
+};
+}
+
+@implementation SightCEFContext {
+ @public CefRefPtr<CefRequestContext> context;
+}
+- (instancetype)initWithProfile:(NSString *)profile {
+  if ((self = [super init])) {
+    CefRequestContextSettings settings;
+    if (profile.length) CefString(&settings.cache_path) = std::string(scratch.UTF8String) + "/" + profile.UTF8String;
+    context = CefRequestContext::CreateContext(settings, new FixtureRequests());
+  }
+  return self;
+}
+@end
+
+@interface SightCEFPage ()
+- (void)created:(CefRefPtr<CefBrowser>)browser;
+- (void)creationFailed;
+@property(nonatomic, readonly) BOOL closing;
+@end
+
+namespace {
+class PageClient final : public CefClient, public CefLifeSpanHandler, public CefLoadHandler,
+                         public CefDisplayHandler, public CefRequestHandler, public CefContextMenuHandler {
+ public:
+  explicit PageClient(SightCEFPage *page) : page_(page) {}
+  ~PageClient() override {
+    // CEF's async CreateBrowser can queue successfully, then discard the client
+    // if native browser creation fails. No lifespan callbacks run in that case.
+    SightCEFPage *uncreated = page_;
+    if (uncreated) dispatch_async(dispatch_get_main_queue(), ^{
+      [uncreated creationFailed];
+      --browserCount;
+      finishShutdownIfReady();
+    });
+  }
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
+  void OnAfterCreated(CefRefPtr<CefBrowser> browser) override { [page_ created:browser]; }
+  bool DoClose(CefRefPtr<CefBrowser> browser) override {
+    // Alloy's default would send performClose: to the whole Sight window. Releasing
+    // just the CEF-owned child view completes this tab's close on macOS.
+    if (page_.closing) {
+      NSView *child = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
+      dispatch_async(dispatch_get_main_queue(), ^{ [child removeFromSuperview]; });
+    }
+    return true;
+  }
+  void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+    page_ = nil;
+    --browserCount;
+    finishShutdownIfReady();
+  }
+  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString&,
+                     const CefString&, WindowOpenDisposition, bool, const CefPopupFeatures&,
+                     CefWindowInfo&, CefRefPtr<CefClient>&, CefBrowserSettings&,
+                     CefRefPtr<CefDictionaryValue>&, bool*) override { return true; }
+  void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+                           CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel> menu) override {
+    menu->Clear();
+  }
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
+                      bool, bool) override {
+    return page_.closing || !fixtureURL([NSURL URLWithString:nativeString(request->GetURL())]);
+  }
+  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool loading, bool, bool) override {
+    notify(loading ? SightCEFEventLoading : SightCEFEventIdle, nil);
+  }
+  void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) override {
+    if (!frame->IsMain()) return;
+    NSString *address = nativeString(url);
+    if (fixtureURL([NSURL URLWithString:address])) notify(SightCEFEventCommitted, address);
+  }
+  void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) override {
+    notify(SightCEFEventTitle, nativeString(title));
+  }
+  void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode code,
+                   const CefString&, const CefString&) override {
+    if (frame->IsMain() && code != ERR_ABORTED) notify(SightCEFEventFailed, nil);
+  }
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override {
+    notify(SightCEFEventTerminated, nil);
+  }
+ private:
+  void notify(SightCEFEvent event, NSString *value) {
+    auto changed = page_.changed;
+    if (changed) changed(event, value);
+  }
+  SightCEFPage *__strong page_;
+  IMPLEMENT_REFCOUNTING(PageClient);
+};
+}
+
+@implementation SightCEFPage {
+  SightCEFContext *_context;
+  CefRefPtr<CefBrowser> _browser;
+  NSURL *_pending;
+  BOOL _creating;
+  BOOL _closed;
+}
+- (instancetype)initWithContext:(SightCEFContext *)context {
+  if ((self = [super initWithFrame:NSMakeRect(0, 0, 640, 420)])) _context = context;
+  return self;
+}
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  if (_browser && !_closed) {
+    // A retained tab leaves the native window between selections. Recreate its
+    // platform accessibility tree against the current AppKit window.
+    _browser->GetHost()->SetAccessibilityState(self.window ? STATE_ENABLED : STATE_DISABLED);
+  }
+  [self startIfAttached];
+}
+- (void)startIfAttached {
+  if (!self.window || !_pending || _creating || _browser || _closed) return;
+  // Passing a null request context asks CEF to use its persistent global profile.
+  if (!_context || !_context->context) { [self creationFailed]; return; }
+  CefWindowInfo info;
+  info.SetAsChild((__bridge void *)self, CefRect(0, 0, self.bounds.size.width, self.bounds.size.height));
+  _creating = YES;
+  ++browserCount;
+  // Alloy loads a supplied initial URL even if the tab was stopped or closed
+  // during creation. Submit only the current pending navigation in created:.
+  CefBrowserHost::CreateBrowser(info, new PageClient(self), CefString(),
+                                CefBrowserSettings(), nullptr, _context->context);
+}
+- (void)creationFailed {
+  _creating = NO;
+  _pending = nil;
+  if (self.changed) self.changed(SightCEFEventFailed, nil);
+}
+- (void)created:(CefRefPtr<CefBrowser>)browser {
+  _creating = NO;
+  if (_closed) { browser->GetHost()->CloseBrowser(true); return; }
+  _browser = browser;
+  browser->GetHost()->SetAccessibilityState(STATE_ENABLED);
+  NSView *child = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
+  child.frame = self.bounds;
+  child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [self setAccessibilityElement:YES];
+  [self setAccessibilityRole:NSAccessibilityGroupRole];
+  self.accessibilityIdentifier = browser->GetHost()->GetRuntimeStyle() == CEF_RUNTIME_STYLE_ALLOY
+      ? @"chromium-page-alloy" : @"chromium-page-chrome";
+  if (_pending) [self openURL:_pending];
+}
+- (void)openURL:(NSURL *)url {
+  if (_closed) return;
+  if (!fixtureURL(url)) {
+    if (self.changed) self.changed(SightCEFEventFailed, nil);
+    return;
+  }
+  if (_browser) { _browser->GetMainFrame()->LoadURL(url.absoluteString.UTF8String); _pending = nil; }
+  else { _pending = url; [self startIfAttached]; }
+}
+- (BOOL)canGoBack { return _browser && _browser->CanGoBack(); }
+- (BOOL)canGoForward { return _browser && _browser->CanGoForward(); }
+- (void)goBack { if (self.canGoBack) _browser->GoBack(); }
+- (void)goForward { if (self.canGoForward) _browser->GoForward(); }
+- (void)reloadPage { if (_browser) _browser->Reload(); }
+- (void)stop {
+  _pending = nil;
+  if (_browser) _browser->StopLoad();
+}
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)becomeFirstResponder {
+  if (!_browser) return NO;
+  _browser->GetHost()->SetFocus(true);
+  return YES;
+}
+- (BOOL)closing { return _closed; }
+- (void)closePage {
+  _closed = YES;
+  _pending = nil;
+  self.changed = nil;
+  if (_browser) _browser->GetHost()->CloseBrowser(true);
+  _browser = nullptr;
+  _context = nil;
+}
+@end

@@ -109,6 +109,28 @@ Leave the server running. In another terminal set `HOST` to the built `SightGran
 2. Enter `settings`, set **Site access** to **On click**, reload and inspect the pages. Return to **On all sites** and enter `pages-v2`. In the same details UI, switch on **Allow in Incognito**. Enter `private-setting-v2` to confirm the known private-mode limitation, then `quit`.
 3. Relaunch the same command with `A off` and enter `disabled`. Enter `prepare-install`, drop the signed package again and dismiss the installation-disabled message. Enter `disabled`, `private-reset`, `quit`. Relaunch with `A deny` and enter `pages-v2`, `crash`, `quit`. The driver waits for the renderer’s crash event and checks the reloaded pages. In a second profile use `B deny`, repeat the v1 installation with the broad choice and enter `install`. An empty site list must deny all four attempts. Quit before stopping the fixture server.
 
+## Chromium inside a Sight tab
+
+The optional development build compiles the same SwiftUI window, tab store and navigation controls as Sight. A tab owns one native child view. The AppKit stage moves that view between layout containers, as Search does with its WebKit pages in [Stage.swift](https://github.com/driceroland/Search/blob/10ed7b29db4b90f60fd9abf31355b073d2d5bec4/Sources/Search/Stage.swift). Each Chromium tab has its own browser and history. Regular tabs in a Sight profile share a CEF request context. Private tabs share a memory-only context until the last private tab closes.
+
+On Apple silicon macOS 27.2.1, the regular and private browsers both returned **Alloy** from `GetRuntimeStyle()` when created with Sight’s parent NSView. Earlier Store and developer tools results used a Chrome-style top-level window. Those extension workflows still require qualification in the chosen product host. [CEF’s macOS contract](https://github.com/chromiumembedded/cef/blob/23f1736/include/internal/cef_types_mac.h#L145-L155) · [Native integration issue](https://github.com/Shreyasdbz/sight-browser/issues/95)
+
+Closing an embedded Alloy browser with the default close handler asked AppKit to close the entire Sight window. The adapter now handles CEF’s close by detaching only its child view. The application waits for the last browser to close before shutting down CEF. The AppKit event pump also needs a bounded idle timer to service Chromium IPC between scheduling callbacks. [CEF close handling](https://github.com/chromiumembedded/cef/blob/23f1736/libcef/browser/native/browser_platform_delegate_native_mac.mm#L339-L346) · [Upstream event pump](https://github.com/chromiumembedded/cef/blob/23f1736/tests/shared/browser/main_message_loop_external_pump.cc)
+
+### Repeat the embedded tab check
+
+Use Xcode, CMake and the pinned arm64 minimal SDK and client described above. Run on the physical Mac with synthetic fixture data. The native input check needs Accessibility access for its driver and a visible test window. The build directory must be new.
+
+```sh
+study="$(mktemp -d)"
+testing/engine-spike/embedded-tab/build.sh "$CEF_SDK" "$CEF_APP" "$study/build"
+python3 testing/engine-spike/embedded-tab/check.py "$study/build/ChromiumStudy.app"
+```
+
+The harness starts a server on a random loopback port and launches the extension-disabled study with a fresh workspace and Chromium profile. The development adapter accepts the selected fixture origin for page navigation and CEF resource requests. A second local server observes a blocked image and typed address. The study uses Chromium’s mock Safe Storage keychain. Normal Quit removes the temporary workspace. A forced process exit can leave synthetic data in the system temporary directory.
+
+The ordinary Sight build has no CEF SDK or CMake dependency. The resulting study bundle uses local ad hoc signing, includes the upstream notices, and registers no file or URL handlers. Durable encrypted profiles have a [separate Keychain identity gate](https://github.com/Shreyasdbz/sight-browser/issues/97). The production engine selector, general web permissions, downloads, spoken VoiceOver, signing and update drills remain under [engine choice #41](https://github.com/Shreyasdbz/sight-browser/issues/41). WebKit remains the release engine.
+
 ## One-page cost
 
 | Build | Launch median (range), ms | Idle aggregate RSS, MiB | Processes counted | App on disk, MiB |

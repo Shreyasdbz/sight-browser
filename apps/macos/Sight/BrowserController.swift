@@ -4,6 +4,9 @@ import Observation
 import SightCore
 import WebKit
 import os
+#if DEBUG && SIGHT_CHROMIUM_STUDY
+import SightCEF
+#endif
 
 /// Coordinates one window. The selected page is realized on demand, not while decoding a session.
 @MainActor
@@ -70,7 +73,7 @@ final class BrowserController {
   private var videoRequestValid = false
   private var videoPanel: FloatingVideoPanel?
   private weak var videoSourceWindow: NSWindow?
-  @ObservationIgnored private weak var pendingPaneFocus: WKWebView?
+  @ObservationIgnored private weak var pendingPaneFocus: NSView?
   // Only released regular tabs have a snapshot. Switching profiles discards it.
   private var releasedPages: [UUID: (state: Any, zoom: CGFloat, scroll: CGPoint?, url: URL)] = [:]
   private(set) var findRequest = 0
@@ -90,7 +93,11 @@ final class BrowserController {
   private var pendingDataRemoval: Task<Void, Never>?
   private(set) var savingBookmarkImport = false
   private var deferredLibrarySave = false
-  private var pages: [UUID: PageDriver] = [:]
+  private var pages: [UUID: any NavigationPage] = [:]
+  #if DEBUG && SIGHT_CHROMIUM_STUDY
+  private var chromiumRegularContext: SightCEFContext?
+  private var chromiumPrivateContext: SightCEFContext?
+  #endif
   private var documents: [UUID: any LocalDocument] = [:]
   private var documentReads: [UUID: Task<LocalDocumentFile.Contents, Error>] = [:]
   var documentOpenError: String?
@@ -130,13 +137,15 @@ final class BrowserController {
     profiles = [Profile(id: nil, name: "Default")] + saved.filter { $0.id != nil }
   }
 
-  func page(for id: UUID) -> PageDriver? { pages[id] }
+  func page(for id: UUID) -> PageDriver? { pages[id] as? PageDriver }
   func document(for id: UUID) -> (any LocalDocument)? { documents[id] }
-  func displayedView(for id: UUID) -> WKWebView? { documents[id]?.webView ?? pages[id]?.displayedView }
-  var selectedDisplayedView: WKWebView? { session.selectedID.flatMap(displayedView(for:)) }
+  func displayedView(for id: UUID) -> NSView? { documents[id]?.webView ?? pages[id]?.contentView }
+  var selectedDisplayedView: NSView? { session.selectedID.flatMap(displayedView(for:)) }
+  var canFindAndZoom: Bool { selectedDisplayedView is WKWebView }
   func status(for id: UUID) -> PageState { pageState[id] ?? PageState() }
 
-  var selectedPage: PageDriver? { session.selectedID.flatMap { pages[$0] } }
+  var selectedNavigationPage: (any NavigationPage)? { session.selectedID.flatMap { pages[$0] } }
+  var selectedPage: PageDriver? { selectedNavigationPage as? PageDriver }
   var isPrivateSelection: Bool { session.selectedID.flatMap(session.tab)?.isPrivate == true }
   var status: PageState { session.selectedID.flatMap { pageState[$0] } ?? PageState() }
   var canPrint: Bool {
@@ -204,7 +213,7 @@ final class BrowserController {
 
   private func refreshTrackerProtection() {
     for (id, page) in pages {
-      page.setTrackerRules(trackerRuleList(isPrivate: session.tab(id)?.isPrivate == true))
+      (page as? PageDriver)?.setTrackerRules(trackerRuleList(isPrivate: session.tab(id)?.isPrivate == true))
     }
   }
 
@@ -238,7 +247,7 @@ final class BrowserController {
   private func refreshPalette() {
     guard let palette else { return }
     palette.rebuild(session: session, library: isPrivateSelection ? BrowsingLibrary() : library,
-                    text: isPrivateSelection ? [:] : pages.compactMapValues(\.paletteText))
+                    text: isPrivateSelection ? [:] : pages.compactMapValues { ($0 as? PageDriver)?.paletteText })
   }
 
   func saveSelectedForReading() {
@@ -260,7 +269,7 @@ final class BrowserController {
   }
 
   func pageArchiveSource() -> PageArchiveSource? {
-    guard let id = session.selectedID, let page = pages[id], let url = archivablePageURL else { return nil }
+    guard let id = session.selectedID, let page = page(for: id), let url = archivablePageURL else { return nil }
     let generation = page.documentGeneration
     let title = (page.webView.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let name = isPrivateSelection ? "Private Page" : (title.isEmpty ? url.host ?? "Page" : title)
@@ -274,7 +283,7 @@ final class BrowserController {
   }
 
   func printOperation() -> NSPrintOperation? {
-    guard canPrint, let webView = selectedDisplayedView,
+    guard canPrint, let webView = selectedDisplayedView as? WKWebView,
       let info = NSPrintInfo.shared.copy() as? NSPrintInfo
     else { return nil }
     info.horizontalPagination = .fit
@@ -324,7 +333,7 @@ final class BrowserController {
     pendingWrite = nil
     pendingLibraryWrite = nil
     clearDocuments()
-    pages.removeAll()
+    closePages()
     releasedPages.removeAll()
     pageState.removeAll()
     privateDataStore = nil
@@ -438,7 +447,7 @@ final class BrowserController {
   private func showLocalDocument(
     _ file: LocalDocumentFile, isPrivate: Bool, referencedByDocument: Bool = false, fragment: String? = nil
   ) {
-    let reuseBlank = selectedPage == nil && addressText.isEmpty && session.activeSplit == nil
+    let reuseBlank = selectedNavigationPage == nil && addressText.isEmpty && session.activeSplit == nil
     let id = session.openLocalDocument(
       named: LocalFileDisplay.literal(file.url.lastPathComponent), isPrivate: isPrivate, reusingEmptyTab: reuseBlank)
     documentOpenError = nil
@@ -678,7 +687,7 @@ final class BrowserController {
   }
 
   /// Old SwiftUI hosts relinquish their responder while the new host attaches.
-  func focusPaneWhenAttached(_ view: WKWebView) {
+  func focusPaneWhenAttached(_ view: NSView) {
     guard pendingPaneFocus === view else { return }
     DispatchQueue.main.async { [weak self, weak view] in
       guard let view else { return }
@@ -686,7 +695,7 @@ final class BrowserController {
     }
   }
 
-  private func applyPendingPaneFocus(to view: WKWebView) {
+  private func applyPendingPaneFocus(to view: NSView) {
     guard pendingPaneFocus === view, let window = view.window else { return }
     pendingPaneFocus = nil
     guard selectedDisplayedView === view,
@@ -712,6 +721,15 @@ final class BrowserController {
     focusRequest += 1
   }
 
+  func closePages() {
+    for page in pages.values { page.close() }
+    pages.removeAll()
+    #if DEBUG && SIGHT_CHROMIUM_STUDY
+    chromiumPrivateContext = nil
+    chromiumRegularContext = nil
+    #endif
+  }
+
   func closeSelected() {
     guard let id = session.selectedID else { return }
     closeTab(id)
@@ -724,10 +742,13 @@ final class BrowserController {
     discardDocument(id)
     session.close(id)
     releasedPages[id] = nil
-    pages[id] = nil
+    pages.removeValue(forKey: id)?.close()
     pageState[id] = nil
     if tab.isPrivate, !session.spaces.contains(where: { $0.tabs.contains(where: \.isPrivate) }) {
       privateDataStore = nil
+      #if DEBUG && SIGHT_CHROMIUM_STUDY
+      chromiumPrivateContext = nil
+      #endif
       trackerPreferences.clearPrivate()
       paletteShortcuts.clearPrivate()
       downloads.clear(privateOnly: true)
@@ -873,7 +894,7 @@ final class BrowserController {
       return false
     }
     clearDocuments()
-    pages.removeAll()
+    closePages()
     releasedPages.removeAll()
     pageState.removeAll()
     privateDataStore = nil
@@ -964,12 +985,12 @@ final class BrowserController {
         session.leaveLocalDocument(id)
         extensions?.syncTabs()
       }
-      if pages[id]?.isExtensionPage == true {
+      if page(for: id)?.isExtensionPage == true {
         pages[id] = nil
         pageState[id] = nil
       }
       addressSubmission += 1
-      realize(id).open(url)
+      navigationPage(for: id).open(url, restoring: false)
       return true
     case .blocked:
       if let id = session.selectedID {
@@ -979,19 +1000,19 @@ final class BrowserController {
     }
   }
 
-  func goBack() { selectedPage?.goBack() }
-  func goForward() { selectedPage?.goForward() }
+  func goBack() { selectedNavigationPage?.goBack() }
+  func goForward() { selectedNavigationPage?.goForward() }
 
   func reload() {
     guard let id = session.selectedID else { return }
-    if selectedPage?.reload() == true { return }
+    if selectedNavigationPage?.reload() == true { return }
     if let url = session.tabs.first(where: { $0.id == id })?.url {
       openStoredPage(url, for: id, restoring: false)
     }
   }
 
   func stop() {
-    selectedPage?.stop()
+    selectedNavigationPage?.stop()
     if let id = session.selectedID { pageState[id, default: PageState()].isLoading = false }
   }
 
@@ -1006,7 +1027,7 @@ final class BrowserController {
       let store = regularDataStore
       return session.spaces.flatMap { space in
         space.tabs.compactMap { tab -> PageDriver? in
-          guard !tab.isPrivate, let page = self.pages[tab.id],
+          guard !tab.isPrivate, let page = self.page(for: tab.id),
             page.webView.configuration.websiteDataStore === store else { return nil }
           return page
         }
@@ -1101,7 +1122,7 @@ final class BrowserController {
     guard ready, !isPrivateSelection else { return }
     libraryPanel = nil
     let tab = session.open()
-    realize(tab).open(entry.url)
+    navigationPage(for: tab).open(entry.url, restoring: false)
     revealSelection()
     save()
   }
@@ -1121,11 +1142,11 @@ final class BrowserController {
   func requestFind() {
     pendingPaneFocus = nil
     dismissPalette()
-    if selectedDisplayedView != nil { findRequest += 1 }
+    if canFindAndZoom { findRequest += 1 }
   }
 
   func find(_ text: String, backwards: Bool) async -> Bool {
-    guard !text.isEmpty, let view = selectedDisplayedView else { return false }
+    guard !text.isEmpty, let view = selectedDisplayedView as? WKWebView else { return false }
     let configuration = WKFindConfiguration()
     configuration.backwards = backwards
     configuration.wraps = true
@@ -1138,11 +1159,11 @@ final class BrowserController {
   }
 
   func zoom(by change: Double) {
-    guard let view = selectedDisplayedView else { return }
+    guard let view = selectedDisplayedView as? WKWebView else { return }
     view.pageZoom = min(3, max(0.5, view.pageZoom + change))
   }
 
-  func resetZoom() { selectedDisplayedView?.pageZoom = 1 }
+  func resetZoom() { (selectedDisplayedView as? WKWebView)?.pageZoom = 1 }
 
   func revokePagePermissions() {
     selectedPage?.revokeMediaPermissions()
@@ -1181,7 +1202,7 @@ final class BrowserController {
     }
     addressText = (pageState[tab.id]?.committedURL ?? tab.url)?.absoluteString ?? ""
     if let destination {
-      realize(tab.id).open(destination)
+      navigationPage(for: tab.id).open(destination, restoring: false)
     } else {
       restoreVisibleTabIfNeeded(tab)
     }
@@ -1201,10 +1222,10 @@ final class BrowserController {
   private func openStoredPage(_ url: URL, for id: UUID, restoring: Bool) {
     if AddressIntent.allowsNavigation(to: url) {
       let released = releasedPages.removeValue(forKey: id)
-      let page = realize(id)
-      if let released, released.url == url {
-        page.webView.pageZoom = released.zoom
-        page.wake(state: released.state, url: url, scrollPosition: released.scroll)
+      let page = navigationPage(for: id)
+      if let released, released.url == url, let webKit = page as? PageDriver {
+        webKit.webView.pageZoom = released.zoom
+        webKit.wake(state: released.state, url: url, scrollPosition: released.scroll)
       } else {
         page.open(url, restoring: restoring)
       }
@@ -1219,6 +1240,34 @@ final class BrowserController {
     }
   }
 
+  private func navigationPage(for id: UUID) -> any NavigationPage {
+    if let existing = pages[id] { return existing }
+    #if DEBUG && SIGHT_CHROMIUM_STUDY
+    let instance = UUID()
+    let page = ChromiumPage(instanceID: instance, context: chromiumContext(for: id)) { [weak self] change in
+      guard let self, self.pages[id]?.instanceID == instance else { return }
+      self.receive(change, for: id)
+    }
+    pages[id] = page
+    return page
+    #else
+    return realize(id)
+    #endif
+  }
+
+  #if DEBUG && SIGHT_CHROMIUM_STUDY
+  private func chromiumContext(for id: UUID) -> SightCEFContext {
+    if session.tab(id)?.isPrivate == true {
+      let context = chromiumPrivateContext ?? SightCEFContext(profile: nil)
+      chromiumPrivateContext = context
+      return context
+    }
+    let context = chromiumRegularContext ?? SightCEFContext(profile: profile.id?.uuidString ?? "Default")
+    chromiumRegularContext = context
+    return context
+  }
+  #endif
+
   private func isExtensionPageAvailable(_ url: URL) -> Bool {
     extensions?.pageContext(for: url) != nil
   }
@@ -1226,9 +1275,9 @@ final class BrowserController {
   func refreshExtensionPages() {
     let visibleIDs = session.activeSplit?.tabs ?? [session.selectedID].compactMap { $0 }
     let visiblePageWasUnavailable = visibleIDs.contains {
-      pageState[$0]?.extensionPageUnavailable == true || pages[$0]?.isUnavailableExtensionPage == true
+      pageState[$0]?.extensionPageUnavailable == true || page(for: $0)?.isUnavailableExtensionPage == true
     }
-    for id in pages.keys.filter({ pages[$0]?.isUnavailableExtensionPage == true }) {
+    for id in pages.keys.filter({ page(for: $0)?.isUnavailableExtensionPage == true }) {
       pages[id] = nil
       pageState[id] = nil
     }
@@ -1246,7 +1295,7 @@ final class BrowserController {
     _ id: UUID, extensionContext: WKWebExtensionContext? = nil,
     extensionConfiguration: WKWebViewConfiguration? = nil
   ) -> PageDriver {
-    if let existing = pages[id] { return existing }
+    if let existing = page(for: id) { return existing }
     releasedPages[id] = nil
     let interval = Self.signposter.beginInterval("RealizePage")
     defer { Self.signposter.endInterval("RealizePage", interval) }
@@ -1293,7 +1342,7 @@ final class BrowserController {
 
   func extensionPage(_ id: UUID) -> WKWebView? {
     guard session.tab(id)?.isPrivate == false else { return nil }
-    return pages[id]?.webView
+    return page(for: id)?.webView
   }
 
   func openExtensionTab(
@@ -1313,13 +1362,13 @@ final class BrowserController {
     return id
   }
 
-  private func receive(_ change: PageDriver.Change, for id: UUID) {
+  private func receive(_ change: NavigationChange, for id: UUID) {
     guard ready, pages[id] != nil, let tab = session.tab(id) else { return }
     switch change {
     case .started, .committed, .sameDocument, .failed, .terminated:
       stopFloatingVideo(for: id)
       if id == session.selectedID { floatingVideoMessage = nil }
-      pages[id]?.invalidatePaletteText()
+      page(for: id)?.invalidatePaletteText()
       if id == session.selectedID { dismissPalette() }
     default: break
     }
@@ -1372,7 +1421,7 @@ final class BrowserController {
     switch change {
     case .finished(let url, _), .sameDocument(let url, _):
       if !tab.isPrivate, state.error == nil, WebOrigin(url) != nil {
-        pages[id]?.capturePaletteText(for: url) { [weak self] in self?.refreshPalette() }
+        page(for: id)?.capturePaletteText(for: url) { [weak self] in self?.refreshPalette() }
       }
     default: break
     }
@@ -1506,12 +1555,12 @@ extension BrowserController {
   func endFloatingVideo(returnToSource: Bool = false) {
     if let pending = preparingVideoIn {
       videoRequestValid = false
-      pages[pending]?.onFloatingVideoEnded = nil
-      pages[pending]?.endFloatingVideo()
+      page(for: pending)?.onFloatingVideoEnded = nil
+      page(for: pending)?.endFloatingVideo()
     }
     guard let id = floatingVideoTabID else { return }
-    pages[id]?.onFloatingVideoEnded = nil
-    pages[id]?.endFloatingVideo()
+    page(for: id)?.onFloatingVideoEnded = nil
+    page(for: id)?.endFloatingVideo()
     videoPanel?.dismiss()
     videoPanel = nil
     floatingVideoTabID = nil
@@ -1546,11 +1595,12 @@ extension BrowserController {
     return session.spaces.flatMap { space in
       space.tabs.compactMap { tab in
         guard tab.isPrivate == panel.isPrivate else { return nil }
-        let page = pages[tab.id]
+        let page = page(for: tab.id)
         let document = page.map { MemoryCleanup.Document(instance: $0.instanceID, generation: $0.documentGeneration) }
         let status: MemoryCleanup.Status
         if tab.id == selectedID { status = .protected("Current tab") }
         else if let page { status = releaseBlocker(for: tab.id, page: page).map { .protected($0) } ?? .available }
+        else if pages[tab.id] != nil { status = .protected("Engine manages this tab") }
         else { status = .dormant }
         return MemoryCleanup.Row(id: tab.id, title: tab.title ?? tab.url?.host ?? "New Tab",
                                  space: space.name, document: document, status: status)
@@ -1575,7 +1625,7 @@ extension BrowserController {
         && pages[row.id] === page && row.document?.instance == page.instanceID
         && row.document?.generation == page.documentGeneration
     }
-    guard let page = pages[row.id], current(page) else { return .protected("Tab changed") }
+    guard let page = page(for: row.id), current(page) else { return .protected("Tab changed") }
     if let reason = releaseBlocker(for: row.id, page: page) { return .protected(reason) }
     if let reason = await page.releaseBlocker() { return .protected(reason) }
     guard current(page) else { return .protected("Page changed") }
