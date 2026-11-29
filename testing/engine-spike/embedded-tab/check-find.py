@@ -51,6 +51,7 @@ function report(event) {{
 }}
 addEventListener('scroll', () => report('scroll'));
 addEventListener('load', () => report('load'));
+addEventListener('keydown', e => {{ if (e.key === 'z') report('page-key'); }});
 </script>'''.encode())
 
             def do_POST(self):
@@ -142,6 +143,25 @@ def verify(app, controls, profile, fixture, server):
             back = visible_match(3)
             observed, offsets = zip(first, second, third, wrap, back)
             print(f'Native ordinals (1, 2, 3, 1, 3), visible matches {observed}, scrollY {offsets}', flush=True)
+
+            command('find-submit-backwards')
+            result('2 of 3')
+            command('find-submit')
+            result('3 of 3')
+            command('find-submit')
+            result('1 of 3')
+            command('find-submit-backwards')
+            result('3 of 3')
+            for dismiss in [('find-escape',), ('press', 'close-find')]:
+                start = len(fixture.events)
+                command(*dismiss)
+                until(lambda: not present('find-in-page'), 'Find dismissed')
+                command('page-key')
+                until(lambda: any(x['page'] == 'first' and x['event'] == 'page-key'
+                                  for x in fixture.events[start:]), 'typing returned to the page')
+                open_find()
+                search('cOpPeR', '1 of 3')
+            print('PASS Shift+Return and page focus after Escape and Close', flush=True)
 
             command('press', 'find-match-case')
             result('No matches')

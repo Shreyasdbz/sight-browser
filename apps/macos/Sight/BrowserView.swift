@@ -166,6 +166,12 @@ struct BrowserView: View {
     .background {
       WindowKeyMonitor(onControlRelease: { browser.finishRecentTabSwitch() }) { event, window in
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if showFind, findFocused, flags == .shift, event.keyCode == 36 || event.keyCode == 76,
+          let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, !editor.hasMarkedText()
+        {
+          searchPage(backwards: true)
+          return true
+        }
         if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
           return browser.stepRecentTab(backwards: flags.contains(.shift))
         }
@@ -561,6 +567,7 @@ struct BrowserView: View {
       TextField("Find in Page", text: $findText)
         .focused($findFocused)
         .accessibilityIdentifier("find-in-page")
+        .accessibilityHint("Return finds the next match. Shift-Return finds the previous match.")
         .onSubmit { searchPage(backwards: false) }
         .onChange(of: findText) {
           resetFindSearch()
@@ -584,11 +591,11 @@ struct BrowserView: View {
         searchPage(backwards: false)
       }
       .keyboardShortcut("g", modifiers: .command)
-      control("Close Find", image: "xmark", id: "close-find", action: closeFind)
+      control("Close Find", image: "xmark", id: "close-find", action: dismissFind)
       if let findFeedback { Text(findFeedback).accessibilityIdentifier("find-result") }
     }
     .padding(6)
-    .onExitCommand(perform: closeFind)
+    .onExitCommand(perform: dismissFind)
   }
 
   private func searchPage(backwards: Bool, afterEdit: Bool = false) {
@@ -618,6 +625,11 @@ struct BrowserView: View {
     findSteps.removeAll()
     browser.clearPageFind()
     findFeedback = nil
+  }
+
+  private func dismissFind() {
+    closeFind()
+    if let page = browser.selectedDisplayedView { page.window?.makeFirstResponder(page) }
   }
 
   private func closeFind() {
