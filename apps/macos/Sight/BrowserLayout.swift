@@ -24,12 +24,15 @@ extension BrowserLayout {
 @Observable
 final class BrowserAppearance {
   private let defaults: UserDefaults
+  var didChange: (() -> Void)?
   var settings: SharedWorkspaceIndex.Appearance {
     didSet {
+      guard oldValue != settings else { return }
       defaults.set(settings.layout.rawValue, forKey: "browser-layout")
       defaults.set(settings.showsBookmarks, forKey: "shows-bookmark-bar")
       defaults.set(settings.autoHidesRail, forKey: "auto-hide-tab-rail")
       defaults.set(settings.expandsBookmarks, forKey: "expand-rail-bookmarks")
+      didChange?()
     }
   }
 

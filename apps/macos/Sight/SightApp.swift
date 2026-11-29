@@ -118,7 +118,7 @@ private struct WorkspaceSettings: View {
       } header: {
         Text("Workspace folder")
       } footer: {
-        Text("Profiles, Spaces, pins, bookmarks and Reading List sync through this folder. Open tabs stay on this Mac.")
+        Text("Profiles, Spaces, pins, saved pages and browser appearance sync through this folder. Open tabs stay on this Mac.")
       }
     }
     .formStyle(.grouped)
@@ -244,6 +244,7 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
     browser.endFloatingVideo()
     Task {
       workspace.stop()
+      await workspace.flushLocalReceipt()
       await browser.flush()
       #if DEBUG && SIGHT_CHROMIUM_STUDY
       browser.closePages()

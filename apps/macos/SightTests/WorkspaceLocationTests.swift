@@ -182,7 +182,7 @@ final class WorkspaceLocationTests: XCTestCase {
     try await waitFor { resumed.status == "Saved to the workspace folder." }
     let files = try FileManager.default.contentsOfDirectory(
       at: switched, includingPropertiesForKeys: nil)
-    let file = try XCTUnwrap(files.first { $0.pathExtension == "json" })
+    let file = try XCTUnwrap(files.first { $0.lastPathComponent.hasPrefix("sight-profile-") })
     let journal = try ProfileJournal.decode(Data(contentsOf: file), for: nil)
     XCTAssertEqual(try journal.resolved().spaces.first?.name, "Different workspace")
     XCTAssertEqual(b.session.selectedSpace.name, "Before quit")
@@ -351,6 +351,121 @@ final class WorkspaceLocationTests: XCTestCase {
     XCTAssertTrue(retried)
     XCTAssertEqual(host.session.selectedSpace.name, "New active edit")
     await host.flush()
+  }
+
+  @MainActor
+  func testPortableAppearanceAndProfileOrderConvergeWithoutSwitchingProfiles() async throws {
+    let root = try directory()
+    let aDir = try directory()
+    let bDir = try directory()
+    let aDefaults = preferences()
+    let bDefaults = preferences()
+    let a = BrowserController(sessionDirectory: aDir, profileDefaults: aDefaults)
+    let b = BrowserController(sessionDirectory: bDir, profileDefaults: bDefaults)
+    await a.start()
+    await b.start()
+    await a.createProfile("Zoology")
+    await a.createProfile("Archaeology")
+    let order = a.profiles.map(\.id)
+    a.appearance.layout = .vertical
+    a.appearance.autoHidesRail = true
+    let first = WorkspaceSync(browser: a, locations: WorkspaceLocation(local: aDir, cloud: { nil }))
+    let second = WorkspaceSync(
+      browser: b, locations: WorkspaceLocation(local: bDir, cloud: { nil }))
+    first.start()
+    defer {
+      first.stop()
+      second.stop()
+    }
+    await first.select(root)
+    try await waitFor { first.status == "Saved to the workspace folder." }
+    second.start()
+    await second.select(root)
+    try await waitFor {
+      b.appearance.zenMode && b.profiles.map(\.id) == order
+        && second.status == "Saved to the workspace folder."
+    }
+    XCTAssertNil(b.profile.id)
+    let tab = b.session.selectedID
+    first.stop()
+    second.stop()
+    await first.flushLocalReceipt()
+    await second.flushLocalReceipt()
+    a.appearance.showsBookmarks = false
+    b.appearance.autoHidesRail = false
+    b.appearance.expandsBookmarks = false
+    // No provider event is needed to notice a settings change after reconnecting.
+    first.start()
+    second.start()
+    try await waitFor {
+      a.appearance.settings == b.appearance.settings && !b.appearance.showsBookmarks
+        && !a.appearance.autoHidesRail && !a.appearance.expandsBookmarks
+    }
+    b.appearance.layout = .horizontal
+    try await waitFor { a.appearance.layout == .horizontal }
+    XCTAssertEqual(b.session.selectedID, tab)
+    XCTAssertNil(b.profile.id)
+    XCTAssertEqual(a.profile.id, order.last!)
+    second.stop()
+    await second.flushLocalReceipt()
+    let restarted = BrowserController(sessionDirectory: bDir, profileDefaults: bDefaults)
+    XCTAssertEqual(restarted.appearance.settings, b.appearance.settings)
+    XCTAssertEqual(restarted.profiles.map(\.id), order)
+  }
+
+  func testIndexJoinAfterRelaunchAndCorruptProviderKeepTheUsersChoices() async throws {
+    let root = try directory()
+    let local = try directory()
+    let remote = try SharedProfileFolder(root: root, stateDirectory: directory())
+    let initial = try SharedWorkspaceIndex(profileOrder: [nil], appearance: .init())
+    let shared = try SharedWorkspaceIndex(profileOrder: [nil], appearance: .init(layout: .vertical))
+    _ = try await remote.prepareIndex(shared, joiningFrom: nil, online: true)
+    _ = try await WorkspaceLocation(local: local, cloud: { nil }).choose(root, index: initial)
+    let destination = try await WorkspaceLocation(local: local, cloud: { nil }).resolve()
+    let folder = try XCTUnwrap(destination).folder
+    let edited = try SharedWorkspaceIndex(
+      profileOrder: [nil], appearance: .init(showsBookmarks: false))
+    let offer = try await folder.prepareIndex(edited, joiningFrom: nil, online: true)
+    let received = try XCTUnwrap(offer)
+    XCTAssertEqual(received.appearance.layout, .vertical)
+    XCTAssertFalse(received.appearance.showsBookmarks)
+    try await folder.acknowledgeIndex(received)
+
+    let invalid = root.appendingPathComponent("sight-index-broken.json")
+    try Data("damaged".utf8).write(to: invalid)
+    let after = try SharedWorkspaceIndex(
+      profileOrder: [nil],
+      appearance: .init(layout: .vertical, showsBookmarks: false, autoHidesRail: true))
+    do {
+      _ = try await folder.prepareIndex(after, joiningFrom: nil, online: true)
+      XCTFail("A corrupt peer must stop index publication")
+    } catch SessionStoreError.corruptSnapshot {}
+    XCTAssertEqual(try Data(contentsOf: invalid), Data("damaged".utf8))
+    let offline = try await folder.prepareIndex(after, joiningFrom: nil, online: false)
+    XCTAssertEqual(offline, after)
+    try FileManager.default.removeItem(at: invalid)
+    _ = try await folder.prepareIndex(after, joiningFrom: nil, online: true)
+    let peer = try await remote.prepareIndex(shared, joiningFrom: nil, online: true)
+    XCTAssertEqual(peer, after)
+  }
+
+  @MainActor
+  func testOrderMigratesTheOldProfileListAndWaitsForVerifiedProfiles() throws {
+    let storage = preferences()
+    let directory = try directory()
+    let first = BrowserController.Profile(id: UUID(), name: "First")
+    let second = BrowserController.Profile(id: UUID(), name: "Second")
+    let missing = UUID()
+    storage.set(try JSONEncoder().encode([first, second]), forKey: "local-profiles")
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: storage)
+    XCTAssertEqual(browser.profiles.map(\.id), [nil, first.id, second.id])
+    let offered = try SharedWorkspaceIndex(
+      profileOrder: [second.id, missing, nil, first.id], appearance: .init())
+    let actual = try browser.applyWorkspaceIndex(offered)
+    XCTAssertEqual(actual.profileOrder, [second.id, nil, first.id])
+    XCTAssertNil(browser.profile.id)
+    let restored = BrowserController(sessionDirectory: directory, profileDefaults: storage)
+    XCTAssertEqual(try restored.workspaceIndex(), actual)
   }
 
 }

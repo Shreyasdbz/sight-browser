@@ -142,7 +142,11 @@ final class BrowserController {
       defaults.data(forKey: "local-profiles").flatMap {
         try? JSONDecoder().decode([Profile].self, from: $0)
       } ?? []
-    profiles = [Profile(id: nil, name: "Default")] + saved.filter { $0.id != nil }
+    let builtIn = Profile(id: nil, name: "Default")
+    var seen = Set<UUID?>()
+    var restored = saved.filter { seen.insert($0.id).inserted }.map { $0.id == nil ? builtIn : $0 }
+    if !seen.contains(nil) { restored.insert(builtIn, at: 0) }
+    profiles = restored
   }
 
   func page(for id: UUID) -> PageDriver? { pages[id] as? PageDriver }
@@ -457,9 +461,28 @@ final class BrowserController {
     } else {
       updated.append(Profile(id: id, name: name))
     }
-    let bytes = try JSONEncoder().encode(updated.filter { $0.id != nil })
+    try storeProfiles(updated)
+  }
+
+  private func storeProfiles(_ updated: [Profile]) throws {
+    let bytes = try JSONEncoder().encode(updated)
     profileDefaults.set(bytes, forKey: "local-profiles")
     profiles = updated
+  }
+
+  func workspaceIndex() throws -> SharedWorkspaceIndex {
+    try SharedWorkspaceIndex(profileOrder: profiles.map(\.id), appearance: appearance.settings)
+  }
+
+  /// A shared order can only organize profiles verified on this Mac. The selected
+  /// profile and local session keep their identities as the menu changes order.
+  func applyWorkspaceIndex(_ index: SharedWorkspaceIndex) throws -> SharedWorkspaceIndex {
+    let current = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0) })
+    let ordered = Set(index.profileOrder)
+    let updated = index.profileOrder.compactMap { current[$0] } + profiles.filter { !ordered.contains($0.id) }
+    if updated.map(\.id) != profiles.map(\.id) { try storeProfiles(updated) }
+    if appearance.settings != index.appearance { appearance.settings = index.appearance }
+    return try workspaceIndex()
   }
 
   func selectProfile(_ id: UUID?) async {
