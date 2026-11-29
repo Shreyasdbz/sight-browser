@@ -53,7 +53,7 @@ public struct SharedProfile: Equatable, Sendable {
   /// Writes a versioned, deterministic JSON document for a folder provider.
   public func encode() throws -> Data {
     try validate()
-    try SharedFolderFile.encode(
+    return try SharedFolderFile.encode(
       File(
         version: 1, id: id, name: name, spaces: spaces, bookmarks: bookmarks,
         readingList: readingList))
