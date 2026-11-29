@@ -22,6 +22,10 @@ public struct BrowserTab: Equatable, Identifiable, Sendable {
   public var canDuplicate: Bool {
     !isLocalDocument && url.map(AddressIntent.allowsNavigation(to:)) == true
   }
+  /// An ordinary web tab or blank tab may move between windows of the same regular profile.
+  public var canMoveToAnotherWindow: Bool {
+    isRestorable && pin == nil && (url.map(AddressIntent.allowsNavigation(to:)) ?? true)
+  }
   public internal(set) var pin: BrowserPin?
   /// True until this device first opens a pin received from another device.
   public internal(set) var isUnopenedPin = false
@@ -385,6 +389,34 @@ public struct BrowserSession: Equatable, Sendable {
     if spaces[destination].selectedID == nil, !tab.isUnopenedPin {
       spaces[destination].selectedID = id
     }
+  }
+
+  /// Transfers ownership without adding a recently closed tab. The new-window command may pass
+  /// the ID of its initial blank row; existing windows always retain their other tabs.
+  mutating func moveTab(
+    _ id: UUID, toWindow destination: inout BrowserSession, replacingBlank blank: UUID?
+  ) -> Bool {
+    guard let source = locate(id), source.space == active,
+      spaces[active].tabs[source.tab].canMoveToAnotherWindow,
+      destination.tab(id) == nil, !destination.closed.contains(where: { $0.tab.id == id })
+    else { return false }
+    if let blank {
+      guard let row = destination.locate(blank), row.space == destination.active,
+        destination.selectedID == blank, let tab = destination.tab(blank),
+        tab.canMoveToAnotherWindow,
+        tab.url == nil, destination.tabs.filter({ $0.pin == nil }).count == 1
+      else { return false }
+      _ = destination.removeTab(from: row)
+    }
+    let moved = removeTab(from: source)
+    if tabs.isEmpty { open() }
+    let target = destination.active
+    let index =
+      destination.tabs.firstIndex { $0.id == destination.selectedID }.map { $0 + 1 }
+      ?? destination.tabs.count
+    destination.spaces[target].tabs.insert(moved, at: index)
+    destination.spaces[target].selectedID = id
+    return true
   }
 
   /// Pins a public tab at its current web URL without changing its identity.

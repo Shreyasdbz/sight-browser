@@ -549,3 +549,175 @@ private struct InterruptedWrite: Error {}
   try await store.save(first)
   #expect(try await store.openPrimaryWindow() == .restored(first))
 }
+
+@Test(arguments: [
+  "pending-tab-move.json", "session.previous.json", "session.json",
+  "destination/session.previous.json", "destination/session.json",
+])
+func windowTabMoveSurvivesWriteFailureAtEveryPublication(failure: String) async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  let store = disk.store
+  var source = BrowserSession()
+  let ordinary = source.open(url: URL(string: "https://fixture.test/page"))
+  source.update(ordinary, url: source.tab(ordinary)?.url, title: "Transfer fixture")
+  let partner = source.open()
+  source.select(ordinary)
+  #expect(source.pairSelected(with: partner) == true)
+  source.open(isPrivate: true)
+  source.select(ordinary)
+  try await store.save(source)
+  let other = try await store.createWindow(from: source)
+  guard case .restored(let destination) = try await store.load(window: other) else {
+    throw SessionStoreError.corruptSnapshot
+  }
+  let originalSource = try await store.load()
+  let failedFile = disk.directory.appendingPathComponent(
+    failure.replacingOccurrences(of: "destination/", with: "Windows/\(other.uuidString)/"))
+  let failing = SessionStore(directory: disk.directory) { data, url in
+    if url == failedFile { throw CocoaError(.fileWriteOutOfSpace) }
+    try data.write(to: url, options: .atomic)
+  }
+  let marker = disk.directory.appendingPathComponent("pending-tab-move.json")
+  if failure == marker.lastPathComponent {
+    let expected = source
+    await #expect(throws: CocoaError.self) {
+      try await failing.moveTab(
+        ordinary, from: nil, session: expected, to: other, session: destination)
+    }
+    #expect(try await disk.store.load() == originalSource)
+    #expect(try await disk.store.load(window: other) == .restored(destination))
+    return
+  }
+  let result = try await failing.moveTab(
+    ordinary, from: nil, session: source, to: other,
+    session: destination, replacingBlank: destination.selectedID)
+  let moved = try #require(result)
+  #expect(moved.source.selectedID == partner)
+  #expect(moved.source.activeSplit == nil)
+  #expect(moved.source.tabs.contains(where: \.isPrivate) == true)
+  let originalTab = try #require(source.tab(ordinary))
+  #expect(moved.destination.tabs == [originalTab])
+  #expect(FileManager.default.fileExists(atPath: marker.path))
+  // Even before the disk can accept repairs, a reader sees exactly one owner.
+  guard case .restored(let first) = try await failing.load(),
+    case .restored(let second) = try await failing.load(window: other)
+  else { throw SessionStoreError.corruptSnapshot }
+  #expect(first.tab(ordinary) == nil && !first.tabs.contains(where: \.isPrivate))
+  #expect(second.selectedID == ordinary && second.tabs.count == 1)
+  var closed = first
+  #expect(closed.reopenLast() == nil)
+  let repaired = disk.store
+  #expect(try await repaired.load(window: other) == .restored(second))
+  #expect(!FileManager.default.fileExists(atPath: marker.path))
+  for (window, folder, expected) in [
+    (nil as UUID?, disk.directory, first),
+    (other, disk.directory.appendingPathComponent("Windows/\(other.uuidString)"), second),
+  ] {
+    try FileManager.default.removeItem(at: folder.appendingPathComponent("session.json"))
+    #expect(try await repaired.load(window: window) == .recovered(expected))
+  }
+}
+
+@Test func windowMoveRejectsStaleWindowsProtectedTabsAndInvalidJournals() async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  let store = disk.store
+  var source = BrowserSession()
+  let pin = source.open(url: URL(string: "https://pin.test/"))
+  source.pinTab(pin)
+  let secret = source.open(isPrivate: true)
+  let options = source.open(url: URL(string: "webkit-extension://fixture/options.html"))
+  let local = source.openLocalDocument(named: "fixture.md", isPrivate: false)
+  let ordinary = source.open()
+  try await store.save(source)
+  let id = try await store.createWindow(from: source)
+  guard case .restored(let destination) = try await store.load(window: id) else {
+    throw SessionStoreError.corruptSnapshot
+  }
+  for excluded in [pin, secret, options, local, UUID()] {
+    #expect(
+      try await store.moveTab(excluded, from: nil, session: source, to: id, session: destination)
+        == nil)
+  }
+  #expect(
+    try await store.moveTab(ordinary, from: nil, session: source, to: nil, session: source) == nil)
+  #expect(
+    try await store.moveTab(
+      ordinary, from: nil, session: source, to: id, session: destination, replacingBlank: pin)
+      == nil)
+  var changed = destination
+  changed.open()
+  try await store.save(changed, window: id)
+  #expect(
+    try await store.moveTab(ordinary, from: nil, session: source, to: id, session: destination)
+      == nil)
+  let back = try #require(
+    try await store.moveTab(ordinary, from: nil, session: source, to: id, session: changed))
+  #expect(back.destination.tabs.count == changed.tabs.count + 1)
+  let returned = try #require(
+    try await store.moveTab(
+      ordinary, from: id, session: back.destination, to: nil, session: back.source))
+  #expect(returned.destination.selectedID == ordinary)
+  #expect(returned.source.tab(ordinary) == nil)
+
+  let marker = disk.directory.appendingPathComponent("pending-tab-move.json")
+  let damaged = Data("incomplete".utf8)
+  try damaged.write(to: marker)
+  await #expect(throws: (any Error).self) { try await store.closeWindow(id) }
+  #expect(try Data(contentsOf: marker) == damaged)
+}
+
+@Test func windowMovePreservesDamagedParticipantsAndValidatesJournalOwnership() async throws {
+  let disk = try StoreFixture()
+  defer { disk.clean() }
+  let store = disk.store
+  var initial = BrowserSession()
+  let tab = initial.open()
+  let source = initial
+  let other = try await store.createWindow(from: source)
+  guard case .restored(let destination) = try await store.load(window: other) else {
+    throw SessionStoreError.corruptSnapshot
+  }
+  func move() async throws -> (source: BrowserSession, destination: BrowserSession)? {
+    try await store.moveTab(tab, from: nil, session: source, to: other, session: destination)
+  }
+  #expect(try await move() == nil)
+  let primary = disk.directory.appendingPathComponent("session.json")
+  let backup = disk.directory.appendingPathComponent("session.previous.json")
+  try await store.save(source)
+  try FileManager.default.copyItem(at: primary, to: backup)
+  let damaged = Data("incomplete".utf8)
+  try damaged.write(to: primary)
+  await #expect(throws: SessionStoreError.corruptSnapshot) { try await move() }
+  #expect(try Data(contentsOf: primary) == damaged)
+  let original = try Data(contentsOf: backup)
+  try original.write(to: primary)
+  // An interrupted copy leaves the committed journal available for a simulated restart.
+  let interrupted = SessionStore(directory: disk.directory) { data, url in
+    if url == primary { throw CocoaError(.fileWriteOutOfSpace) }
+    try data.write(to: url, options: .atomic)
+  }
+  let moved = try #require(
+    try await interrupted.moveTab(tab, from: nil, session: source, to: other, session: destination))
+  #expect(moved.source.tabs.count == 1)
+  #expect(moved.source.selectedID != tab && moved.source.tabs.first?.url == nil)
+  let marker = disk.directory.appendingPathComponent("pending-tab-move.json")
+  let committed = try Data(contentsOf: marker)
+  var journal = try #require(JSONSerialization.jsonObject(with: committed) as? [String: Any])
+  journal["version"] = 2
+  try JSONSerialization.data(withJSONObject: journal).write(to: marker)
+  await #expect(throws: SessionStoreError.unsupportedVersion(2)) { try await store.load() }
+  journal["version"] = 1
+  journal["tab"] = UUID().uuidString
+  let mismatched = try JSONSerialization.data(withJSONObject: journal)
+  try mismatched.write(to: marker)
+  await #expect(throws: SessionStoreError.corruptSnapshot) { try await store.load(window: other) }
+  #expect(try Data(contentsOf: marker) == mismatched)
+  #expect(try Data(contentsOf: primary) == original)
+  try committed.write(to: marker)
+  try await store.closeWindow(other)
+  #expect(try await store.load() == .restored(moved.source))
+  await #expect(throws: SessionStoreError.unknownWindow) { try await store.load(window: other) }
+  #expect(!FileManager.default.fileExists(atPath: marker.path))
+}
