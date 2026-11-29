@@ -92,11 +92,14 @@ public struct SharedProfile: Equatable, Sendable {
     else { throw SessionStoreError.corruptSnapshot }
 
     var pinIDs: Set<UUID> = []
+    var groupIDs: Set<UUID> = []
     for space in spaces {
       guard BrowserSession.cleanName(space.name) == space.name else {
         throw SessionStoreError.corruptSnapshot
       }
       let groups = try PinnedGroup.validate(space.groups)
+      guard groupIDs.isDisjoint(with: groups) else { throw SessionStoreError.corruptSnapshot }
+      groupIDs.formUnion(groups)
       for pin in space.pins {
         guard pinIDs.insert(pin.id).inserted, AddressIntent.allowsNavigation(to: pin.home),
           pin.groupID.map(groups.contains) ?? true

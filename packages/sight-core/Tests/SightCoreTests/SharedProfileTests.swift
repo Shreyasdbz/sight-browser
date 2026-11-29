@@ -8,8 +8,10 @@ import Testing
   let home = URL(string: "https://home.example/")!
   let live = URL(string: "https://live-pin.example/")!
   var first = BrowserSession()
-  let work = try #require(first.createSpace("Work"))
-  let folder = try #require(first.createGroup("Documentation"))
+  let createdSpace = first.createSpace("Work")
+  let work = try #require(createdSpace)
+  let createdFolder = first.createGroup("Documentation")
+  let folder = try #require(createdFolder)
   let pin = first.open(url: home)
   first.update(pin, url: home, title: "Saved home")
   first.pinTab(pin)
@@ -63,7 +65,8 @@ import Testing
 
 @Test func sharedProfileValidatesUntrustedFolderRecords() throws {
   var session = BrowserSession()
-  let group = try #require(session.createGroup("Group"))
+  let createdFolder = session.createGroup("Group")
+  let group = try #require(createdFolder)
   let tab = session.open(url: URL(string: "https://pin.example/"))
   session.pinTab(tab)
   session.groupTab(tab, in: group)
