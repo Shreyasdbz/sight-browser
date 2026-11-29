@@ -113,6 +113,13 @@ final class PageExportTests: XCTestCase {
     let directory = try exportOutputDirectory()
     let destination = directory.appendingPathComponent("Notebook.webarchive")
     try Data("Original contents".utf8).write(to: destination)
+    // WebKit can publish the second pane’s title after navigation finishes. Compare
+    // export against settled metadata from both pages.
+    let titled = await waitUntil {
+      browser.session.tab(otherID)?.title == "Second Fixture"
+        && browser.library.history.first(where: { $0.url == other })?.title == "Second Fixture"
+    }
+    XCTAssertTrue(titled)
     let library = browser.library
     let workspace = try WorkspaceArchive.encode(browser.session)
     try await source.save(to: destination)

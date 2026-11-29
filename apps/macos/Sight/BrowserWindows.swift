@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 import Foundation
+import Observation
 import SightCore
 
 /// The device's open regular windows. Session contents and provider data have their own stores.
 @MainActor
+@Observable
 final class BrowserWindows {
   struct Record: Codable, Identifiable, Equatable {
     let id: UUID
@@ -27,6 +29,7 @@ final class BrowserWindows {
   private(set) var warning: String?
   // A native close still releases its pages if the roster volume becomes unwritable.
   private var closedThisRun: Set<UUID> = []
+  private var closingAfterMove: Set<UUID> = []
   private var controllers: [UUID: BrowserController] = [:]
   private var starts: [UUID: Task<Void, Never>] = [:]
   private var opens: [UUID: Task<UUID?, Never>] = [:]
@@ -57,15 +60,16 @@ final class BrowserWindows {
     }
   }
 
-  var first: UUID { records.first { !closedThisRun.contains($0.id) }!.id }
+  var first: UUID { records.first { !closedThisRun.contains($0.id) && !closingAfterMove.contains($0.id) }!.id }
 
   func controller(for id: UUID) -> BrowserController? {
-    guard !closedThisRun.contains(id), let record = records.first(where: { $0.id == id }) else { return nil }
+    guard !closedThisRun.contains(id), !closingAfterMove.contains(id), let record = records.first(where: { $0.id == id }) else { return nil }
     if let browser = controllers[id] { return browser }
     let profile = device.profiles.first { $0.id == record.profile }
       ?? BrowserController.Profile(id: record.profile, name: "Recovered Profile")
     let browser = BrowserController(deviceStorage: device, windowID: record.sessionID, profile: profile,
                                     enableExtensions: enableExtensions)
+    browser.windowRoster = self
     controllers[id] = browser
     browser.didRestoreProfile = { [weak self, weak browser] in
       guard let self, let browser, let index = records.firstIndex(where: { $0.id == id }),
@@ -122,35 +126,87 @@ final class BrowserWindows {
     return result
   }
 
+  struct TabDestination: Identifiable {
+    let id: UUID
+    let label: String
+  }
+
+  func destinations(from source: BrowserController) -> [TabDestination] {
+    guard !quitting, source.acceptsWindowTransfer else { return [] }
+    return records.enumerated().compactMap { index, record in
+      guard let target = controllers[record.id], target !== source, target.acceptsWindowTransfer,
+        target.profile.id == source.profile.id else { return nil }
+      let tab = target.session.selectedID.flatMap(target.session.tab)
+      let webTab = tab.flatMap { $0.isLocalDocument ? nil : $0 }
+      let name = webTab?.title ?? webTab?.url?.host ?? target.session.selectedSpace.name
+      return TabDestination(id: record.id, label: "Window \(index + 1) — \(name)")
+    }
+  }
+
+  /// A new window becomes visible only after its initial blank has been replaced.
+  func moveTab(_ tab: UUID, from source: BrowserController, to destination: UUID?) async -> UUID? {
+    guard !quitting, !lastWindowClosed, device.windows.contains(source), source.acceptsWindowTransfer,
+      source.session.tab(tab)?.canMoveToAnotherWindow == true
+    else { return nil }
+    if let destination {
+      guard let target = controllers[destination],
+        await source.moveTab(tab, toWindow: target) else { return nil }
+      return quitting || controllers[destination] !== target ? nil : destination
+    }
+    let profile = source.profile.id
+    let space = source.session.selectedSpaceID
+    guard let id = await open(from: source), let target = controller(for: id) else { return nil }
+    await start(id)
+    guard !quitting, source.profile.id == profile, source.session.selectedSpaceID == space,
+      let blank = target.session.selectedID, await source.moveTab(tab, toWindow: target, replacingBlank: blank)
+    else {
+      close(id)
+      return nil
+    }
+    return quitting || controllers[id] !== target ? nil : id
+  }
+
   /// Preserve the last window on ordinary close for the next launch. Quit preserves every window.
   func close(_ id: UUID) {
     guard !quitting, let browser = controllers.removeValue(forKey: id) else { return }
     browser.didRestoreProfile = nil
     device.windows.remove(browser)
     if device.lastKeyBrowser === browser { device.lastKeyBrowser = nil }
-    let hasSibling = records.contains { $0.id != id && !closedThisRun.contains($0.id) }
+    let hasSibling = records.contains { $0.id != id && !closedThisRun.contains($0.id) && !closingAfterMove.contains($0.id) }
+    let transfer = browser.transferring
     var deleteFiles = false
-    if hasSibling {
-      closedThisRun.insert(id)
-      do {
-        let removed = closedThisRun.subtracting([Self.original])
-        try commit(records.filter { !closedThisRun.contains($0.id) }, removing: pendingRemoval.union(removed))
-        closedThisRun.remove(id)
-        deleteFiles = true
-      } catch {
-        let message = "Sight could not save the closed window. It may reopen at the next launch."
-        warning = message
-        controllers.values.first?.reportWindowWarning(message)
-      }
-    } else {
+    if !hasSibling {
       lastWindowClosed = true
+    } else if transfer != nil {
+      // A move waiting for its turn will see the missing controller. If the store is
+      // already committing, keep the destination restorable until both owners are durable.
+      closingAfterMove.insert(id)
+    } else {
+      deleteFiles = retire(id)
     }
     let start = starts[id]
     cleanup[id] = Task {
+      _ = await transfer?.value
+      if closingAfterMove.remove(id) != nil { deleteFiles = retire(id) }
       await start?.value
       await browser.finishClosingWindow()
       if deleteFiles, let window = browser.windowID { await removeSavedWindow(window) }
       cleanup[id] = nil
+    }
+  }
+
+  private func retire(_ id: UUID) -> Bool {
+    closedThisRun.insert(id)
+    do {
+      let removed = closedThisRun.subtracting([Self.original])
+      try commit(records.filter { !closedThisRun.contains($0.id) }, removing: pendingRemoval.union(removed))
+      closedThisRun.remove(id)
+      return true
+    } catch {
+      let message = "Sight could not save the closed window. It may reopen at the next launch."
+      warning = message
+      controllers.values.first?.reportWindowWarning(message)
+      return false
     }
   }
 

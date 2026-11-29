@@ -26,6 +26,154 @@ private extension XCTestCase {
 
 final class BrowserControllerTests: XCTestCase {
   @MainActor
+  func testLiveTabMovesToExistingAndNewWindowsWithItsPageAndExtensionHandle() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let roster = BrowserWindows(device: DeviceProfileStorage(directory: directory), enableExtensions: true)
+    let firstID = roster.first
+    let first = try XCTUnwrap(roster.controller(for: firstID))
+    await roster.start(firstID)
+    let tab = try XCTUnwrap(first.session.selectedID)
+    let newID = await roster.open(from: first)
+    let secondID = try XCTUnwrap(newID)
+    let second = try XCTUnwrap(roster.controller(for: secondID))
+    await roster.start(secondID)
+    let priorTab = second.session.selectedID
+    func visit(_ name: String) async throws -> URL {
+      let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/" + name))
+      first.addressText = url.absoluteString
+      XCTAssertTrue(first.submitAddress())
+      let loaded = await waitUntil { first.status.committedURL == url && !first.status.isLoading }
+      XCTAssertTrue(loaded)
+      return url
+    }
+    let home = try await visit("index.html")
+    _ = try await visit("second.html")
+    let page = try XCTUnwrap(first.selectedPage)
+    _ = try await page.webView.evaluateJavaScript("""
+      const input = document.createElement('input'); input.id = 'draft';
+      document.body.append(input); input.value = 'unsaved fixture';
+      """)
+    let package = directory.appendingPathComponent("Extension", isDirectory: true)
+    try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+    try Data(#"{"manifest_version":3,"name":"Window fixture","version":"1"}"#.utf8)
+      .write(to: package.appendingPathComponent("manifest.json"))
+    let fixture = try await WKWebExtension(resourceBaseURL: package)
+    let context = WKWebExtensionContext(for: fixture)
+    let handle = try XCTUnwrap(first.extensions?.activeTab(for: context))
+    second.openPrivateTab()
+    XCTAssertTrue(roster.destinations(from: first).isEmpty)
+    let refused = await roster.moveTab(tab, from: first, to: secondID)
+    XCTAssertNil(refused)
+    second.closeSelected()
+    XCTAssertEqual(roster.destinations(from: first).map(\.id), [secondID])
+    let moved = await roster.moveTab(tab, from: first, to: secondID)
+    XCTAssertEqual(moved, secondID)
+    XCTAssertNil(first.page(for: tab))
+    XCTAssertTrue(second.selectedPage === page)
+    XCTAssertTrue(second.extensions?.activeTab(for: context) === handle)
+    XCTAssertTrue(handle.window?(for: context) === second.extensions)
+    XCTAssertEqual(second.session.tabs.map(\.id), [priorTab, tab])
+    let thirdID = await roster.moveTab(tab, from: second, to: nil)
+    let third = try XCTUnwrap(thirdID.flatMap(roster.controller(for:)))
+    XCTAssertTrue(third.selectedPage === page)
+    XCTAssertTrue(handle.window?(for: context) === third.extensions)
+    XCTAssertEqual(third.session.tabs.map(\.id), [tab])
+    XCTAssertEqual(second.session.selectedID, priorTab)
+    let draft = try await page.webView.evaluateJavaScript("document.getElementById('draft').value")
+    XCTAssertEqual(draft as? String, "unsaved fixture")
+    roster.close(secondID)
+    XCTAssertFalse(roster.destinations(from: third).map(\.id).contains(secondID))
+    let closed = await roster.moveTab(tab, from: third, to: secondID)
+    XCTAssertNil(closed)
+    third.goBack()
+    let back = await waitUntil { third.status.committedURL == home && !third.status.isLoading }
+    XCTAssertTrue(back)
+    _ = try await page.webView.evaluateJavaScript("""
+      const file = document.createElement('a'); file.href = 'data:text/plain,fixture';
+      file.download = 'moved.txt'; document.body.append(file); file.click();
+      """)
+    let requested = await waitUntil { third.downloads.items.first?.state == .cancelled }
+    XCTAssertTrue(requested, "The unmounted test window cancels its destination picker")
+    XCTAssertEqual(third.downloads.items.first?.name, "moved.txt")
+    XCTAssertTrue(first.downloads.items.isEmpty)
+    let target = home.deletingLastPathComponent().appendingPathComponent("second.html")
+    let panel = NSPanel(contentRect: NSRect(origin: .zero, size: BrowserWindowSize.standard),
+                        styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    panel.contentView = page.webView
+    panel.makeKeyAndOrderFront(nil)
+    defer { panel.orderOut(nil); panel.contentView = nil; panel.close() }
+    let mounted = await waitUntil { panel.isKeyWindow && page.webView.window === panel }
+    XCTAssertTrue(mounted)
+    let center = try await page.webView.evaluateJavaScript("""
+      const r = document.querySelector('a').getBoundingClientRect();
+      [r.x + r.width / 2, r.y + r.height / 2]
+      """)
+    let point = try XCTUnwrap(center as? [Double])
+    guard point.count == 2 else { return XCTFail("Missing fixture link") }
+    let y = page.webView.isFlipped ? point[1] : page.webView.bounds.height - point[1]
+    let location = page.webView.convert(NSPoint(x: point[0], y: y), to: nil)
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      let event = try XCTUnwrap(NSEvent.mouseEvent(
+        with: type, location: location, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+        pressure: type == .leftMouseDown ? 1 : 0))
+      NSApp.postEvent(event, atStart: false)
+    }
+    let openedBackground = await waitUntil { third.session.tabs.contains { $0.url == target } }
+    XCTAssertTrue(openedBackground)
+    XCTAssertEqual(third.session.selectedID, tab)
+    XCTAssertFalse(first.session.tabs.contains { $0.url == target })
+    await roster.prepareToQuit()
+    let relaunched = BrowserWindows(device: DeviceProfileStorage(directory: directory), enableExtensions: false)
+    let restored = try XCTUnwrap(thirdID.flatMap(relaunched.controller(for:)))
+    await relaunched.start(try XCTUnwrap(thirdID))
+    XCTAssertEqual(restored.session.selectedID, tab)
+    XCTAssertEqual(restored.session.tab(tab)?.url, home)
+    await relaunched.prepareToQuit()
+  }
+
+  @MainActor
+  func testClosingTargetWhileMoveWaitsKeepsPageAndRendererUpdatesInSource() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let roster = BrowserWindows(device: DeviceProfileStorage(directory: directory), enableExtensions: false)
+    let source = try XCTUnwrap(roster.controller(for: roster.first))
+    await roster.start(roster.first)
+    let tab = try XCTUnwrap(source.session.selectedID)
+    let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    source.addressText = url.absoluteString
+    XCTAssertTrue(source.submitAddress())
+    let loaded = await waitUntil { source.status.committedURL == url && !source.status.isLoading }
+    XCTAssertTrue(loaded)
+    let page = try XCTUnwrap(source.selectedPage)
+    let opened = await roster.open(from: source)
+    let target = try XCTUnwrap(opened)
+    await roster.start(target)
+    await source.flush()
+    let gate = AsyncStream<Void>.makeStream()
+    source.profileSessions.pendingWrite = Task { for await _ in gate.stream {} }
+    let move = Task { await roster.moveTab(tab, from: source, to: target) }
+    let waiting = await waitUntil { !source.ready }
+    XCTAssertTrue(waiting)
+    page.windowOwner?.publish(.titleChanged(url, "Updated while saving"))
+    roster.close(target)
+    XCTAssertNil(roster.controller(for: target))
+    XCTAssertTrue(roster.records.contains { $0.id == target })
+    gate.continuation.finish()
+    let result = await move.value
+    XCTAssertNil(result)
+    XCTAssertTrue(source.selectedPage === page)
+    XCTAssertEqual(source.session.tab(tab)?.title, "Updated while saving")
+    await roster.prepareToQuit()
+    XCTAssertFalse(roster.records.contains { $0.id == target })
+    let restored = try await roster.device.stores(for: nil).session.load()
+    guard case .restored(let session) = restored else { return XCTFail("Expected regular session") }
+    XCTAssertEqual(session.tab(tab)?.title, "Updated while saving")
+  }
+
+  @MainActor
   func testWindowRosterRestoresEachProfileAndRetiresClosedWindowsAcrossProfiles() async throws {
     let directory = temporaryDirectory()
     let suite = directory.lastPathComponent

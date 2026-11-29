@@ -39,6 +39,7 @@ final class BrowserController {
   var sessionDirectory: URL { deviceStorage.directory }
   let deviceStorage: DeviceProfileStorage
   let windowID: UUID?
+  weak var windowRoster: BrowserWindows?
   var didRestoreProfile: (() -> Void)?
   private var switchingProfile: Task<Void, Never>?
   var workspaceDidChange: ((_ checkOtherProfiles: Bool) -> Void)?
@@ -109,6 +110,8 @@ final class BrowserController {
   }
   private var pendingDataRemoval: Task<Void, Never>?
   var savingBookmarkImport: Bool { profileLibrary.importing }
+  @ObservationIgnored private var transferEvents: [(PageOwner, NavigationChange)]?
+  @ObservationIgnored private(set) var transferring: Task<Bool, Never>?
   private var pages: [UUID: any NavigationPage] = [:]
   #if DEBUG && SIGHT_CHROMIUM_STUDY
   private var chromiumRegularContext: SightCEFContext?
@@ -567,6 +570,7 @@ final class BrowserController {
   func start() async { await start(enteringProfile: false) }
 
   private func start(enteringProfile: Bool) async {
+    if let transferring { _ = await transferring.value; return }
     guard !ready else { return }
     _ = await deviceStorage.inactiveWrite?.result
     let interval = Self.signposter.beginInterval("RestoreWindow")
@@ -687,6 +691,7 @@ final class BrowserController {
     documentReads[id] = read
     Task { [weak self] in
       let result = await read.result
+      _ = await self?.transferring?.value
       guard let self, documentReads[id] == read, session.tab(id)?.isLocalDocument == true else { return }
       documentReads[id] = nil
       switch result {
@@ -1114,24 +1119,112 @@ final class BrowserController {
   }
 
   func renameSpace(_ id: UUID, to name: String) {
+    guard ready else { return }
     session.renameSpace(id, to: name)
     save()
   }
 
   func moveSpace(_ id: UUID, by offset: Int) {
-    guard let index = session.spaces.firstIndex(where: { $0.id == id }) else { return }
+    guard ready, let index = session.spaces.firstIndex(where: { $0.id == id }) else { return }
     session.moveSpace(id, to: index + offset)
     save()
   }
 
   func moveTab(_ id: UUID, toSpace spaceID: UUID) {
+    guard ready else { return }
     session.moveTab(id, toSpace: spaceID)
     revealSelection()
     save()
   }
 
+  var acceptsWindowTransfer: Bool {
+    ready && allowsWrites && !isPrivateSelection
+  }
+
+  /// Both windows share one profile save queue. Enqueue the transfer before yielding so a
+  /// subsequent catalog write or quit cannot pass the two-window commit.
+  func moveTab(_ id: UUID, toWindow target: BrowserController, replacingBlank blank: UUID? = nil) async -> Bool {
+    guard self !== target, profile.id == target.profile.id, profileSessions === target.profileSessions, store === target.store,
+      acceptsWindowTransfer, target.acceptsWindowTransfer, session.tab(id)?.canMoveToAnotherWindow == true,
+      deviceStorage.windows.contains(self), deviceStorage.windows.contains(target)
+    else { return false }
+    let previous = pendingWrite
+    let catalog = profileSessions.catalog
+    for window in [self, target] {
+      window.ready = false
+      window.transferEvents = []
+    }
+    let move = Task {
+      await previous?.value
+      let moved = await commitTabMove(id, to: target, replacingBlank: blank)
+      let events = (transferEvents ?? []) + (target.transferEvents ?? [])
+      for window in [self, target] {
+        window.transferEvents = nil
+        window.transferring = nil
+        if let latest = profileSessions.catalog, latest != catalog {
+          var updated = window.session
+          latest.apply(to: &updated)
+          window.adoptWorkspace(updated)
+          window.enqueueSessionWrite()
+        }
+        window.finishWorkspaceTransition()
+      }
+      for (owner, change) in events { owner.publish(change) }
+      return moved
+    }
+    transferring = move
+    target.transferring = move
+    pendingWrite = Task { _ = await move.value }
+    return await move.value
+  }
+
+  private func commitTabMove(_ id: UUID, to target: BrowserController, replacingBlank blank: UUID?) async -> Bool {
+    guard deviceStorage.windows.contains(self), deviceStorage.windows.contains(target) else { return false }
+    let updated: (source: BrowserSession, destination: BrowserSession)
+    do {
+      guard let move = try await store.moveTab(
+        id, from: windowID, session: session, to: target.windowID, session: target.session, replacingBlank: blank
+      ) else { return false }
+      updated = move
+    } catch {
+      return false
+    }
+    let wasSelected = session.selectedID == id
+    stopFloatingVideo(for: id)
+    if wasSelected { clearPageFind() }
+    target.clearPageFind()
+    let oldIndex = extensions?.indexOfTab(id)
+    session = updated.source
+    target.session = updated.destination
+    if let blank {
+      target.pages.removeValue(forKey: blank)?.close()
+      target.pageState[blank] = nil
+      target.recentTabIDs.removeAll { $0 == blank }
+    }
+    let page = pages.removeValue(forKey: id)
+    page?.windowOwner?.browser = target
+    target.pages[id] = page
+    target.pageState[id] = pageState.removeValue(forKey: id)
+    target.releasedPages[id] = releasedPages.removeValue(forKey: id)
+    recentTabIDs.removeAll { $0 == id }
+    if let oldIndex, let manager = target.extensions {
+      extensions?.moveTab(id, from: oldIndex, to: manager)
+    }
+    if wasSelected {
+      revealSelection()
+    } else {
+      cancelRecentTabSwitch()
+      extensions?.syncTabs()
+      refreshPalette()
+    }
+    target.addressIsFocused = false
+    target.revealSelection()
+    target.pendingPaneFocus = target.selectedDisplayedView
+    return true
+  }
+
   func togglePin(_ id: UUID) {
-    guard let tab = session.tab(id) else { return }
+    guard ready, let tab = session.tab(id) else { return }
     if tab.pin == nil { session.pinTab(id) } else { session.unpinTab(id) }
     save()
   }
@@ -1153,25 +1246,30 @@ final class BrowserController {
   }
 
   func createGroup(_ name: String, parentID: UUID?) {
+    guard ready else { return }
     if session.createGroup(name, parentID: parentID) != nil { save() }
   }
 
   func renameGroup(_ id: UUID, to name: String) {
+    guard ready else { return }
     session.renameGroup(id, to: name)
     save()
   }
 
   func moveGroup(_ id: UUID, by offset: Int) {
+    guard ready else { return }
     session.moveGroup(id, by: offset)
     save()
   }
 
   func reparentGroup(_ id: UUID, under parentID: UUID?) {
+    guard ready else { return }
     session.reparentGroup(id, under: parentID)
     save()
   }
 
   func groupTab(_ id: UUID, in groupID: UUID?) {
+    guard ready else { return }
     session.groupTab(id, in: groupID)
     save()
   }
@@ -1607,24 +1705,55 @@ final class BrowserController {
     if !tab.isPrivate { save() }
   }
 
+  /// Delegate callbacks follow the live renderer between windows. A reused tab ID cannot
+  /// receive a callback from an older renderer.
+  @MainActor
+  final class PageOwner {
+    weak var browser: BrowserController?
+    let id: UUID
+    let instance = UUID()
+
+    init(_ browser: BrowserController, id: UUID) {
+      self.browser = browser
+      self.id = id
+    }
+
+    var current: BrowserController? {
+      guard let browser, browser.pages[id]?.instanceID == instance else { return nil }
+      return browser
+    }
+
+    func isSelected() -> Bool {
+      guard let browser = current else { return false }
+      return browser.ready && browser.session.selectedID == id
+    }
+
+    func publish(_ change: NavigationChange) {
+      guard let browser = current else { return }
+      if browser.transferEvents != nil {
+        browser.transferEvents?.append((self, change))
+      } else {
+        browser.receive(change, for: id)
+      }
+    }
+
+    func openLink(_ url: URL, foreground: Bool) {
+      current?.openLinkTab(url, foreground: foreground, source: id, instance: instance)
+    }
+  }
+
   private func navigationPage(for id: UUID) -> any NavigationPage {
     if let existing = pages[id] { return existing }
     #if DEBUG && SIGHT_CHROMIUM_STUDY
-    let instance = UUID()
-    let stillSelected = { [weak self] in
-      self?.ready == true && self?.session.selectedID == id && self?.pages[id]?.instanceID == instance
-    }
-    let page = ChromiumPage(instanceID: instance, context: chromiumContext(for: id), onLinkTab: { [weak self] url, foreground in
-      self?.openLinkTab(url, foreground: foreground, source: id, instance: instance)
-    }, onDownload: { [weak self] download, name in
-      guard let self, stillSelected(), let window = pages[id]?.contentView.window,
-        let tab = session.tab(id) else { download.cancel(); return }
-      downloads.accept(download, suggestedName: name, in: window, isPrivate: tab.isPrivate,
-                       tabID: id, stillSelected: stillSelected)
-    }) { [weak self] change in
-      guard let self, self.pages[id]?.instanceID == instance else { return }
-      self.receive(change, for: id)
-    }
+    let owner = PageOwner(self, id: id)
+    let page = ChromiumPage(instanceID: owner.instance, context: chromiumContext(for: id),
+                            onLinkTab: owner.openLink, onDownload: { download, name in
+      guard owner.isSelected(), let browser = owner.current, let window = browser.pages[id]?.contentView.window,
+        let tab = browser.session.tab(id) else { download.cancel(); return }
+      browser.downloads.accept(download, suggestedName: name, in: window, isPrivate: tab.isPrivate,
+                               tabID: id, stillSelected: owner.isSelected)
+    }, publish: owner.publish)
+    page.windowOwner = owner
     pages[id] = page
     return page
     #else
@@ -1668,7 +1797,9 @@ final class BrowserController {
     if ready, visiblePageWasUnavailable { revealSelection() }
   }
 
-  func discardUninstalledExtensionPages(host: String) {
+  func discardUninstalledExtensionPages(host: String, managedBy manager: ExtensionManager) async {
+    while let transferring { _ = await transferring.value }
+    guard extensions === manager else { return }
     session.discardUninstalledExtensionPages(host: host)
     refreshExtensionPages()
     save(uninstallingExtensionHost: host)
@@ -1691,36 +1822,27 @@ final class BrowserController {
     } else {
       dataStore = regularDataStore
     }
-    let instance = UUID()
+    let owner = PageOwner(self, id: id)
     let page = PageDriver(
-      dataStore: dataStore, instanceID: instance,
+      dataStore: dataStore, instanceID: owner.instance,
       extensionController: isPrivate ? nil : (extensions?.controller ?? regularExtensionController),
       extensionContext: extensionContext, extensionConfiguration: extensionConfiguration,
       trackerRules: trackerRuleList(isPrivate: isPrivate),
-      awaitTrackerRules: { [weak self] in
-        if !isPrivate { await self?.sitePreferences.waitForRules() }
+      awaitTrackerRules: {
+        if !isPrivate { await owner.current?.sitePreferences.waitForRules() }
       },
-      isSelected: { [weak self] in
-        self?.ready == true && self?.session.selectedID == id
-          && self?.pages[id]?.instanceID == instance
-      },
-      onLinkTab: { [weak self] url, foreground in
-        self?.openLinkTab(url, foreground: foreground, source: id, instance: instance)
-      },
-      onDownload: { [weak self] download, window in
-        guard let self, self.pages[id]?.instanceID == instance,
-          let tab = self.session.tab(id)
-        else {
+      isSelected: owner.isSelected,
+      onLinkTab: owner.openLink,
+      onDownload: { download, window in
+        guard let browser = owner.current, let tab = browser.session.tab(id) else {
           download.cancel(nil)
           return
         }
-        self.downloads.accept(download, in: window, isPrivate: tab.isPrivate, tabID: id)
+        browser.downloads.accept(download, in: window, isPrivate: tab.isPrivate, tabID: id)
       },
-      publish: { [weak self] change in
-        guard let self, self.pages[id]?.instanceID == instance else { return }
-        self.receive(change, for: id)
-      }
+      publish: owner.publish
     )
+    page.windowOwner = owner
     pages[id] = page
     extensions?.syncTabs()
     return page
@@ -1889,6 +2011,7 @@ final class BrowserController {
   func reportWindowWarning(_ message: String) { sessionWarning = message }
 
   func finishClosingWindow() async {
+    _ = await transferring?.value
     await switchingProfile?.value
     ready = false
     endFloatingVideo()
