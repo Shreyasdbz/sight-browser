@@ -94,22 +94,32 @@ struct ZenWindowControls: NSViewRepresentable {
     }
 
     @objc private func updateChrome() {
-      guard let window = decoratedWindow, controls.count == types.count,
-        let chrome = titlebarContainer(for: window)
-      else {
+      guard let window = decoratedWindow else { return }
+      let fullScreen = window.styleMask.contains(.fullScreen)
+      if controls.count == types.count, let chrome = titlebarContainer(for: window) {
+        if hiddenChrome !== chrome {
+          restoreTitlebar()
+          hiddenChrome = chrome
+          chromeWasHidden = chrome.isHidden
+        }
+        if !chrome.isHidden { chrome.isHidden = true }
+      } else {
         restoreTitlebar()
-        controls.forEach { $0.isHidden = true }
-        return
+        // Fullscreen reparents the system title bar into the menu-bar window.
+        // Keep an exit control over the page even when AppKit retracts its bar.
+        if !fullScreen || controls.count != types.count {
+          controls.forEach { $0.isHidden = true }
+          return
+        }
       }
-      if hiddenChrome !== chrome {
-        restoreTitlebar()
-        hiddenChrome = chrome
-        chromeWasHidden = chrome.isHidden
-      }
-      if !chrome.isHidden { chrome.isHidden = true }
+
       for (button, type) in zip(controls, types) {
         button.isHidden = false
-        button.isEnabled = window.standardWindowButton(type)?.isEnabled ?? false
+        if fullScreen && type == .zoomButton {
+          button.isEnabled = window.attachedSheet == nil
+        } else {
+          button.isEnabled = window.standardWindowButton(type)?.isEnabled ?? false
+        }
       }
     }
 
