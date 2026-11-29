@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<title>IndexedDB cleanup fixture</title>
+<link rel="icon" href="data:,">
+<script type="module">
+const params = new URLSearchParams(location.search);
+const { token, marker, action } = Object.fromEntries(params);
+const childOrigin = 'http://127.0.0.1:' + location.port;
+
+async function databaseState() {
+  if (action === 'seed') {
+    localStorage.setItem('database-marker', marker);
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open('fixture', 1);
+      request.onerror = reject;
+      request.onupgradeneeded = () => request.result.createObjectStore('notes').put(marker, 'key');
+      request.onsuccess = () => { request.result.close(); resolve(); };
+    });
+  }
+  let saved = null;
+  if ((await indexedDB.databases()).some(db => db.name === 'fixture')) {
+    saved = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('fixture');
+      request.onerror = reject;
+      request.onsuccess = () => {
+        const db = request.result;
+        const read = db.transaction('notes').objectStore('notes').get('key');
+        read.onerror = reject;
+        read.onsuccess = () => { db.close(); resolve(read.result); };
+      };
+    });
+  }
+  return [localStorage.getItem('database-marker'), saved];
+}
+
+async function state() {
+  if (location.origin === childOrigin) return databaseState();
+  return new Promise(resolve => {
+    const frame = document.createElement('iframe');
+    addEventListener('message', e => {
+      if (e.source === frame.contentWindow && e.origin === childOrigin) resolve(e.data);
+    });
+    frame.src = childOrigin + location.pathname + location.search;
+    document.body.append(frame);
+  });
+}
+const result = await state().catch(() => []);
+if (window === parent) {
+  await fetch('/database-result/' + token, {method: 'POST', body: JSON.stringify(result)});
+} else {
+  parent.postMessage(result, new URL(document.referrer).origin);
+}
+</script>

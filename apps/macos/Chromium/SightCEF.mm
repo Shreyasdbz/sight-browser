@@ -2,6 +2,7 @@
 #import "SightCEF.h"
 #import "ChromiumPaletteText.h"
 #import "ChromiumCookieDomains.h"
+#import "ChromiumDatabaseStorage.h"
 #import "ChromiumDownloads.h"
 #import "ChromiumStorage.h"
 #import <crt_externs.h>
@@ -31,6 +32,7 @@ std::unique_ptr<CefScopedLibraryLoader> loader;
 ChromiumStorage storage;
 NSInteger fixturePort;
 NSUInteger browserCount;
+bool partitionFixture;
 bool pumping;
 bool initialized;
 bool globalDownloadDirectoryReady;
@@ -107,7 +109,9 @@ class Runtime final : public CefApp, public CefBrowserProcessHandler {
 };
 
 bool fixtureURL(NSURL *url) {
-  return [url.scheme.lowercaseString isEqual:@"http"] && [url.host isEqual:@"127.0.0.1"]
+  bool allowedHost = [url.host isEqual:@"127.0.0.1"] ||
+      (partitionFixture && ([url.host isEqual:@"a.localhost"] || [url.host isEqual:@"b.localhost"]));
+  return [url.scheme.lowercaseString isEqual:@"http"] && allowedHost
       && url.port.integerValue == fixturePort && !url.user && !url.password;
 }
 NSString *nativeString(const CefString& text) {
@@ -122,6 +126,10 @@ BOOL SightCEFStart(void) {
   auto parsed = std::from_chars(port, end, fixturePort);
   if (parsed.ec != std::errc() || parsed.ptr != end || fixturePort < 1 || fixturePort > 65535) return NO;
   if (!storage.prepare()) return NO;
+#if !SIGHT_CEF_STORAGE_QUALIFICATION
+  const char *partitions = getenv("SIGHT_CHROMIUM_PARTITION_FIXTURE");
+  partitionFixture = partitions && strcmp(partitions, "1") == 0;
+#endif
   [SightCEFApplication sharedApplication];
   if (![NSApp conformsToProtocol:@protocol(CefAppProtocol)]) {
     storage.finish();
@@ -134,6 +142,7 @@ BOOL SightCEFStart(void) {
   }
   CefMainArgs args(*_NSGetArgc(), *_NSGetArgv());
   CefSettings settings;
+  settings.windowless_rendering_enabled = true;
   settings.external_message_pump = true;
   settings.command_line_args_disabled = true;
   settings.log_severity = LOGSEVERITY_DISABLE;
@@ -192,6 +201,14 @@ class FixtureRequests final : public CefRequestContextHandler, public CefResourc
 - (void)visitCookieDomainsDeleting:(NSSet<NSString *> *)domains
                         completion:(void (^)(NSDictionary<NSString *, NSNumber *> *))completion {
   VisitChromiumCookieDomains(context, domains, completion);
+}
+- (void)visitDatabaseStorageDeleting:(NSSet<NSString *> *)keys completion:(void (^)(NSArray<NSDictionary<NSString *, NSString *> *> *))completion {
+  if (!initialized || shutdownCompletion) { completion(nil); return; }
+  ++browserCount;
+  VisitChromiumDatabases(context, keys, completion, ^{
+    --browserCount;
+    finishShutdownIfReady();
+  });
 }
 @end
 

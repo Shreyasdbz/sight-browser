@@ -300,9 +300,20 @@ case "profile-name":
   key(0, .maskCommand)
   key(0, text: value)
   key(36)
-case "cookie-toggle":
+case "database-measured":
+  guard descendants(window).contains(where: { element in
+    let prefix = value + ", "
+    let suffix = " bytes of IndexedDB storage"
+    return ["AXValue", "AXDescription", "AXTitle"].contains { attribute in
+      guard let label = attr(element, attribute) as? String, label.hasPrefix(prefix), label.hasSuffix(suffix) else { return false }
+      let count = label.dropFirst(prefix.count).dropLast(suffix.count)
+      return (Int64(count.filter { $0.isNumber }) ?? 0) > 0
+    }
+  }) else { exit(4) }
+case "cookie-toggle", "database-toggle":
+  let prefix = action == "cookie-toggle" ? "Cookies for " : "IndexedDB storage for "
   guard let checkbox = descendants(window).first(where: {
-    attr($0, "AXRole") as? String == "AXCheckBox" && hasText($0, "Cookies for " + value)
+    attr($0, "AXRole") as? String == "AXCheckBox" && hasText($0, prefix + value)
   }), AXUIElementPerformAction(checkbox, kAXPressAction as CFString) == .success else { exit(4) }
 case "ui-button", "download-button":
   guard let button = descendants(window).first(where: {

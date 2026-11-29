@@ -1321,6 +1321,21 @@ final class BrowserController {
       await withCheckedContinuation { reply in
         context.visitCookieDomains(deleting: domains) { counts in reply.resume(returning: counts != nil) }
       }
+    }, readDatabases: {
+      await withCheckedContinuation { reply in
+        context.visitDatabaseStorage(deleting: []) { rows in
+          let footprints = rows?.compactMap { row -> DiskCleanup.DatabaseFootprint? in
+            guard let key = row["key"], let origin = row["origin"], let top = row["embeddedUnder"],
+                  let size = row["bytes"] else { return nil }
+            return .init(key: key, origin: origin, embeddedUnder: top.isEmpty ? nil : top, bytes: Int64(size))
+          }
+          reply.resume(returning: footprints?.count == rows?.count ? footprints : nil)
+        }
+      }
+    }, removeDatabases: { keys in
+      await withCheckedContinuation { reply in
+        context.visitDatabaseStorage(deleting: keys) { reply.resume(returning: $0 != nil) }
+      }
     }, didStartRemoval: { [weak self] in self?.trackDataRemoval($0) })
     #else
     diskCleanup = DiskCleanup(

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Exercise the Chromium cookie inventory and frozen removal review in an owned mock-keychain profile."""
+"""Exercise the Chromium cookie and IndexedDB inventories and frozen removal review in an owned mock-keychain profile."""
 import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +22,13 @@ class Fixture(BaseHTTPRequestHandler):
     observations = {}
 
     def do_GET(self):
+        if self.path.startswith('/database?'):
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(Path(__file__).with_name('database-fixture.html').read_bytes())
+            return
         page = re.fullmatch(r'/(regular|private|named|read)-[a-f0-9]{32}', self.path)
         if not page:
             self.send_error(404)
@@ -41,6 +48,15 @@ class Fixture(BaseHTTPRequestHandler):
           </script>""".encode())
 
     def do_POST(self):
+        if re.fullmatch(r'/database-result/[a-f0-9]{32}', self.path):
+            size = int(self.headers.get('Content-Length', '0'))
+            if not 0 < size <= 1024:
+                self.send_error(400)
+                return
+            self.observations[self.path.split('/')[-1]] = json.loads(self.rfile.read(size))
+            self.send_response(204)
+            self.end_headers()
+            return
         if not re.fullmatch(r'/result/(regular|private|named|read)-[a-f0-9]{32}', self.path):
             self.send_error(404)
             return
@@ -97,6 +113,7 @@ def verify(app, work, root, port):
     controls = work / 'controls'
     subprocess.run(['xcrun', 'swiftc', Path(__file__).with_name('controls.swift'), '-o', controls], check=True)
     env = {**os.environ, 'SIGHT_CHROMIUM_FIXTURE_PORT': str(port),
+           'SIGHT_CHROMIUM_PARTITION_FIXTURE': '1',
            'SIGHT_CHROMIUM_STORAGE_RUN': root.name.removeprefix('sight-storage-')}
     env.pop('SIGHT_CHROMIUM_QUALIFY_KEYCHAIN', None)
 
@@ -105,6 +122,16 @@ def verify(app, work, root, port):
         command('address', f'http://127.0.0.1:{port}/{token}')
         cookie, values = until(lambda: Fixture.observations.get(token), 'fixture observation')
         assert cookie == expected and values == ['kept', ''], 'Unexpected cookie or local storage state'
+
+    origin = f'http://127.0.0.1:{port}'
+    chosen = origin + ' · Embedded under http://a.localhost'
+
+    def database(command, host, marker, *, seed=False, cleared=False):
+        token = uuid.uuid4().hex
+        action = 'seed' if seed else 'read'
+        command('address', f'http://{host}:{port}/database?token={token}&marker={marker}&action={action}')
+        state = until(lambda: Fixture.observations.get(token), f'{action} database under {host}')
+        assert state == [marker, None if cleared else marker], f'Unexpected database state under {host}'
 
     def visible(command, label):
         until(lambda: command('ui-text', label, False).returncode == 0, label)
@@ -120,8 +147,10 @@ def verify(app, work, root, port):
     menu = 'Manage Website Data…'
     with launched(app, controls, env) as command:
         command('menu-select', menu)
-        visible(command, 'No cookies found.')
+        visible(command, 'No website data found.')
         command('ui-button', 'Done')
+        for host in ('127.0.0.1', 'a.localhost', 'b.localhost'):
+            database(command, host, host, seed=True)
         visit(command, 'regular', 'sample=regular')
         visit(command, 'read', 'sample=regular')
     seed_sibling_domains(root)
@@ -129,18 +158,42 @@ def verify(app, work, root, port):
         visit(command, 'read', 'sample=regular')
         switch_profile(command, 'Cookie Fixture', create=True)
         command('menu-select', menu)
-        visible(command, 'No cookies found.')
+        visible(command, 'No website data found.')
         command('ui-button', 'Done')
+        database(command, 'a.localhost', 'named', seed=True)
         visit(command, 'named', 'sample=named')
         visit(command, 'read', 'sample=named')
         switch_profile(command, 'Default')
         visit(command, 'read', 'sample=regular')
         command('private')
         until(lambda: command('exists', 'tab-1', False).returncode == 0, 'private tab')
+        database(command, 'a.localhost', 'private', seed=True)
         visit(command, 'private', 'sample=private')
         assert command('menu-state', menu).stdout.strip() == 'disabled'
         command('press', 'tab-0')
         until(lambda: command('menu-state', menu).stdout.strip() == 'enabled', 'regular tab')
+        command('menu-select', menu)
+        visible(command, '3 cookies across 3 domains')
+        for scope in ('First-party storage', 'Embedded under http://a.localhost', 'Embedded under http://b.localhost'):
+            visible(command, 'IndexedDB storage for ' + origin + ' · ' + scope)
+        command('database-measured', chosen)
+        command('database-toggle', chosen)
+        command('ui-button', 'Review Selection…')
+        visible(command, chosen + ', IndexedDB storage')
+        command('ui-button', 'Cancel')
+        command('ui-button', 'Done')
+        database(command, 'a.localhost', 'a.localhost')
+        command('menu-select', menu)
+        visible(command, 'IndexedDB storage for ' + chosen)
+        command('database-toggle', chosen)
+        command('ui-button', 'Review Selection…')
+        command('ui-button', 'Clear Selected Data')
+        visible(command, 'The selected data no longer appears in this profile.')
+        command('ui-button', 'Done')
+        database(command, 'a.localhost', 'a.localhost', cleared=True)
+        database(command, 'b.localhost', 'b.localhost')
+        database(command, '127.0.0.1', '127.0.0.1')
+        visit(command, 'read', 'sample=regular')
         command('menu-select', menu)
         visible(command, '3 cookies across 3 domains')
         command('cookie-toggle', '127.0.0.1')
@@ -160,20 +213,30 @@ def verify(app, work, root, port):
         command('ui-button', 'Done')
         visit(command, 'read', '')
         command('press', 'tab-1')
+        database(command, 'a.localhost', 'private')
         visit(command, 'read', 'sample=private')
         command('close')
         until(lambda: command('exists', 'tab-1', False).returncode != 0, 'private tab closed')
         switch_profile(command, 'Cookie Fixture')
+        command('menu-select', menu)
+        visible(command, 'IndexedDB storage for ' + chosen)
+        for scope in ('First-party storage', 'Embedded under http://b.localhost'):
+            assert command('ui-text', 'IndexedDB storage for ' + origin + ' · ' + scope, False).returncode != 0
+        command('ui-button', 'Done')
+        database(command, 'a.localhost', 'named')
         visit(command, 'read', 'sample=named')
         switch_profile(command, 'Default')
     with launched(app, controls, env) as command:
+        database(command, 'a.localhost', 'a.localhost', cleared=True)
+        database(command, 'b.localhost', 'b.localhost')
+        database(command, '127.0.0.1', '127.0.0.1')
         visit(command, 'read', '')
         command('menu-select', menu)
         visible(command, 'Cookies for sibling.example.test')
         assert command('ui-text', 'Cookies for .example.test', False).returncode != 0
         assert command('ui-text', 'Cookies for 127.0.0.1', False).returncode != 0
         command('ui-button', 'Done')
-    print('PASS empty inventory, review and cancel, exact domains, HttpOnly cookie removal, local storage, named profile and private isolation, and restart')
+    print('PASS empty inventory, review and cancel, exact partition and domain removal, surviving IndexedDB values, HttpOnly cookie removal, local storage, named profile and private isolation, and restart')
 
 
 if __name__ == '__main__':

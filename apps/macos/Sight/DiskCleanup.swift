@@ -13,7 +13,7 @@ enum StorageCategory: String, CaseIterable, Identifiable {
     switch self {
     case .cookies: "Cookies"
     case .localStorage: "Local storage"
-    case .indexedDB: "IndexedDB databases"
+    case .indexedDB: "IndexedDB storage"
     case .fileSystem: "Site files"
     case .fetchCache: "Offline caches"
     case .diskCache: "Web cache"
@@ -68,11 +68,22 @@ final class DiskCleanup: Identifiable {
     var id: Self { self }
   }
 
+  struct DatabaseFootprint {
+    let key: String
+    let origin: String
+    let embeddedUnder: String?
+    let bytes: Int64?
+
+    var scope: String { embeddedUnder.map { "Embedded under " + $0 } ?? "First-party storage" }
+  }
+
   struct Site: Identifiable {
     let name: String
     let categories: [StorageCategory]
     var cookieCount: Int? = nil
-    var id: String { name }
+    var database: DatabaseFootprint?
+    var id: String { database?.key ?? name }
+    var reviewName: String { database.map { name + " · " + $0.scope } ?? name }
   }
 
   let profileName: String
@@ -80,9 +91,10 @@ final class DiskCleanup: Identifiable {
   /// The removal closure retains the records and engine context that produced this inventory.
   private struct Inventory {
     let sites: [Site]
+    var notice: String? = nil
     let remove: @MainActor ([Item]) async -> Bool
   }
-  let cookiesOnly: Bool
+  let isChromium: Bool
   private let fetchInventory: @MainActor () async -> Inventory?
   private let didStartRemoval: (Task<Void, Never>) -> Void
   private let loadedPages: @MainActor () -> [PageDriver]
@@ -98,6 +110,7 @@ final class DiskCleanup: Identifiable {
   private(set) var isLoading = false
   private(set) var isClearing = false
   private(set) var hasLoaded = false
+  private(set) var inventoryNotice: String?
   private(set) var feedback: String?
 
   init(
@@ -106,7 +119,7 @@ final class DiskCleanup: Identifiable {
     loadedPages: @escaping @MainActor () -> [PageDriver]
   ) {
     self.profileName = profileName
-    cookiesOnly = false
+    isChromium = false
     self.didStartRemoval = didStartRemoval
     self.loadedPages = loadedPages
     let delete = remove ?? { types, records in await store.removeData(ofTypes: types, for: records) }
@@ -132,16 +145,30 @@ final class DiskCleanup: Identifiable {
 
   init(profileName: String, readCookies: @escaping @MainActor () async -> [String: Int]?,
        removeCookies: @escaping @MainActor (Set<String>) async -> Bool,
+       readDatabases: @escaping @MainActor () async -> [DatabaseFootprint]?,
+       removeDatabases: @escaping @MainActor (Set<String>) async -> Bool,
        didStartRemoval: @escaping (Task<Void, Never>) -> Void) {
     self.profileName = profileName
-    cookiesOnly = true
+    isChromium = true
     self.didStartRemoval = didStartRemoval
     loadedPages = { [] }
     fetchInventory = {
       guard let counts = await readCookies() else { return nil }
-      let sites = counts.keys.sorted().map { Site(name: $0, categories: [.cookies], cookieCount: counts[$0]) }
-      return Inventory(sites: sites) { items in
-        await removeCookies(Set(items.map(\.site)))
+      let databases = await readDatabases()
+      let cookies = counts.keys.sorted().map { Site(name: $0, categories: [.cookies], cookieCount: counts[$0]) }
+      let footprints = (databases ?? []).sorted { $0.key < $1.key }.map {
+        Site(name: $0.origin, categories: [.indexedDB], database: $0)
+      }
+      return Inventory(sites: cookies + footprints, notice: databases == nil ? "IndexedDB storage is unavailable. Try Refresh." : nil) { items in
+        let domains = Set(items.filter { $0.category == .cookies }.map(\.site))
+        let keys = Set(items.filter { $0.category == .indexedDB }.map(\.site))
+        var removed = true
+        if !domains.isEmpty { removed = await removeCookies(domains) }
+        if !keys.isEmpty {
+          let cleared = await removeDatabases(keys)
+          removed = removed && cleared
+        }
+        return removed
       }
     }
   }
@@ -150,6 +177,7 @@ final class DiskCleanup: Identifiable {
     active = false
     estimatesTask?.cancel()
     inventory = nil
+    inventoryNotice = nil
     available.removeAll()
     preview = nil
     selection.removeAll()
@@ -179,14 +207,15 @@ final class DiskCleanup: Identifiable {
     for site in sites {
       for category in site.categories {
         totals[category, default: 0] += 1
-        available.insert(Item(site: site.name, category: category))
+        available.insert(Item(site: site.id, category: category))
       }
     }
     counts = totals
     selection.formIntersection(available)
     hasLoaded = current != nil
+    inventoryNotice = current?.notice
     if current == nil { feedback = "Couldn’t read website data for this profile. Try Refresh." }
-    if !cookiesOnly { measureOpenOrigins() }
+    if !isChromium { measureOpenOrigins() }
   }
 
   /// Estimates are optional. A slow or unresponsive page cannot delay inspection or clearing.
@@ -253,8 +282,10 @@ final class DiskCleanup: Identifiable {
     if active && hasLoaded {
       let remaining = preview.filter(contains)
       selection = Set(remaining)
-      if !removalSucceeded {
-        feedback = "Chromium couldn’t confirm removal. Review the refreshed cookie list."
+      if inventoryNotice != nil, preview.contains(where: { $0.category == .indexedDB }) {
+        feedback = "Couldn’t verify IndexedDB removal."
+      } else if !removalSucceeded {
+        feedback = "Chromium couldn’t confirm removal. Review the refreshed list."
       } else {
         feedback = remaining.isEmpty
           ? "The selected data no longer appears in this profile."
