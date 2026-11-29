@@ -4,7 +4,7 @@
 
 | Travels through the chosen folder | Stays on this device |
 | --- | --- |
-| Regular profile identities and names, Spaces, their order and settings, pin groups, saved pin names and home URLs, bookmarks, and portable browser preferences | Open tabs, their current titles and URLs, selected tab and Space, split panes, back/forward lists, recently closed tabs, browsing history and download records |
+| Regular profile identities and names, Spaces, their order and settings, pin groups, saved pin names and home URLs, bookmarks, explicitly saved Reading List entries, and portable browser preferences | Open tabs, their current titles and URLs, selected tab and Space, split panes, back/forward lists, recently closed tabs, browsing history and download records |
 | A pin’s saved destination, including its Space and group | The page a user navigated to after opening that pin |
 | Portable configuration records | Folder access bookmarks, device-specific paths, cookies, tokens, passwords, per-device approvals, caches and live engine databases |
 

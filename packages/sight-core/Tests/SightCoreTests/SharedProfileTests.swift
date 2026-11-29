@@ -37,7 +37,11 @@ import Testing
 
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: directory) }
-  let store = SessionStore(directory: directory)
+  let shared = directory.appendingPathComponent("Shared")
+  try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+  let profileFile = shared.appendingPathComponent(profileID.uuidString + ".json")
+  try original.write(to: profileFile, options: .atomic)
+  let store = SessionStore(directory: directory.appendingPathComponent("Device A"))
   try await store.save(first)
   guard case .restored(let restored) = try await store.load() else {
     Issue.record("Expected a device-local session")
@@ -49,7 +53,9 @@ import Testing
 
   var second = BrowserSession()
   second.open(url: URL(string: "https://second.example/"))
-  let received = try SharedProfile.decode(original)
+  let secondStore = SessionStore(directory: directory.appendingPathComponent("Device B"))
+  try await secondStore.save(second)
+  let received = try SharedProfile.decode(Data(contentsOf: profileFile))
   #expect(received.id == profileID)
   #expect(received.spaces.map(\.id) == first.spaces.map(\.id))
   let space = try #require(received.spaces.first { $0.id == work })
@@ -62,6 +68,16 @@ import Testing
   let openedOnSecond = second.open(url: saved.home)
   #expect(second.tab(openedOnSecond)?.url == home && second.tab(pin) == nil)
   #expect(try received.encode() == original)
+  #expect(
+    try FileManager.default.contentsOfDirectory(atPath: shared.path) == [
+      profileFile.lastPathComponent
+    ])
+  guard case .restored(let secondRestored) = try await secondStore.load() else {
+    Issue.record("Expected the independent session on the receiving device")
+    return
+  }
+  #expect(
+    secondRestored.tabs.count == 1 && secondRestored.tabs.first?.url?.host == "second.example")
 }
 
 @Test func sharedProfileValidatesUntrustedFolderRecords() throws {
