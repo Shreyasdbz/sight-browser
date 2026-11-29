@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Exercise the Chromium cookie and IndexedDB inventories and frozen removal review in an owned mock-keychain profile."""
+"""Exercise the Chromium cookie, IndexedDB and service worker inventories and frozen removal review in an owned mock-keychain profile."""
 import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,7 +12,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 import uuid
 
 from check import until
@@ -20,8 +20,25 @@ from check import until
 
 class Fixture(BaseHTTPRequestHandler):
     observations = {}
+    replacements = {}
 
     def do_GET(self):
+        if re.fullmatch(r'/release/[a-f0-9]{32}', self.path):
+            gate = self.replacements.get(self.path.split('/')[-1])
+            if not gate:
+                self.send_error(404)
+                return
+            started, release = gate
+            started.set()
+            self.send_response(204 if release.wait(timeout=30) else 408)
+            self.end_headers()
+            return
+        if self.path == '/worker.js':
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/javascript')
+            self.end_headers()
+            self.wfile.write(b'self.addEventListener("install", () => self.skipWaiting());')
+            return
         if self.path.startswith('/database?'):
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
@@ -126,12 +143,13 @@ def verify(app, work, root, port):
     origin = f'http://127.0.0.1:{port}'
     chosen = origin + ' · Embedded under http://a.localhost'
 
-    def database(command, host, marker, *, seed=False, cleared=False):
+    def database(command, host, marker, *, seed=False, cleared=False, mail_removed=False):
         token = uuid.uuid4().hex
         action = 'seed' if seed else 'read'
         command('address', f'http://{host}:{port}/database?token={token}&marker={marker}&action={action}')
         state = until(lambda: Fixture.observations.get(token), f'{action} database under {host}')
-        assert state == [marker, None if cleared else marker], f'Unexpected database state under {host}'
+        scopes = ['/docs/'] if mail_removed else ['/docs/', '/mail/', '/mail/drafts/']
+        assert state == [marker, None if cleared else marker, scopes, marker], f'Unexpected stored data under {host}'
 
     def visible(command, label):
         until(lambda: command('ui-text', label, False).returncode == 0, label)
@@ -147,7 +165,8 @@ def verify(app, work, root, port):
     menu = 'Manage Website Data…'
     with launched(app, controls, env) as command:
         command('menu-select', menu)
-        visible(command, 'No website data found.')
+        visible(command, 'No website data reported.')
+        visible(command, '0 registrations reported')
         command('ui-button', 'Done')
         for host in ('127.0.0.1', 'a.localhost', 'b.localhost'):
             database(command, host, host, seed=True)
@@ -158,7 +177,8 @@ def verify(app, work, root, port):
         visit(command, 'read', 'sample=regular')
         switch_profile(command, 'Cookie Fixture', create=True)
         command('menu-select', menu)
-        visible(command, 'No website data found.')
+        visible(command, 'No website data reported.')
+        visible(command, '0 registrations reported')
         command('ui-button', 'Done')
         database(command, 'a.localhost', 'named', seed=True)
         visit(command, 'named', 'sample=named')
@@ -176,13 +196,41 @@ def verify(app, work, root, port):
         visible(command, '3 cookies across 3 domains')
         for scope in ('First-party storage', 'Embedded under http://a.localhost', 'Embedded under http://b.localhost'):
             visible(command, 'IndexedDB storage for ' + origin + ' · ' + scope)
+        visible(command, '9 registrations reported')
+        worker = origin + '/mail/ · Embedded under http://a.localhost'
+        drafts = origin + '/mail/drafts/ · Embedded under http://a.localhost'
+        command('cleanup-filter', '/mail/')
+        visible(command, 'Service workers for ' + worker)
+        command('worker-toggle', worker)
+        command('worker-toggle', drafts)
+        command('ui-button', 'Review Selection…')
+        visible(command, worker + ', Service workers')
+        visible(command, drafts + ', Service workers')
+        command('ui-button', 'Cancel')
+        command('ui-button', 'Done')
+        database(command, 'a.localhost', 'a.localhost')
+        command('menu-select', menu)
+        visible(command, '3 cookies across 3 domains')
+        command('cleanup-filter', '/mail/')
+        visible(command, 'Service workers for ' + worker)
+        command('worker-toggle', worker)
+        command('worker-toggle', drafts)
+        command('ui-button', 'Review Selection…')
+        command('ui-button', 'Clear Selected Data')
+        visible(command, 'Chromium confirmed the selected service workers were unregistered.')
+        command('ui-button', 'Done')
+        database(command, 'a.localhost', 'a.localhost', mail_removed=True)
+        database(command, 'b.localhost', 'b.localhost')
+        database(command, '127.0.0.1', '127.0.0.1')
+        command('menu-select', menu)
+        visible(command, '3 cookies across 3 domains')
         command('database-measured', chosen)
         command('database-toggle', chosen)
         command('ui-button', 'Review Selection…')
         visible(command, chosen + ', IndexedDB storage')
         command('ui-button', 'Cancel')
         command('ui-button', 'Done')
-        database(command, 'a.localhost', 'a.localhost')
+        database(command, 'a.localhost', 'a.localhost', mail_removed=True)
         command('menu-select', menu)
         visible(command, 'IndexedDB storage for ' + chosen)
         command('database-toggle', chosen)
@@ -190,7 +238,7 @@ def verify(app, work, root, port):
         command('ui-button', 'Clear Selected Data')
         visible(command, 'The selected data no longer appears in this profile.')
         command('ui-button', 'Done')
-        database(command, 'a.localhost', 'a.localhost', cleared=True)
+        database(command, 'a.localhost', 'a.localhost', cleared=True, mail_removed=True)
         database(command, 'b.localhost', 'b.localhost')
         database(command, '127.0.0.1', '127.0.0.1')
         visit(command, 'read', 'sample=regular')
@@ -219,6 +267,7 @@ def verify(app, work, root, port):
         until(lambda: command('exists', 'tab-1', False).returncode != 0, 'private tab closed')
         switch_profile(command, 'Cookie Fixture')
         command('menu-select', menu)
+        visible(command, '3 registrations reported')
         visible(command, 'IndexedDB storage for ' + chosen)
         for scope in ('First-party storage', 'Embedded under http://b.localhost'):
             assert command('ui-text', 'IndexedDB storage for ' + origin + ' · ' + scope, False).returncode != 0
@@ -227,16 +276,38 @@ def verify(app, work, root, port):
         visit(command, 'read', 'sample=named')
         switch_profile(command, 'Default')
     with launched(app, controls, env) as command:
-        database(command, 'a.localhost', 'a.localhost', cleared=True)
+        database(command, 'a.localhost', 'a.localhost', cleared=True, mail_removed=True)
         database(command, 'b.localhost', 'b.localhost')
         database(command, '127.0.0.1', '127.0.0.1')
         visit(command, 'read', '')
         command('menu-select', menu)
         visible(command, 'Cookies for sibling.example.test')
+        visible(command, '7 registrations reported')
         assert command('ui-text', 'Cookies for .example.test', False).returncode != 0
         assert command('ui-text', 'Cookies for 127.0.0.1', False).returncode != 0
         command('ui-button', 'Done')
-    print('PASS empty inventory, review and cancel, exact partition and domain removal, surviving IndexedDB values, HttpOnly cookie removal, local storage, named profile and private isolation, and restart')
+        # Replace a registration while its confirmation is open. The new installation
+        # has the same scope and partition but a different engine registration ID.
+        token = uuid.uuid4().hex
+        started, release = Event(), Event()
+        Fixture.replacements[token] = started, release
+        command('address', origin + '/database?action=replace-after-review&marker=127.0.0.1&token=' + token)
+        assert started.wait(timeout=8)
+        command('menu-select', menu)
+        visible(command, '7 registrations reported')
+        command('cleanup-filter', '/mail/')
+        first_party_worker = origin + '/mail/ · First-party storage'
+        visible(command, 'Service workers for ' + first_party_worker)
+        command('worker-toggle', first_party_worker)
+        command('ui-button', 'Review Selection…')
+        visible(command, first_party_worker + ', Service workers')
+        release.set()
+        until(lambda: Fixture.observations.get(token), 'replacement registered')
+        command('ui-button', 'Clear Selected Data')
+        visible(command, 'Chromium couldn’t confirm removal. Review the refreshed list.')
+        command('ui-button', 'Done')
+        database(command, '127.0.0.1', '127.0.0.1')
+    print('PASS empty inventory, review and cancel, exact partition and domain removal, scoped worker unregistration, replacement during review, surviving cached and IndexedDB values, HttpOnly cookie removal, local storage, named profile and private isolation, and restart')
 
 
 if __name__ == '__main__':

@@ -2,7 +2,7 @@
 #import "SightCEF.h"
 #import "ChromiumPaletteText.h"
 #import "ChromiumCookieDomains.h"
-#import "ChromiumDatabaseStorage.h"
+#import "ChromiumStorageInspection.h"
 #import "ChromiumDownloads.h"
 #import "ChromiumStorage.h"
 #import <crt_externs.h>
@@ -202,10 +202,10 @@ class FixtureRequests final : public CefRequestContextHandler, public CefResourc
                         completion:(void (^)(NSDictionary<NSString *, NSNumber *> *))completion {
   VisitChromiumCookieDomains(context, domains, completion);
 }
-- (void)visitDatabaseStorageDeleting:(NSSet<NSString *> *)keys completion:(void (^)(NSArray<NSDictionary<NSString *, NSString *> *> *))completion {
+- (void)visitStorage:(SightCEFStorageKind)kind deleting:(NSSet<NSString *> *)keys completion:(void (^)(NSArray<NSDictionary<NSString *, NSString *> *> *))completion {
   if (!initialized || shutdownCompletion) { completion(nil); return; }
   ++browserCount;
-  VisitChromiumDatabases(context, keys, completion, ^{
+  VisitChromiumStorage(context, kind, keys, completion, ^{
     --browserCount;
     finishShutdownIfReady();
   });

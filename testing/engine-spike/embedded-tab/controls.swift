@@ -310,8 +310,15 @@ case "database-measured":
       return (Int64(count.filter { $0.isNumber }) ?? 0) > 0
     }
   }) else { exit(4) }
-case "cookie-toggle", "database-toggle":
-  let prefix = action == "cookie-toggle" ? "Cookies for " : "IndexedDB storage for "
+case "cleanup-filter":
+  guard let field = find("disk-site-filter"),
+    AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+  else { exit(4) }
+  key(0, .maskCommand)
+  key(0, text: value)
+case "cookie-toggle", "database-toggle", "worker-toggle":
+  let prefix = ["cookie-toggle": "Cookies for ", "database-toggle": "IndexedDB storage for ",
+                "worker-toggle": "Service workers for "][action]!
   guard let checkbox = descendants(window).first(where: {
     attr($0, "AXRole") as? String == "AXCheckBox" && hasText($0, prefix + value)
   }), AXUIElementPerformAction(checkbox, kAXPressAction as CFString) == .success else { exit(4) }

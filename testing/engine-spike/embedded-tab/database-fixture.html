@@ -8,8 +8,26 @@ const { token, marker, action } = Object.fromEntries(params);
 const childOrigin = 'http://127.0.0.1:' + location.port;
 
 async function databaseState() {
+  if (action === 'replace-after-review') {
+    await fetch('/release/' + token);
+    const old = await navigator.serviceWorker.getRegistration('/mail/');
+    if (!old || !(await old.unregister())) throw new Error('fixture replacement failed');
+    await navigator.serviceWorker.register('/worker.js', {scope: '/mail/'});
+  }
   if (action === 'seed') {
     localStorage.setItem('database-marker', marker);
+    const cache = await caches.open('offline');
+    await cache.put('/saved', new Response(marker));
+    for (const scope of ['/docs/', '/mail/', '/mail/drafts/']) {
+      const registration = await navigator.serviceWorker.register('/worker.js', {scope});
+      const worker = registration.installing || registration.waiting || registration.active;
+      if (worker.state !== 'activated') await new Promise((resolve, reject) => {
+        worker.addEventListener('statechange', () => {
+          if (worker.state === 'activated') resolve();
+          if (worker.state === 'redundant') reject(new Error('fixture registration failed'));
+        });
+      });
+    }
     await new Promise((resolve, reject) => {
       const request = indexedDB.open('fixture', 1);
       request.onerror = reject;
@@ -30,7 +48,10 @@ async function databaseState() {
       };
     });
   }
-  return [localStorage.getItem('database-marker'), saved];
+  const registrations = await navigator.serviceWorker.getRegistrations();
+  const scopes = registrations.map(r => new URL(r.scope).pathname).sort();
+  const cached = await caches.match('/saved');
+  return [localStorage.getItem('database-marker'), saved, scopes, cached ? await cached.text() : null];
 }
 
 async function state() {

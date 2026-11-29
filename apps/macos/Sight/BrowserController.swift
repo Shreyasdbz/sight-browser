@@ -1323,7 +1323,7 @@ final class BrowserController {
       }
     }, readDatabases: {
       await withCheckedContinuation { reply in
-        context.visitDatabaseStorage(deleting: []) { rows in
+        context.visitStorage(.indexedDB, deleting: []) { rows in
           let footprints = rows?.compactMap { row -> DiskCleanup.DatabaseFootprint? in
             guard let key = row["key"], let origin = row["origin"], let top = row["embeddedUnder"],
                   let size = row["bytes"] else { return nil }
@@ -1334,7 +1334,22 @@ final class BrowserController {
       }
     }, removeDatabases: { keys in
       await withCheckedContinuation { reply in
-        context.visitDatabaseStorage(deleting: keys) { reply.resume(returning: $0 != nil) }
+        context.visitStorage(.indexedDB, deleting: keys) { reply.resume(returning: $0 != nil) }
+      }
+    }, visitWorkers: { tokens in
+      await withCheckedContinuation { reply in
+        context.visitStorage(.serviceWorkers, deleting: tokens) { rows in
+          guard let rows else { reply.resume(returning: nil); return }
+          var workers: [DiskCleanup.WorkerRegistration] = []
+          for row in rows {
+            guard let token = row["token"], let scope = row["scope"], let top = row["embeddedUnder"] else {
+              reply.resume(returning: nil)
+              return
+            }
+            workers.append(.init(token: token, scopeURL: scope, embeddedUnder: top.isEmpty ? nil : top))
+          }
+          reply.resume(returning: workers)
+        }
       }
     }, didStartRemoval: { [weak self] in self?.trackDataRemoval($0) })
     #else

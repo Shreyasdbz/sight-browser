@@ -54,6 +54,15 @@ struct DiskCleanupView: View {
             databaseSummary
             Divider()
             cookieSummary
+            if !cleanup.unavailable.contains(.workers) {
+              Divider()
+              VStack(alignment: .leading, spacing: 4) {
+                Text("Service workers").font(.headline)
+                let count = cleanup.counts[.workers, default: 0]
+                Text(count == 1 ? "1 registration reported" : "\(count.formatted()) registrations reported")
+                  .font(.caption).foregroundStyle(.secondary)
+              }
+            }
           } else {
             VStack(alignment: .leading, spacing: 4) {
               Text("Sites by category").font(.headline)
@@ -91,7 +100,7 @@ struct DiskCleanupView: View {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
         let sites = query.isEmpty ? cleanup.sites : cleanup.sites.filter { $0.reviewName.localizedCaseInsensitiveContains(query) }
         if sites.isEmpty {
-          Text(cleanup.sites.isEmpty ? (cleanup.inventoryNotice == nil ? "No website data found." : "No cookie domains found.") : "No matching sites.")
+          Text(cleanup.sites.isEmpty ? (cleanup.isChromium ? "No website data reported." : "No website data found.") : "No matching sites.")
             .foregroundStyle(.secondary)
         } else {
           ScrollView {
@@ -105,6 +114,9 @@ struct DiskCleanupView: View {
                       Spacer()
                       Text(verbatim: cookieLabel(count)).font(.caption).foregroundStyle(.secondary)
                     }
+                  }
+                  if let worker = site.worker {
+                    Text(verbatim: worker.storageScope).font(.caption).foregroundStyle(.secondary)
                   }
                   if let database = site.database {
                     Text(verbatim: database.scope).font(.caption).foregroundStyle(.secondary)
@@ -231,10 +243,20 @@ struct DiskCleanupView: View {
     let consequences = Set(items.map { $0.category.consequence }).sorted()
     return VStack(alignment: .leading, spacing: 10) {
       Text("Clearing the selected data cannot be undone.").font(.headline)
-      Text(cleanup.isChromium
-        ? "Cookie domains beginning with a dot include subdomains. IndexedDB removal applies to the listed storage scope."
-        : "Each site group includes its subdomains. Clearing a category affects the whole group.")
-        .font(.callout)
+      if cleanup.isChromium {
+        let categories = Set(items.map(\.category))
+        if categories.contains(.cookies) {
+          Text("Cookie domains beginning with a dot include subdomains.").font(.callout)
+        }
+        if categories.contains(.indexedDB) {
+          Text("IndexedDB removal applies to the listed storage scopes.").font(.callout)
+        }
+        if categories.contains(.workers) {
+          Text("Each selected service worker will be unregistered for the listed URL scope and site.").font(.callout)
+        }
+      } else {
+        Text("Each site group includes its subdomains. Clearing a category affects the whole group.").font(.callout)
+      }
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 8) {
           ForEach(consequences, id: \.self) { consequence in
