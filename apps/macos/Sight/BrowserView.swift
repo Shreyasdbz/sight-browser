@@ -157,7 +157,15 @@ struct BrowserView: View {
     }
     .ignoresSafeArea(.container, edges: zenMode ? .top : [])
     .background {
-      WindowKeyMonitor { event, window in
+      WindowKeyMonitor(onControlRelease: { browser.finishRecentTabSwitch() }) { event, window in
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
+          return browser.stepRecentTab(backwards: flags.contains(.shift))
+        }
+        if browser.recentTabGesture != nil {
+          browser.cancelRecentTabSwitch()
+          if event.keyCode == 53 { return true }
+        }
         if event.keyCode == 53, keyboardRail, railRevealed, !showAddressOverlay,
            browser.palette == nil, window.attachedSheet == nil {
           dismissRail()
@@ -176,6 +184,13 @@ struct BrowserView: View {
         return true
       }.accessibilityHidden(true)
     }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+      browser.cancelRecentTabSwitch()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.willBeginSheetNotification)) { _ in
+      browser.cancelRecentTabSwitch()
+    }
+    .onDisappear { browser.cancelRecentTabSwitch() }
     .overlay(alignment: .top) {
       if let palette = browser.palette {
         CommandPaletteView(palette: palette) {
@@ -183,6 +198,12 @@ struct BrowserView: View {
         }
         .id(ObjectIdentifier(palette))
       } else { addressOverlay }
+    }
+    .accessibilityHidden(browser.recentTabGesture != nil)
+    .overlay {
+      if let gesture = browser.recentTabGesture {
+        RecentTabSwitcher(gesture: gesture) { browser.finishRecentTabSwitch(picking: $0) }
+      }
     }
   }
 

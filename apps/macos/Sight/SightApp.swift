@@ -542,6 +542,13 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
       Button("Previous Tab") { browser.stepSelection(-1) }
         .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+      Button("Switch to Last Used Tab") {
+        guard let window = NSApp.keyWindow, window.attachedSheet == nil, window.sheetParent == nil,
+          browser.stepRecentTab(backwards: false) else { return }
+        browser.finishRecentTabSwitch()
+      }
+      .keyboardShortcut(.tab, modifiers: .control)
+      .disabled(browserWindow != true || !browser.canSwitchRecentTabs)
       Menu("Select Tab by Number") {
         ForEach(1...9, id: \.self) { number in
           Button(number == 9 ? "Last Tab" : "Tab \(number)") {

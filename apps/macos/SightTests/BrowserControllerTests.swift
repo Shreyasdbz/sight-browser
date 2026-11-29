@@ -8,6 +8,106 @@ import XCTest
 @testable import Sight
 
 final class BrowserControllerTests: XCTestCase {
+  func testRecentTabsOmitUnopenedSharedPinsAndLabelUntitledPages() throws {
+    let destination = try XCTUnwrap(URL(string: "https://example.test/"))
+    var source = BrowserSession()
+    let pin = source.open(url: destination)
+    source.pinTab(pin)
+    let shared = SharedProfile(id: nil, name: "Default", session: source, library: BrowsingLibrary())
+    var receiver = BrowserSession()
+    let ordinary = receiver.open(url: destination)
+    receiver.update(ordinary, url: destination, title: "")
+    var library = BrowsingLibrary()
+    try shared.apply(to: nil, session: &receiver, library: &library)
+    XCTAssertNil(RecentTabGesture(space: receiver.selectedSpace, recent: [pin]))
+    receiver.select(pin)
+    let gesture = try XCTUnwrap(RecentTabGesture(space: receiver.selectedSpace, recent: []))
+    XCTAssertEqual(gesture.rows.map(\.id), [pin, ordinary])
+    XCTAssertEqual(gesture.rows.last?.title, "example.test")
+  }
+
+  @MainActor
+  func testRecentTabGestureFreezesActivationOrderWithoutRealizingCandidates() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var session = BrowserSession()
+    let ids = (1...4).map { session.open(url: URL(string: "http://127.0.0.1:8765/index.html?tab=\($0)")) }
+    let store = SessionStore(directory: directory)
+    try await store.save(session)
+    let browser = BrowserController(store: store)
+    await browser.start()
+    XCTAssertEqual(browser.realizedPageCount, 1)
+    browser.stepRecentTab(backwards: true)
+    XCTAssertEqual(browser.recentTabGesture?.current.id, ids[2])
+    browser.stepRecentTab(backwards: false)
+    XCTAssertEqual(browser.recentTabGesture?.current.id, ids[3])
+    browser.cancelRecentTabSwitch()
+    browser.finishRecentTabSwitch()
+    XCTAssertEqual(browser.session.selectedID, ids[3])
+    XCTAssertEqual(browser.realizedPageCount, 1)
+
+    browser.selectTab(ids[1])
+    browser.selectTab(ids[0])
+    browser.stepRecentTab(backwards: false)
+    let order = browser.recentTabGesture?.rows.map(\.id)
+    XCTAssertEqual(order, [ids[0], ids[1], ids[3], ids[2]])
+    browser.stepRecentTab(backwards: false)
+    XCTAssertEqual(browser.recentTabGesture?.current.id, ids[3])
+    XCTAssertEqual(browser.recentTabGesture?.rows.map(\.id), order)
+    XCTAssertEqual(browser.session.selectedID, ids[0])
+    browser.finishRecentTabSwitch()
+    XCTAssertEqual(browser.session.selectedID, ids[3])
+    browser.stepRecentTab(backwards: false)
+    browser.finishRecentTabSwitch()
+    XCTAssertEqual(browser.session.selectedID, ids[0])
+    await browser.flush()
+  }
+
+  @MainActor
+  func testRecentTabReleaseAfterCloseSpaceOrProfileChangeCannotActivateAnOldChoice() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let suite = "Sight.RecentTabs." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await browser.start()
+    let firstSpace = browser.session.selectedSpaceID
+    let first = try XCTUnwrap(browser.session.selectedID)
+    browser.openPrivateTab()
+    let temporary = try XCTUnwrap(browser.session.selectedID)
+    browser.selectTab(first)
+    browser.stepRecentTab(backwards: false)
+    XCTAssertEqual(browser.recentTabGesture?.current.title, "Private Tab")
+    browser.closeTab(temporary)
+    XCTAssertNil(browser.recentTabGesture)
+    browser.finishRecentTabSwitch()
+    XCTAssertEqual(browser.session.selectedID, first)
+    XCTAssertFalse(browser.stepRecentTab(backwards: false))
+
+    browser.openRegularTab()
+    let second = try XCTUnwrap(browser.session.selectedID)
+    browser.stepRecentTab(backwards: false)
+    browser.createSpace("Notes")
+    browser.finishRecentTabSwitch()
+    XCTAssertNotEqual(browser.session.selectedSpaceID, firstSpace)
+    browser.selectSpace(firstSpace)
+    browser.stepRecentTab(backwards: false)
+    await browser.createProfile("Work")
+    let workID = try XCTUnwrap(browser.profile.id)
+    let workTab = try XCTUnwrap(browser.session.selectedID)
+    browser.finishRecentTabSwitch()
+    XCTAssertEqual(browser.session.selectedID, workTab)
+    XCTAssertNil(browser.recentTabGesture)
+    XCTAssertFalse(browser.stepRecentTab(backwards: false))
+    await browser.selectProfile(nil)
+    XCTAssertEqual(browser.session.selectedID, second)
+    browser.stepRecentTab(backwards: false)
+    XCTAssertEqual(browser.recentTabGesture?.rows.map(\.id), [second, first])
+    await browser.flush()
+    try await WKWebsiteDataStore.remove(forIdentifier: workID)
+  }
+
   func testNumberedTabsFollowDisplayedRowsAndSkipFoldedDescendants() throws {
     var session = BrowserSession()
     let url = try XCTUnwrap(URL(string: "https://example.test/note"))

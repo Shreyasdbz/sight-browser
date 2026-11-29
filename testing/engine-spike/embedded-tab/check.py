@@ -38,6 +38,7 @@ external.onload=()=>report('external-loaded');
 external.onerror=()=>report('external-blocked');
 external.src='http://127.0.0.1:OBSERVER_PORT/pixel.gif';
 addEventListener('resize',()=>report('resize'));
+addEventListener('keydown',event=>{if(event.key==='z')report('page-key')});
 document.querySelector('input').addEventListener('input',event=>report(event.target.value));
 </script>"""
 
@@ -104,14 +105,14 @@ def verify(app, controls, server, events, observer_port, observed):
 
         try:
             until(lambda: present('address'), 'Sight address field')
+            subprocess.run(['open', '-a', str(app)], check=True)
+            control('standard-window')
+            until(lambda: int(control('window-width').stdout) == 1280, 'standard test window')
             control('address', f'http://127.0.0.1:{observer_port}/outside')
             until(lambda: present('page-error'), 'off-fixture address rejection')
             first = step('address', base + '/regular', 'regular', 'empty,empty')
             until(lambda: present('chromium-page-alloy'), 'effective embedded Alloy runtime')
             accessible_document()
-            subprocess.run(['open', '-a', str(app)], check=True)
-            control('standard-window')
-            until(lambda: int(control('window-width').stdout) == 1280, 'standard test window')
             root_arg = next(arg for _, args in engine_helpers(app, sight.pid) for arg in args.split()
                             if arg.startswith('--user-data-dir='))
             scratch = Path(root_arg.partition('=')[2])
@@ -144,13 +145,13 @@ def verify(app, controls, server, events, observer_port, observed):
             close(1)
             accessible_document()
             step('press', 'go-forward', 'second', marker)
-            step('press', 'reload', 'second', marker)
+            before_resize = step('press', 'reload', 'second', marker)
             initial_window = int(control('window-width').stdout)
             width = max(640, initial_window - 160) if initial_window > 800 else 1280
             start = len(events)
             control('resize', str(width))
-            until(lambda: any(e.get('what') == 'resize' and e.get('width') != first['width']
-                              for e in events[start:]), 'Chromium content resized')
+            until(lambda: any(e.get('page') == 'second' and e.get('what') == 'resize'
+                              and e.get('width') != before_resize['width'] for e in events[start:]), 'Chromium content resized')
             step('edit', 'survey', 'second', marker, what='survey')
             print('PASS native host, stable tab ID, navigation history, reload, resize and keyboard input', flush=True)
 
@@ -192,6 +193,22 @@ def verify(app, controls, server, events, observer_port, observed):
             zoom('actual-size', 'zoomed', lambda r: math.isclose(r, default_ratio))
             zoom('zoom-in', 'zoomed', lambda r: math.isclose(r, regular_ratio))
             control('press', 'tab-1')
+            control('recent-forward')
+            until(lambda: present('recent-tab-switcher'), 'held Control-Tab chooser')
+            control('find-escape')
+            control('recent-release')
+            until(lambda: control('address-is', base + '/private', required=False).returncode == 0,
+                  'cancel kept the private page')
+            for destination, control_key in [('/zoomed', ''), ('/private', 'remapped')]:
+                control('recent-forward')
+                control('recent-release', control_key)
+                until(lambda: control('address-is', base + destination, required=False).returncode == 0,
+                      'Control-Tab committed ' + destination)
+                start = len(events)
+                control('page-key')
+                until(lambda: any(e.get('page') == destination[1:] and e.get('what') == 'page-key'
+                                  for e in events[start:]), 'keyboard focus followed Control-Tab')
+            print('PASS Control-Tab cancellation, activation and page keyboard focus', flush=True)
             existing = step('press', 'reload', 'private', 'mode=private,private')
             assert math.isclose(float(existing['ratio']), private_ratio)
             assert present('chromium-page-alloy')

@@ -50,6 +50,12 @@ final class BrowserController {
   }
   let paletteShortcuts: PaletteShortcuts
   private(set) var palette: CommandPalette?
+  @ObservationIgnored private var recentIDsByProfile: [UUID?: [UUID]] = [:]
+  private var recentTabIDs: [UUID] {
+    get { recentIDsByProfile[profile.id] ?? [] }
+    set { recentIDsByProfile[profile.id] = newValue }
+  }
+  private(set) var recentTabGesture: RecentTabGesture?
   let profileDefaults: UserDefaults
   private var localStores: [UUID?: LocalProfileStores]
   private var profileGeneration = 0
@@ -242,6 +248,7 @@ final class BrowserController {
   func togglePalette() {
     guard ready, libraryPanel == nil, diskCleanup == nil, memoryCleanup == nil else { return }
     if palette != nil { dismissPalette(restoringFocus: true); return }
+    cancelRecentTabSwitch()
     pendingPaneFocus = nil
     palette = CommandPalette(browser: self)
     refreshPalette()
@@ -422,6 +429,9 @@ final class BrowserController {
     }
     if workspace != session {
       let previousSelection = session.selectedID
+      cancelRecentTabSwitch()
+      let live = Set(workspace.spaces.flatMap { $0.tabs.map(\.id) })
+      recentTabIDs.removeAll { !live.contains($0) }
       session = workspace
       if session.selectedID != previousSelection { revealSelection() }
       else { extensions?.syncTabs() }
@@ -520,6 +530,7 @@ final class BrowserController {
     dismissPalette()
     closeDiskCleanup()
     closeMemoryCleanup()
+    cancelRecentTabSwitch()
     ready = false
     profileGeneration += 1
     extensions?.stop()
@@ -533,6 +544,8 @@ final class BrowserController {
     pageState.removeAll()
     privateDataStore = nil
     downloads.clear()
+    let retained = Set(session.spaces.flatMap { $0.tabs.filter(\.isRestorable).map(\.id) })
+    recentTabIDs.removeAll { !retained.contains($0) }
     session = BrowserSession()
     sessionWarning = nil
     library = BrowsingLibrary()
@@ -940,6 +953,8 @@ final class BrowserController {
     stopFloatingVideo(for: id)
     discardDocument(id)
     session.close(id)
+    recentTabIDs.removeAll { $0 == id }
+    if recentTabGesture?.rows.contains(where: { $0.id == id }) == true { cancelRecentTabSwitch() }
     releasedPages[id] = nil
     pages.removeValue(forKey: id)?.close()
     pageState[id] = nil
@@ -966,6 +981,36 @@ final class BrowserController {
     guard ready, session.reopenLast() != nil else { return }
     revealSelection()
     save()
+  }
+
+  var canSwitchRecentTabs: Bool {
+    ready && palette == nil && libraryPanel == nil && diskCleanup == nil && memoryCleanup == nil
+      && session.tabs.lazy.filter { !$0.isUnopenedPin }.prefix(2).count == 2
+  }
+
+  @discardableResult
+  func stepRecentTab(backwards: Bool) -> Bool {
+    guard canSwitchRecentTabs else { return false }
+    if recentTabGesture == nil {
+      recentTabGesture = RecentTabGesture(space: session.selectedSpace, recent: recentTabIDs)
+    }
+    recentTabGesture?.step(backwards: backwards)
+    return recentTabGesture != nil
+  }
+
+  func cancelRecentTabSwitch() {
+    if recentTabGesture != nil { recentTabGesture = nil }
+  }
+
+  func finishRecentTabSwitch(picking choice: UUID? = nil) {
+    guard let gesture = recentTabGesture else { return }
+    cancelRecentTabSwitch()
+    let id = choice ?? gesture.current.id
+    guard canSwitchRecentTabs, gesture.spaceID == session.selectedSpaceID, gesture.rows.first?.id == session.selectedID,
+      gesture.rows.contains(where: { $0.id == id }), session.tabs.contains(where: { $0.id == id }),
+      id != session.selectedID else { return }
+    selectTab(id)
+    focusSelectedPaneContent()
   }
 
   func selectNumberedTab(_ id: UUID) {
@@ -1087,6 +1132,7 @@ final class BrowserController {
     dismissPalette()
     closeDiskCleanup()
     closeMemoryCleanup()
+    cancelRecentTabSwitch()
     ready = false
     var replaced = false
     defer { finishWorkspaceTransition(revealRestoredSelection: replaced) }
@@ -1106,6 +1152,7 @@ final class BrowserController {
     downloads.clear(privateOnly: true)
     trackerPreferences.clearPrivate()
     paletteShortcuts.clearPrivate()
+    recentTabIDs.removeAll()
     session = candidate
     replaced = true
     return true
@@ -1393,6 +1440,11 @@ final class BrowserController {
   }
 
   private func revealSelection(navigatingTo destination: URL? = nil) {
+    cancelRecentTabSwitch()
+    if let id = session.selectedID, recentTabIDs.first != id {
+      recentTabIDs.removeAll { $0 == id }
+      recentTabIDs.insert(id, at: 0)
+    }
     pendingPaneFocus = nil
     floatingVideoMessage = nil
     if let pending = preparingVideoIn, pending != session.selectedID { videoRequestValid = false }
