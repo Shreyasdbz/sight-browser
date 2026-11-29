@@ -108,6 +108,21 @@ public struct SharedProfile: Equatable, Sendable {
   }
 }
 
+/// The ordered Spaces, groups and saved pins shared by windows of a regular profile.
+public struct SpaceCatalog: Equatable, Sendable {
+  private let spaces: [SharedProfile.Space]
+
+  /// Captures saved definitions independently of tab navigation and window selection.
+  public init(_ session: BrowserSession) {
+    spaces = session.sharedSpaces
+  }
+
+  /// Reconciles saved definitions while retaining this window's local tab instances.
+  public func apply(to session: inout BrowserSession) {
+    session.applySharedSpaces(spaces)
+  }
+}
+
 extension BrowserSession {
   var sharedSpaces: [SharedProfile.Space] {
     spaces.map { space in

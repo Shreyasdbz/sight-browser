@@ -494,3 +494,42 @@ private struct InterruptedWrite: Error {}
     try await store.save(source, window: id)
   }
 }
+
+@Test func secondaryCatalogUpdatesOnlySharedDefinitionsAndProtectsDamagedOriginal() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = SessionStore(directory: root)
+  var source = BrowserSession()
+  let pin = source.open(url: URL(string: "https://home.test/")!)
+  source.pinTab(pin)
+  let window = try await store.createWindow(from: source)
+  #expect(try await store.primarySpaces() == nil)
+  try await store.save(source, window: window, updatingPrimarySpaces: true)
+  #expect(try await store.primarySpaces() == SpaceCatalog(source))
+  guard case .restored(var original) = try await store.load() else {
+    Issue.record("Missing original window")
+    return
+  }
+  #expect(original.tab(pin)?.isUnopenedPin == true)
+  let local = original.open(url: URL(string: "https://local.test/")!)
+  try await store.save(original)
+  source.renameSpace(source.selectedSpaceID, to: "Work")
+  try await store.save(source, window: window, updatingPrimarySpaces: true)
+  guard case .restored(let updated) = try await store.load() else {
+    Issue.record("Missing updated window")
+    return
+  }
+  #expect(updated.selectedID == local)
+  #expect(updated.selectedSpace.name == "Work")
+  try await store.save(source, window: window, updatingPrimarySpaces: true)
+  let primary = root.appendingPathComponent("session.json")
+  let corrupt = Data("damaged fixture".utf8)
+  try corrupt.write(to: primary)
+  let previousWindow = try await store.load(window: window)
+  source.renameSpace(source.selectedSpaceID, to: "Uncommitted")
+  await #expect(throws: SessionStoreError.corruptSnapshot) {
+    try await store.save(source, window: window, updatingPrimarySpaces: true)
+  }
+  #expect(try await store.load(window: window) == previousWindow)
+  #expect(try Data(contentsOf: primary) == corrupt)
+}

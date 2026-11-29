@@ -158,8 +158,11 @@ public actor SessionStore {
   /// Saves only non-private metadata and keeps the preceding primary as a recovery snapshot.
   /// If saving fails, the primary remains unchanged. A corrupt or unsupported primary is protected.
   /// On explicit uninstall, removes the given profile-bound extension host from both snapshots.
+  /// When a secondary window changes shared definitions, pass `updatingPrimarySpaces` to
+  /// publish them in the profile's original snapshot as part of the same serialized operation.
   public func save(
-    _ session: BrowserSession, window: UUID? = nil, uninstallingExtensionHost host: String? = nil
+    _ session: BrowserSession, window: UUID? = nil, uninstallingExtensionHost host: String? = nil,
+    updatingPrimarySpaces: Bool = false
   ) throws {
     let (primary, backup) = try files(for: window)
     var session = session
@@ -167,7 +170,8 @@ public actor SessionStore {
     let bytes = try WorkspaceArchive.encodeSnapshot(session)
     let existing = try read(primary)
     let changed = existing != bytes
-    if !changed, host == nil { return }
+    let publishCatalog = window != nil && updatingPrimarySpaces
+    if !changed, host == nil, !publishCatalog { return }
     let precedingPrimary = changed ? existing : nil
     let recovery = try precedingPrimary ?? read(backup)
     if window != nil, existing == nil, recovery == nil { throw SessionStoreError.corruptSnapshot }
@@ -179,11 +183,43 @@ public actor SessionStore {
         try write(recovery, backup)
       }
     }
-    guard changed else { return }
-    if window == nil {
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    if changed {
+      if window == nil {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      }
+      try write(bytes, primary)
     }
-    try write(bytes, primary)
+    if publishCatalog {
+      do {
+        try savePrimarySpaces(SpaceCatalog(session))
+      } catch {
+        // The profile's original snapshot is the commit point. Restore the preceding
+        // local snapshot, including any removal of an uninstalled extension's pages.
+        if changed, let previous = try read(backup) { try write(previous, primary) }
+        throw error
+      }
+    }
+  }
+
+  /// Reads the authoritative Space definitions even if the original window is closed.
+  /// Returns nil for a fresh profile and throws when its original needs recovery.
+  public func primarySpaces() throws -> SpaceCatalog? {
+    try originalForCatalog().map(SpaceCatalog.init)
+  }
+
+  private func originalForCatalog() throws -> BrowserSession? {
+    switch try load(allowExtensionPages: true) {
+    case .empty: return nil
+    case .restored(let saved): return saved
+    case .recovered: throw SessionStoreError.corruptSnapshot
+    }
+  }
+
+  private func savePrimarySpaces(_ catalog: SpaceCatalog) throws {
+    var original = try originalForCatalog() ?? BrowserSession()
+    guard SpaceCatalog(original) != catalog else { return }
+    catalog.apply(to: &original)
+    try save(original)
   }
 
   private func read(_ url: URL) throws -> Data? {

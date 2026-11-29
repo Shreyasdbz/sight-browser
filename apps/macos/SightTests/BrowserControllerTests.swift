@@ -2245,6 +2245,182 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testPinEditsFollowTheProfileWhileNavigationAndDraftsStayInTheirWindow() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let device = DeviceProfileStorage(directory: directory)
+    let store = device.stores(for: nil).session
+    let first = BrowserController(deviceStorage: device, windowID: nil)
+    await first.start()
+    let id = try await store.createWindow(from: first.session)
+    let dormantID = try await store.createWindow(from: first.session)
+    let other = BrowserController(deviceStorage: device, windowID: id)
+    await other.start()
+    let local = try XCTUnwrap(other.session.selectedID)
+    let home = URL(string: "http://127.0.0.1:8765/index.html")!
+    let article = URL(string: "http://127.0.0.1:8765/second.html")!
+    first.addressText = home.absoluteString
+    XCTAssertTrue(first.submitAddress())
+    let loaded = await waitUntil { first.status.committedURL == home && !first.status.isLoading }
+    XCTAssertTrue(loaded)
+    let pin = try XCTUnwrap(first.session.selectedID)
+    first.toggleSelectedPin()
+    XCTAssertTrue(other.session.tab(pin)?.isUnopenedPin == true)
+    XCTAssertEqual(other.session.selectedID, local)
+    other.selectTab(pin)
+    let opened = await waitUntil { other.status.committedURL == home && !other.status.isLoading }
+    XCTAssertTrue(opened)
+    other.addressText = article.absoluteString
+    XCTAssertTrue(other.submitAddress())
+    let navigated = await waitUntil { other.status.committedURL == article && !other.status.isLoading }
+    XCTAssertTrue(navigated)
+    let page = try XCTUnwrap(other.selectedPage)
+    other.addressText = "unsent catalog fixture"
+    first.createSpace("Research")
+    let research = first.session.selectedSpaceID
+    first.moveTab(pin, toSpace: research)
+    first.createGroup("Sources", parentID: nil)
+    let group = try XCTUnwrap(first.session.spaces.first { $0.id == research }?.groups.first)
+    first.groupTab(pin, in: group.id)
+    XCTAssertEqual(other.session.selectedSpaceID, research)
+    XCTAssertEqual(other.session.tab(pin)?.pin?.groupID, group.id)
+    XCTAssertEqual(other.session.tab(pin)?.pin?.home, home)
+    XCTAssertTrue(other.selectedPage === page)
+    XCTAssertEqual(other.addressText, "unsent catalog fixture")
+    other.renameSpace(research, to: "Reference")
+    XCTAssertEqual(first.session.spaces.first { $0.id == research }?.name, "Reference")
+    other.toggleSelectedPin()
+    XCTAssertNil(first.session.tab(pin)?.pin)
+    XCTAssertEqual(first.session.tab(pin)?.url, home)
+    XCTAssertEqual(other.session.selectedID, pin)
+    XCTAssertEqual(other.session.tab(pin)?.url, article)
+    XCTAssertNil(first.session.tab(local))
+    await other.flush()
+    let reopened = DeviceProfileStorage(directory: directory)
+    let dormant = BrowserController(deviceStorage: reopened, windowID: dormantID)
+    await dormant.start()
+    XCTAssertEqual(dormant.currentSharedProfile.spaces, other.currentSharedProfile.spaces)
+    XCTAssertNil(dormant.session.tab(pin))
+    let primary = BrowserController(deviceStorage: reopened, windowID: nil)
+    let secondary = BrowserController(deviceStorage: reopened, windowID: id)
+    await primary.start()
+    await secondary.start()
+    XCTAssertEqual(primary.session.tab(pin)?.url, home)
+    XCTAssertEqual(secondary.session.tab(pin)?.url, article)
+    XCTAssertEqual(secondary.session.selectedID, pin)
+    let root = directory.appendingPathComponent("Exchange")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let folder = try SharedProfileFolder(root: root, stateDirectory: directory.appendingPathComponent("Journal"))
+    let received = try await secondary.synchronizeProfile(with: folder)
+    XCTAssertTrue(received)
+    let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+    let bytes = try Data(contentsOf: XCTUnwrap(files.first))
+    let journal = try ProfileJournal.decode(bytes, for: nil)
+    XCTAssertEqual(try journal.resolved(), primary.currentSharedProfile)
+    let text = String(decoding: bytes, as: UTF8.self)
+    for windowOnly in [article.absoluteString, pin.uuidString, local.uuidString, "unsent catalog fixture"] {
+      XCTAssertFalse(text.contains(windowOnly))
+    }
+    await primary.flush()
+  }
+
+  @MainActor
+  func testSecondaryImportUpdatesClosedPrimaryAndRollsBackWhenItsCatalogCannotCommit() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let device = DeviceProfileStorage(directory: directory)
+    let store = device.stores(for: nil).session
+    var original = BrowserSession()
+    let primaryTab = original.open()
+    try await store.save(original)
+    let window = try await store.createWindow(from: original)
+    let secondary = BrowserController(deviceStorage: device, windowID: window)
+    await secondary.start()
+    let localTab = try XCTUnwrap(secondary.session.selectedID)
+    secondary.renameSpace(secondary.session.selectedSpaceID, to: "Shared name")
+    await secondary.flush()
+    guard case .restored(let saved) = try await store.load() else { return XCTFail("Missing primary") }
+    XCTAssertEqual(saved.selectedID, primaryTab)
+    XCTAssertEqual(saved.selectedSpace.name, "Shared name")
+    XCTAssertNil(saved.tab(localTab))
+
+    var imported = BrowserSession()
+    imported.open()
+    imported.createSpace("Imported")
+    let accepted = await secondary.importWorkspace(imported)
+    XCTAssertTrue(accepted)
+    let catalog = try await store.primarySpaces()
+    XCTAssertEqual(catalog, SpaceCatalog(imported))
+    let previousWindow = try await store.load(window: window)
+    let broken = Data("damaged original".utf8)
+    let primaryFile = directory.appendingPathComponent("session.json")
+    try broken.write(to: primaryFile)
+    imported.createSpace("Uncommitted")
+    let rejected = await secondary.importWorkspace(imported)
+    XCTAssertFalse(rejected)
+    XCTAssertFalse(secondary.session.spaces.contains { $0.name == "Uncommitted" })
+    let after = try await store.load(window: window)
+    XCTAssertEqual(after, previousWindow)
+    XCTAssertEqual(try Data(contentsOf: primaryFile), broken)
+  }
+
+  @MainActor
+  func testWindowImportPublishesAtCommitAndCatchesUpOnFailure() async throws {
+    enum FixtureFailure: Error { case save }
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let device = DeviceProfileStorage(directory: directory)
+    let store = device.stores(for: nil).session
+    var gate: AsyncStream<Void>?
+    var started = false
+    var reject = false
+    let primary = BrowserController(deviceStorage: device, windowID: nil, saveSession: { snapshot in
+      if let suspended = gate {
+        gate = nil
+        started = true
+        for await _ in suspended {}
+        if reject { throw FixtureFailure.save }
+      }
+      try await store.save(snapshot)
+    })
+    await primary.start()
+    let id = try await store.createWindow(from: primary.session)
+    let sibling = BrowserController(deviceStorage: device, windowID: id)
+    await sibling.start()
+    for fail in [false, true] {
+      await primary.flush()
+      let suspended = AsyncStream<Void>.makeStream()
+      gate = suspended.stream
+      started = false
+      reject = fail
+      var imported = BrowserSession()
+      let original = imported.selectedSpaceID
+      imported.renameSpace(original, to: "Imported")
+      imported.open()
+      let operation = Task { await primary.importWorkspace(imported) }
+      let writing = await waitUntil { started }
+      XCTAssertTrue(writing)
+      sibling.openRegularTab()
+      let siblingTab = try XCTUnwrap(sibling.session.selectedID)
+      sibling.renameSpace(original, to: "Sibling edit")
+      suspended.continuation.finish()
+      let accepted = await operation.value
+      XCTAssertEqual(accepted, !fail)
+      await sibling.flush()
+      let expected = fail ? "Sibling edit" : "Imported"
+      XCTAssertEqual(primary.session.selectedSpace.name, expected)
+      XCTAssertEqual(sibling.session.selectedSpace.name, expected)
+      XCTAssertEqual(sibling.session.selectedID, siblingTab)
+      XCTAssertNil(primary.session.tab(siblingTab))
+      guard case .restored(let disk) = try await store.load(),
+        case .restored(let otherDisk) = try await store.load(window: id)
+      else { return XCTFail("Missing saved window") }
+      XCTAssertEqual(disk, primary.session)
+      XCTAssertEqual(otherDisk, sibling.session)
+    }
+  }
+
+  @MainActor
   func testTwoWindowsRetainBothVisitsAndCoordinateBookmarkImportAndReadingListEdits() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
