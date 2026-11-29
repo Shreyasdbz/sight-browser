@@ -9,6 +9,44 @@ import XCTest
 
 @MainActor
 final class SplitPaneTests: XCTestCase {
+  func testHostedDividerExposesANativeAdjustableVerticalSplitter() async throws {
+    var requested: CGFloat?
+    let divider = ResizeHandle(width: 240, limits: 180...300, label: "Divider between panes 2 and 3",
+      identifier: "split-divider-2", step: 48, percentageOf: 960, percentageLabel: "Pane 2"
+    ) { width, commit in
+      if commit { requested = width }
+    }
+    let host = NSHostingView(rootView: HStack(spacing: 0) {
+      Button("Maple") {}.frame(width: 120)
+      divider.frame(width: 9, height: 360)
+      Button("Alder") {}.frame(width: 120)
+    })
+    let window = NSPanel(contentRect: NSRect(x: 80, y: 80, width: 249, height: 360),
+      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderFront(nil)
+    defer { window.orderOut(nil); window.close() }
+    host.layoutSubtreeIfNeeded()
+    let center = window.convertPoint(toScreen: NSPoint(x: host.bounds.midX, y: host.bounds.midY))
+    let handle = try XCTUnwrap(window.accessibilityHitTest(center) as? NSView)
+    XCTAssertEqual(handle.accessibilityRole(), .splitter)
+    XCTAssertEqual(handle.accessibilityOrientation(), .vertical)
+    XCTAssertEqual(handle.accessibilityValueDescription(), "Pane 2 25 percent")
+    XCTAssertEqual(handle.accessibilityPreviousContents()?.count, 1)
+    XCTAssertEqual(handle.accessibilityNextContents()?.count, 1)
+    handle.setAccessibilityValue(26)
+    XCTAssertEqual(try XCTUnwrap(requested), 249.6, accuracy: 0.001)
+    handle.setAccessibilityValue(100)
+    XCTAssertEqual(requested, 300)
+    handle.setAccessibilityValue(Double.nan)
+    XCTAssertEqual(requested, 300)
+    XCTAssertTrue(handle.accessibilityPerformIncrement())
+    XCTAssertEqual(requested, 288)
+    XCTAssertTrue(handle.accessibilityPerformDecrement())
+    XCTAssertEqual(requested, 192)
+  }
+
   func testFocusedPaneOwnsAddressBackAndFindAndSeparationKeepsBothViews() async throws {
     let (browser, _, _) = try await makeBrowser()
     let (left, leftURL) = try await navigate("index.html", in: browser)

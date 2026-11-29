@@ -86,15 +86,32 @@ struct ResizeHandle: NSViewRepresentable {
   var percentageLabel = "Left pane"
   let resize: (CGFloat, Bool) -> Void
 
-  func makeNSView(context: Context) -> Handle {
-    let view = Handle()
+  // Keep the AppKit splitter as a child. A representable whose root is the
+  // splitter can expose its orientation as a number to accessibility clients.
+  final class Container: NSView {
+    let handle = Handle()
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      handle.frame = bounds
+      handle.autoresizingMask = [.width, .height]
+      addSubview(handle)
+    }
+
+    required init?(coder: NSCoder) { nil }
+  }
+
+  func makeNSView(context: Context) -> Container {
+    let container = Container()
+    let view = container.handle
     view.setAccessibilityElement(true)
     view.setAccessibilityRole(.splitter)
     view.setAccessibilityOrientation(.vertical)
-    return view
+    return container
   }
 
-  func updateNSView(_ view: Handle, context: Context) {
+  func updateNSView(_ container: Container, context: Context) {
+    let view = container.handle
     view.setAccessibilityLabel(label)
     view.setAccessibilityIdentifier(identifier)
     view.toolTip = help
@@ -103,7 +120,8 @@ struct ResizeHandle: NSViewRepresentable {
     view.step = step
     view.resetWidth = resetWidth
     let scale = percentageOf.map { 100 / max(1, $0) } ?? 1
-    view.setAccessibilityValue(width * scale)
+    view.valueScale = scale
+    view.limits = limits
     let value = Int((width * scale).rounded())
     view.setAccessibilityValueDescription(percentageOf == nil ? "\(value) points" : "\(percentageLabel) \(value) percent")
     view.setAccessibilityMinValue(limits.lowerBound * scale)
@@ -111,6 +129,31 @@ struct ResizeHandle: NSViewRepresentable {
   }
 
   final class Handle: NSView {
+    // VoiceOver treats an absent neighboring element as a collapsed pane.
+    override func accessibilityPreviousContents() -> [Any]? { neighboringContent(offset: -1) }
+    override func accessibilityNextContents() -> [Any]? { neighboringContent(offset: 1) }
+
+    private func neighboringContent(offset: Int) -> [Any]? {
+      guard let parent = accessibilityParent(),
+        let group = NSAccessibility.unignoredAncestor(of: parent) as? NSAccessibilityProtocol,
+        let children = group.accessibilityChildren(),
+        let index = children.firstIndex(where: { ($0 as AnyObject) === self }),
+        children.indices.contains(index + offset)
+      else { return nil }
+      return [children[index + offset]]
+    }
+
+    var valueScale: CGFloat = 1
+    var limits: ClosedRange<CGFloat> = 0...0
+
+    override func accessibilityValue() -> Any? { width * valueScale }
+
+    override func setAccessibilityValue(_ value: Any?) {
+      guard let number = value as? NSNumber, number.doubleValue.isFinite else { return }
+      let proposed = CGFloat(number.doubleValue) / valueScale
+      resize?(min(limits.upperBound, max(limits.lowerBound, proposed)), true)
+    }
+
     var width: CGFloat = 0
     var step: CGFloat = 0
     var resetWidth: CGFloat = 0

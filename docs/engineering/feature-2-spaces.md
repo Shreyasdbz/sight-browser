@@ -36,7 +36,9 @@ Select the tab you want on the left. In **Browser → Split Tab With**, choose a
 
 To add a third or fourth page, choose **Browser → Add Tab to Split**. The new page appears beside the focused pane. **Move Pane Left** and **Move Pane Right** (Control+Shift+Cmd+Left or Right) change its position. **Remove Pane from Split** returns the focused page to an ordinary tab and keeps the others together. Control+Cmd+Left and Control+Cmd+Right step through the panes in their displayed order.
 
-Choose **Browser → Separate Split Tabs** to return to one page and keep both tabs. Selecting an unrelated tab hides the group. Selecting any member brings it back. Regular groups and divider positions restore with their Space and travel with offline workspace exports. Private groups last for the current private session.
+Choose **Browser → Separate Split Tabs** to return to one page and keep every tab. Selecting an unrelated tab hides the group. Selecting any member brings it back. Regular groups and divider positions restore with their Space and travel with offline workspace exports. Private groups last for the current private session.
+
+With VoiceOver, interact with the Split View scroll area. Move right through the pane buttons and dividers. Each button announces the page title, origin and position. On a divider, use VO+Shift+Down to interact and VO+Right or VO+Left to adjust the adjacent panes. VO+Shift+Up leaves the divider. Press VO+Space on a pane button to focus its page. After removing the focused pane, the scroll area announces the surviving page and its new position. [Apple’s control instructions](https://www.apple.com/uk/voiceover/info/guide/_1122.html)
 
 ## Sidebar sizing
 

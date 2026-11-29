@@ -438,16 +438,27 @@ struct BrowserView: View {
   }
 
   private func splitContent(_ split: BrowserSplit) -> some View {
-    TabSplitView(split: split, selected: browser.session.selectedID,
-                 resize: browser.resizeSplitDivider(after:to:)) { id, index in
+    let selected = browser.session.selectedID
+    let label: String
+    if let selected, let index = split.tabs.firstIndex(of: selected) {
+      label = "Split View, \(splitPageIdentity(selected).title), pane \(index + 1) of \(split.tabs.count)"
+    } else {
+      label = "Split View"
+    }
+    return TabSplitView(split: split, selected: selected, accessibilityLabel: label,
+      resize: browser.resizeSplitDivider(after:to:)) { id, index in
       splitPane(id, index: index, count: split.tabs.count)
     }
   }
 
+  private func splitPageIdentity(_ id: UUID) -> (title: String, origin: String?) {
+    let tab = browser.session.tab(id)
+    let origin = tab?.isLocalDocument == true ? "Local file" : browser.status(for: id).committedURL.flatMap(WebOrigin.init)?.displayName
+    return (tab?.displayTitle ?? origin ?? "New Tab", origin)
+  }
+
   private func splitPane(_ id: UUID, index: Int, count: Int) -> some View {
-    let status = browser.status(for: id)
-    let origin = browser.session.tab(id)?.isLocalDocument == true ? "Local file" : status.committedURL.flatMap(WebOrigin.init)?.displayName
-    let title = browser.session.tab(id)?.displayTitle ?? origin ?? "New Tab"
+    let (title, origin) = splitPageIdentity(id)
     let selected = browser.session.selectedID == id
     let pair = count == 2
     let label = pair ? (index == 0 ? "Focus Left Pane" : "Focus Right Pane") : "Focus Pane \(index + 1) of \(count)"
