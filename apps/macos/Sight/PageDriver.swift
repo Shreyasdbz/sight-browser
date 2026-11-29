@@ -111,8 +111,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   let isExtensionPage: Bool
   var isUnavailableExtensionPage: Bool { isExtensionPage && extensionContext?.isLoaded != true }
   // Invalidate pending document-scoped operations on navigation, termination or permission reset.
-  private var documentGeneration = 0
-  var releaseGeneration: Int { documentGeneration }
+  private(set) var documentGeneration = 0
   private var pendingWakeURL: URL?
   private(set) var releaseScrollPosition: CGPoint?
   private var wakeScroll: (url: URL, point: CGPoint)?
@@ -148,12 +147,17 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     return (origin, bytes)
   }
 
+  /// A settled HTTP(S) main document, including when Reader covers its view.
+  var settledWebURL: URL? {
+    guard !isExtensionPage, case .idle = phase, requested == nil, let committedURL,
+      webView.url == committedURL, WebOrigin(committedURL) != nil else { return nil }
+    return committedURL
+  }
+
   /// The origin of a settled main frame that can be queried without opening or navigating a page.
   var storageEstimateOrigin: String? {
-    guard !isExtensionPage, webView.configuration.websiteDataStore.isPersistent,
-      case .idle = phase, requested == nil, let committedURL, webView.url == committedURL
-    else { return nil }
-    return WebOrigin(committedURL)?.displayName
+    guard webView.configuration.websiteDataStore.isPersistent, let url = settledWebURL else { return nil }
+    return WebOrigin(url)?.displayName
   }
 
   /// Synchronous checks are repeated immediately before dropping a view.
@@ -181,9 +185,9 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     releaseScrollPosition = nil
     if let blocker = immediateReleaseBlocker { return blocker }
     guard let url = committedURL else { return PageReleaseSafety.unavailable }
-    let generation = releaseGeneration
+    let generation = documentGeneration
     let activity = await PageReleaseSafety.inspect(webView, url: url)
-    guard !Task.isCancelled, generation == releaseGeneration, committedURL == url else {
+    guard !Task.isCancelled, generation == documentGeneration, committedURL == url else {
       return "Page changed during inspection"
     }
     if let blocker = immediateReleaseBlocker { return blocker }

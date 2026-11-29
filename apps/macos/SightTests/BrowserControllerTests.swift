@@ -2402,7 +2402,7 @@ extension BrowserControllerTests {
 extension BrowserControllerTests {
   @MainActor
   func testSharePageUsesCommittedURLFromFileActionAndNotesOrRemindersPaletteMatches() async throws {
-    let browser = try await makeShareBrowser()
+    let browser = try await makePageCommandBrowser()
     var presented: [URL] = []
     // Returning without choosing a service models dismissing the picker. No data leaves this test.
     browser.presentPageShare = { url, _ in presented.append(url) }
@@ -2444,7 +2444,7 @@ extension BrowserControllerTests {
 
   @MainActor
   func testSharePageRejectsBlankPrivateAndRetiredPaletteChoices() async throws {
-    let browser = try await makeShareBrowser()
+    let browser = try await makePageCommandBrowser()
     var presented: [URL] = []
     browser.presentPageShare = { url, _ in presented.append(url) }
     browser.addressText = "https://unused.example.test/"
@@ -2490,7 +2490,7 @@ extension BrowserControllerTests {
 
   @MainActor
   func testSharePageRejectsCredentialsAndPendingOrFailedNavigation() async throws {
-    let browser = try await makeShareBrowser()
+    let browser = try await makePageCommandBrowser()
     var presented: [URL] = []
     browser.presentPageShare = { url, _ in presented.append(url) }
     browser.addressText = "http://fixture:fixture@127.0.0.1:8765/index.html"
@@ -2525,11 +2525,13 @@ extension BrowserControllerTests {
     XCTAssertEqual(presented.map(\.absoluteString), [original])
     await browser.flush()
   }
+}
 
+extension XCTestCase {
   @MainActor
-  private func makeShareBrowser() async throws -> BrowserController {
-    let directory = temporaryDirectory()
-    let suite = "Sight.ShareTests." + UUID().uuidString
+  func makePageCommandBrowser() async throws -> BrowserController {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let suite = "Sight.PageCommands." + UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     addTeardownBlock {
       UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
@@ -2537,7 +2539,7 @@ extension BrowserControllerTests {
     }
     let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
     await browser.start()
-    await browser.createProfile("Share fixture")
+    await browser.createProfile("Page command fixture")
     let id = try XCTUnwrap(browser.profile.id)
     addTeardownBlock {
       for attempt in 0...20 {

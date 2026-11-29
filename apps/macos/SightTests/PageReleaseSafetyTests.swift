@@ -64,9 +64,9 @@ final class PageReleaseSafetyTests: XCTestCase {
       """, contentWorld: .page)
     let embedded = await page.releaseBlocker()
     XCTAssertEqual(embedded, "Embedded content cannot be checked")
-    let generation = page.releaseGeneration
+    let generation = page.documentGeneration
     page.open(first)
-    XCTAssertNotEqual(generation, page.releaseGeneration)
+    XCTAssertNotEqual(generation, page.documentGeneration)
     XCTAssertNotNil(page.immediateReleaseBlocker)
   }
 
