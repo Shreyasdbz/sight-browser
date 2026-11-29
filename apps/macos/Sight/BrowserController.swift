@@ -39,6 +39,8 @@ final class BrowserController {
   var sessionDirectory: URL { deviceStorage.directory }
   let deviceStorage: DeviceProfileStorage
   let windowID: UUID?
+  var didRestoreProfile: (() -> Void)?
+  private var switchingProfile: Task<Void, Never>?
   var workspaceDidChange: ((_ checkOtherProfiles: Bool) -> Void)?
   var appearance: BrowserAppearance { deviceStorage.appearance }
   private(set) var sitePreferences: ProfileSitePreferences
@@ -453,7 +455,7 @@ final class BrowserController {
   func synchronizeInactiveProfile(
     _ id: UUID?, with folder: SharedProfileFolder, listing: SharedProfileFolder.Listing
   ) async throws -> Bool {
-    guard ready, profile.id != id, deviceStorage.inactiveWrite == nil else { return false }
+    guard ready, switchingProfile == nil, profile.id != id, deviceStorage.inactiveWrite == nil else { return false }
     if let live = deviceStorage.window(in: id) {
       return try await live.synchronizeProfile(with: folder)
     }
@@ -516,14 +518,22 @@ final class BrowserController {
   }
 
   func selectProfile(_ id: UUID?) async {
-    guard ready, profile.id != id, let target = profiles.first(where: { $0.id == id })
+    guard ready, switchingProfile == nil, profile.id != id, let target = profiles.first(where: { $0.id == id })
     else { return }
+    ready = false
+    let change = Task { await switchToProfile(target) }
+    switchingProfile = change
+    await change.value
+  }
+
+  private func switchToProfile(_ target: Profile) async {
+    defer { switchingProfile = nil }
+    let id = target.id
     endFloatingVideo()
     dismissPalette()
     closeDiskCleanup()
     closeMemoryCleanup()
     cancelRecentTabSwitch()
-    ready = false
     profileGeneration += 1
     extensions?.stop()
     extensions = nil
@@ -550,6 +560,7 @@ final class BrowserController {
     profileSessions = deviceStorage.openSessions(for: id, excluding: self)
     profileLibrary = deviceStorage.openLibrary(for: id, excluding: self)
     await start(enteringProfile: true)
+    if allowsWrites { didRestoreProfile?() }
   }
 
   /// Restores metadata and only wakes the selected page.
@@ -1875,7 +1886,24 @@ final class BrowserController {
     }
   }
 
-  private static func defaultSessionDirectory() -> URL {
+  func reportWindowWarning(_ message: String) { sessionWarning = message }
+
+  func finishClosingWindow() async {
+    await switchingProfile?.value
+    ready = false
+    endFloatingVideo()
+    extensions?.stop()
+    extensions = nil
+    clearDocuments()
+    closePages()
+    privateDataStore = nil
+    deviceStorage.windows.remove(self)
+    if deviceStorage.lastKeyBrowser === self { deviceStorage.lastKeyBrowser = nil }
+    await flush()
+    await downloads.stopForShutdown()
+  }
+
+  static func defaultSessionDirectory() -> URL {
     #if DEBUG
       if let path = ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] {
         return URL(fileURLWithPath: path, isDirectory: true)

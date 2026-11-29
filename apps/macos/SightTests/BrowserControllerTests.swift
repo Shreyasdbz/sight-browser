@@ -8,6 +8,139 @@ import XCTest
 @testable import Sight
 
 final class BrowserControllerTests: XCTestCase {
+  private func removeProfileAfterTest(_ id: UUID) {
+    addTeardownBlock {
+      for attempt in 0...20 {
+        do {
+          try await WKWebsiteDataStore.remove(forIdentifier: id)
+          return
+        } catch {
+          if attempt == 20 { throw error }
+          try await Task.sleep(for: .milliseconds(200))
+        }
+      }
+    }
+  }
+
+  @MainActor
+  func testWindowRosterRestoresEachProfileAndRetiresClosedWindowsAcrossProfiles() async throws {
+    let directory = temporaryDirectory()
+    let suite = directory.lastPathComponent
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer {
+      defaults.removePersistentDomain(forName: suite)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    func launch() -> BrowserWindows {
+      BrowserWindows(device: DeviceProfileStorage(directory: directory, defaults: defaults), enableExtensions: false)
+    }
+    let windows = launch()
+    let original = windows.first
+    let url = URL(string: "http://127.0.0.1:8765/index.html?legacy")!
+    var legacy = BrowserSession()
+    let tab = legacy.open(url: url)
+    try await windows.device.stores(for: nil).session.save(legacy)
+    let primary = try XCTUnwrap(windows.controller(for: original))
+    await windows.start(original)
+    XCTAssertEqual(primary.session.selectedID, tab)
+    await primary.createProfile("Research")
+    let named = try XCTUnwrap(primary.profile.id)
+    removeProfileAfterTest(named)
+    primary.createSpace("Reading")
+    let space = primary.session.selectedSpaceID
+    primary.openPrivateTab()
+    let created = await windows.open(from: primary)
+    let id = try XCTUnwrap(created)
+    let secondary = try XCTUnwrap(windows.controller(for: id))
+    await windows.start(id)
+    XCTAssertEqual(secondary.profile.id, named)
+    XCTAssertEqual(secondary.session.selectedSpaceID, space)
+    XCTAssertEqual(secondary.session.tabs.count, 1)
+    XCTAssertFalse(secondary.isPrivateSelection)
+    await secondary.selectProfile(nil)
+    let secondTab = secondary.session.selectedID
+    await windows.prepareToQuit()
+
+    let restarted = launch()
+    let first = try XCTUnwrap(restarted.controller(for: original))
+    let second = try XCTUnwrap(restarted.controller(for: id))
+    await restarted.start(original)
+    await restarted.start(id)
+    XCTAssertEqual(first.profile.id, named)
+    XCTAssertEqual(first.session.selectedSpaceID, space)
+    XCTAssertFalse(first.isPrivateSelection)
+    XCTAssertNil(second.profile.id)
+    XCTAssertEqual(second.session.selectedID, secondTab)
+    let data = try Data(contentsOf: directory.appendingPathComponent("open-windows.json"))
+    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(Set(object.keys), ["version", "windows"])
+    let records = try XCTUnwrap(object["windows"] as? [[String: Any]])
+    XCTAssertEqual(records.count, 2)
+    XCTAssertTrue(records.allSatisfy { Set($0.keys).isSubset(of: ["id", "profile"]) })
+
+    restarted.close(id)
+    await restarted.prepareToQuit()
+    for profile in [nil, named] {
+      let saved = try await restarted.device.stores(for: profile).session.additionalWindows()
+      XCTAssertFalse(saved.contains(id))
+    }
+    // Recreate a quit after the roster committed the close but before the file cleanup ran.
+    _ = try await restarted.device.stores(for: named).session.createWindow(from: first.session, id: id)
+    let rosterFile = directory.appendingPathComponent("open-windows.json")
+    var interrupted = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: rosterFile)) as? [String: Any])
+    interrupted["pendingRemoval"] = [id.uuidString]
+    try JSONSerialization.data(withJSONObject: interrupted).write(to: rosterFile)
+    let final = launch()
+    await final.start(original)
+    let afterRecovery = try await final.device.stores(for: named).session.additionalWindows()
+    XCTAssertFalse(afterRecovery.contains(id))
+    await final.prepareToQuit()
+    XCTAssertEqual(final.records.map(\.id), [original])
+    XCTAssertEqual(final.records.first?.profile, named)
+  }
+
+  @MainActor
+  func testWindowRosterWriteFailureLeavesOtherWindowsRecoverableAndReleasesClosedPages() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let windows = BrowserWindows(device: DeviceProfileStorage(directory: directory), enableExtensions: false)
+    let primary = try XCTUnwrap(windows.controller(for: windows.first))
+    await windows.start(windows.first)
+    let opened = await windows.open(from: primary)
+    let id = try XCTUnwrap(opened)
+    await windows.start(id)
+    let secondary = try XCTUnwrap(windows.controller(for: id))
+    let file = directory.appendingPathComponent("open-windows.json")
+    let saved = try Data(contentsOf: file)
+    try FileManager.default.removeItem(at: file)
+    try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+    let failed = await windows.open(from: primary)
+    XCTAssertNil(failed)
+    let committed = try await windows.device.stores(for: nil).session.additionalWindows()
+    XCTAssertEqual(committed, [id])
+    windows.close(id)
+    XCTAssertNil(windows.controller(for: id))
+    await windows.prepareToQuit()
+    XCTAssertFalse(secondary.ready)
+    try FileManager.default.removeItem(at: file)
+    try saved.write(to: file)
+    let recovered = BrowserWindows(device: DeviceProfileStorage(directory: directory), enableExtensions: false)
+    XCTAssertEqual(recovered.records.count, 2)
+    let previous = try await recovered.device.stores(for: nil).session.load(window: id)
+    if case .restored = previous {} else { XCTFail("Expected the last committed secondary window") }
+
+    let future = Data(#"{"version":2,"windows":[]}"#.utf8)
+    try future.write(to: file)
+    let protected = BrowserWindows(device: DeviceProfileStorage(directory: directory), enableExtensions: false)
+    await protected.start(protected.first)
+    let fallback = try XCTUnwrap(protected.controller(for: protected.first))
+    XCTAssertNotNil(fallback.sessionWarning)
+    let unavailable = await protected.open(from: fallback)
+    XCTAssertNil(unavailable)
+    XCTAssertEqual(try Data(contentsOf: file), future)
+    await protected.prepareToQuit()
+  }
+
   func testRecentTabsOmitUnopenedSharedPinsAndLabelUntitledPages() throws {
     let destination = try XCTUnwrap(URL(string: "https://example.test/"))
     var source = BrowserSession()
@@ -105,7 +238,7 @@ final class BrowserControllerTests: XCTestCase {
     browser.stepRecentTab(backwards: false)
     XCTAssertEqual(browser.recentTabGesture?.rows.map(\.id), [second, first])
     await browser.flush()
-    try await WKWebsiteDataStore.remove(forIdentifier: workID)
+    removeProfileAfterTest(workID)
   }
 
   @MainActor
@@ -1388,24 +1521,12 @@ final class BrowserControllerTests: XCTestCase {
     func testProfileExtensionHostSharesGrantsAndKeepsPinnedTabHandlesWindowLocal() async throws {
       let directory = temporaryDirectory()
       defer { try? FileManager.default.removeItem(at: directory) }
-      func cleanUpProfile(_ id: UUID) {
-        addTeardownBlock {
-          // WebKit can briefly retain the named store in its network process after the window leaves.
-          for attempt in 0...20 {
-            do { try await WKWebsiteDataStore.remove(forIdentifier: id); return }
-            catch {
-              if attempt == 20 { throw error }
-              try await Task.sleep(for: .milliseconds(200))
-            }
-          }
-        }
-      }
       let device = DeviceProfileStorage(directory: directory)
       let first = BrowserController(deviceStorage: device, windowID: nil, enableExtensions: true)
       await first.start()
       await first.createProfile("Shared")
       let shared = try XCTUnwrap(first.profile.id)
-      cleanUpProfile(shared)
+      removeProfileAfterTest(shared)
       let address = URL(string: "http://127.0.0.1:8765/index.html")!
       func visit(_ window: BrowserController, _ path: String) async throws -> WKWebView {
         let url = address.appending(queryItems: [.init(name: "visit", value: path)])
@@ -1477,7 +1598,7 @@ final class BrowserControllerTests: XCTestCase {
       let reenabled = try await marked(visit(first, "enabled"))
       XCTAssertTrue(reenabled)
       await first.createProfile("Other")
-      cleanUpProfile(try XCTUnwrap(first.profile.id))
+      removeProfileAfterTest(try XCTUnwrap(first.profile.id))
       XCTAssertFalse(first.extensions?.controller === b.controller)
       XCTAssertTrue(first.extensions?.items.isEmpty == true)
       XCTAssertNil(firstHandle.webView?(for: context))
@@ -3751,17 +3872,7 @@ extension XCTestCase {
     await browser.start()
     await browser.createProfile("Page command fixture")
     let id = try XCTUnwrap(browser.profile.id)
-    addTeardownBlock {
-      for attempt in 0...20 {
-        do {
-          try await WKWebsiteDataStore.remove(forIdentifier: id)
-          return
-        } catch {
-          if attempt == 20 { throw error }
-          try await Task.sleep(for: .milliseconds(200))
-        }
-      }
-    }
+    removeProfileAfterTest(id)
     return browser
   }
 }
