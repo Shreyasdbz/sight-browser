@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #import "SightCEF.h"
+#import "ChromiumDownloads.h"
 #import "ChromiumStorage.h"
 #import <crt_externs.h>
 #include "include/cef_app.h"
@@ -7,6 +8,7 @@
 #include "include/cef_client.h"
 #include "include/wrapper/cef_library_loader.h"
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <memory>
 
@@ -28,6 +30,7 @@ NSInteger fixturePort;
 NSUInteger browserCount;
 bool pumping;
 bool initialized;
+bool globalDownloadDirectoryReady;
 NSTimer *pumpTimer;
 void (^shutdownCompletion)(void);
 
@@ -37,6 +40,7 @@ void finishShutdownIfReady() {
   dispatch_async(dispatch_get_main_queue(), ^{
     if (!initialized || browserCount || !shutdownCompletion) return;
     initialized = false;
+    globalDownloadDirectoryReady = false;
     [pumpTimer invalidate];
     pumpTimer = nil;
     CefShutdown();
@@ -67,9 +71,26 @@ void schedulePump(int64_t delay) {
   [NSRunLoop.mainRunLoop addTimer:pumpTimer forMode:NSRunLoopCommonModes];
 }
 
+// Chromium may start its intermediate file before it offers the transfer to Sight.
+// Pin that file to the same leased scratch as the approved transfer.
+bool configureDownloadDirectory(CefRefPtr<CefRequestContext> context) {
+  NSURL *directory = storage.downloadDirectory();
+  if (!context || !directory) return false;
+  constexpr char key[] = "download.default_directory";
+  CefString path(directory.path.fileSystemRepresentation);
+  CefRefPtr<CefValue> desired = CefValue::Create();
+  CefString error;
+  if (!desired || !desired->SetString(path) || !context->SetPreference(key, desired, error)) return false;
+  CefRefPtr<CefValue> actual = context->GetPreference(key);
+  return actual && actual->GetType() == VTYPE_STRING && actual->GetString() == path;
+}
+
 class Runtime final : public CefApp, public CefBrowserProcessHandler {
  public:
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+  void OnContextInitialized() override {
+    globalDownloadDirectoryReady = configureDownloadDirectory(CefRequestContext::GetGlobalContext());
+  }
   void OnBeforeCommandLineProcessing(const CefString&, CefRefPtr<CefCommandLine> args) override {
     args->AppendSwitch("disable-extensions");
     args->AppendSwitch("disable-background-networking");
@@ -123,6 +144,10 @@ BOOL SightCEFStart(void) {
   return initialized;
 }
 
+NSURL *SightCEFDownloadDirectory(void) {
+  return initialized ? storage.downloadDirectory() : nil;
+}
+
 void SightCEFShutdown(void (^finished)(void)) {
   shutdownCompletion = finished;
   finishShutdownIfReady();
@@ -131,26 +156,33 @@ void SightCEFShutdown(void (^finished)(void)) {
 namespace {
 class FixtureRequests final : public CefRequestContextHandler, public CefResourceRequestHandler {
  public:
+  void OnRequestContextInitialized(CefRefPtr<CefRequestContext> context) override {
+    downloadDirectoryReady_ = globalDownloadDirectoryReady && configureDownloadDirectory(context);
+  }
+  bool ready() const { return downloadDirectoryReady_.load(); }
   CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
       CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, bool, bool,
       const CefString&, bool&) override { return this; }
   ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
                                    CefRefPtr<CefRequest> request, CefRefPtr<CefCallback>) override {
-    return fixtureURL([NSURL URLWithString:nativeString(request->GetURL())]) ? RV_CONTINUE : RV_CANCEL;
+    return ready() && fixtureURL([NSURL URLWithString:nativeString(request->GetURL())]) ? RV_CONTINUE : RV_CANCEL;
   }
  private:
+  std::atomic<bool> downloadDirectoryReady_{false};
   IMPLEMENT_REFCOUNTING(FixtureRequests);
 };
 }
 
 @implementation SightCEFContext {
  @public CefRefPtr<CefRequestContext> context;
+ @public CefRefPtr<FixtureRequests> requests;
 }
 - (instancetype)initWithProfile:(NSString *)profile {
   if ((self = [super init])) {
     CefRequestContextSettings settings;
     if (profile.length) CefString(&settings.cache_path) = std::string(storage.root().UTF8String) + "/" + profile.UTF8String;
-    context = CefRequestContext::CreateContext(settings, new FixtureRequests());
+    requests = new FixtureRequests();
+    context = CefRequestContext::CreateContext(settings, requests);
   }
   return self;
 }
@@ -159,6 +191,7 @@ class FixtureRequests final : public CefRequestContextHandler, public CefResourc
 @interface SightCEFPage ()
 - (void)created:(CefRefPtr<CefBrowser>)browser;
 - (void)creationFailed;
+- (void)finishClosingIfReady;
 @property(nonatomic, readonly) BOOL closing;
 @end
 
@@ -166,7 +199,7 @@ namespace {
 class PageClient final : public CefClient, public CefLifeSpanHandler, public CefLoadHandler,
                          public CefDisplayHandler, public CefRequestHandler, public CefContextMenuHandler {
  public:
-  explicit PageClient(SightCEFPage *page) : page_(page) {}
+  PageClient(SightCEFPage *page, CefRefPtr<ChromiumDownloads> downloads) : page_(page), downloads_(downloads) {}
   ~PageClient() override {
     // CEF's async CreateBrowser can queue successfully, then discard the client
     // if native browser creation fails. No lifespan callbacks run in that case.
@@ -182,6 +215,7 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
   CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return downloads_; }
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override { [page_ created:browser]; }
   bool DoClose(CefRefPtr<CefBrowser> browser) override {
     // Alloy's default would send performClose: to the whole Sight window. Releasing
@@ -193,6 +227,7 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
     return true;
   }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+    downloads_->browserGone();
     page_ = nil;
     --browserCount;
     finishShutdownIfReady();
@@ -225,6 +260,7 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
     if (frame->IsMain() && code != ERR_ABORTED) notify(SightCEFEventFailed, nil);
   }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override {
+    downloads_->cancelAll();
     notify(SightCEFEventTerminated, nil);
   }
  private:
@@ -233,6 +269,7 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
     if (changed) changed(event, value);
   }
   SightCEFPage *__strong page_;
+  CefRefPtr<ChromiumDownloads> downloads_;
   IMPLEMENT_REFCOUNTING(PageClient);
 };
 }
@@ -240,12 +277,17 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
 @implementation SightCEFPage {
   SightCEFContext *_context;
   CefRefPtr<CefBrowser> _browser;
+  CefRefPtr<ChromiumDownloads> _downloads;
   NSURL *_pending;
   BOOL _creating;
   BOOL _closed;
 }
 - (instancetype)initWithContext:(SightCEFContext *)context {
-  if ((self = [super initWithFrame:NSMakeRect(0, 0, 640, 420)])) _context = context;
+  if ((self = [super initWithFrame:NSMakeRect(0, 0, 640, 420)])) {
+    _context = context;
+    __weak SightCEFPage *page = self;
+    _downloads = new ChromiumDownloads(self, fixtureURL, ^{ [page finishClosingIfReady]; });
+  }
   return self;
 }
 - (void)viewDidMoveToWindow {
@@ -267,7 +309,7 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
   ++browserCount;
   // Alloy loads a supplied initial URL even if the tab was stopped or closed
   // during creation. Submit only the current pending navigation in created:.
-  CefBrowserHost::CreateBrowser(info, new PageClient(self), CefString(),
+  CefBrowserHost::CreateBrowser(info, new PageClient(self, _downloads), CefString(),
                                 CefBrowserSettings(), nullptr, _context->context);
 }
 - (void)creationFailed {
@@ -279,6 +321,7 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
   _creating = NO;
   if (_closed) { browser->GetHost()->CloseBrowser(true); return; }
   _browser = browser;
+  if (!_context->requests->ready()) { [self creationFailed]; return; }
   browser->GetHost()->SetAccessibilityState(STATE_ENABLED);
   NSView *child = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
   child.frame = self.bounds;
@@ -291,7 +334,7 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
 }
 - (void)openURL:(NSURL *)url {
   if (_closed) return;
-  if (!fixtureURL(url)) {
+  if (!fixtureURL(url) || (_browser && !_context->requests->ready())) {
     if (self.changed) self.changed(SightCEFEventFailed, nil);
     return;
   }
@@ -321,6 +364,12 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
   _closed = YES;
   _pending = nil;
   self.changed = nil;
+  self.downloadRequested = nil;
+  _downloads->close();
+  [self finishClosingIfReady];
+}
+- (void)finishClosingIfReady {
+  if (!_closed || !_downloads->empty()) return;
   if (_browser) _browser->GetHost()->CloseBrowser(true);
   _browser = nullptr;
   _context = nil;

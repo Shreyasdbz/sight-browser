@@ -59,7 +59,6 @@ struct BrowserView: View {
   @State private var findText = ""
   @State private var findFeedback: String?
   @State private var findTask: Task<Void, Never>?
-  @State private var showDownloads = false
   @State private var showExtensions = false
   @State private var naming: NameAction?
   @State private var name = ""
@@ -107,7 +106,7 @@ struct BrowserView: View {
     WorkspaceSplitView(
       hasRail: browser.appearance.layout != .horizontal,
       autoHide: browser.appearance.autoHidesRail, revealed: $railRevealed,
-      keepsRailOpen: keyboardRail || showDownloads || showExtensions || browser.extensions?.needsPopupAnchor == true,
+      keepsRailOpen: keyboardRail || browser.showsDownloads || showExtensions || browser.extensions?.needsPopupAnchor == true,
       revealWithKeyboard: revealRail
     ) {
       sidebar
@@ -209,6 +208,11 @@ struct BrowserView: View {
           }
         }
         dismissAddressSuggestions()
+      }
+      .onChange(of: browser.showsDownloads) {
+        if browser.showsDownloads && browser.appearance.layout == .vertical && browser.appearance.autoHidesRail {
+          railRevealed = true
+        }
       }
       .onChange(of: browser.appearance.autoHidesRail) { railRevealed = false }
       .onChange(of: railRevealed) { if !railRevealed { keyboardRail = false } }
@@ -1028,8 +1032,8 @@ struct BrowserView: View {
     .disabled(!browser.canToggleReader)
     control("Close Tab", image: "xmark.square", id: "close-tab", action: browser.closeSelected)
       .disabled(!browser.ready)
-    control("Downloads", image: "arrow.down.circle", id: "downloads") { showDownloads.toggle() }
-      .popover(isPresented: $showDownloads) { downloadList }
+    control("Downloads", image: "arrow.down.circle", id: "downloads") { browser.showsDownloads.toggle() }
+      .popover(isPresented: $browser.showsDownloads) { downloadList }
     if let extensions = browser.extensions, !browser.isPrivateSelection {
       ForEach(extensions.items.filter { $0.enabled && extensions.hasAction($0.id) }.prefix(3)) {
         item in

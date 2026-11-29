@@ -131,6 +131,23 @@ The harness starts a server on a random loopback port and launches the extension
 
 The ordinary Sight build has no CEF SDK or CMake dependency. The resulting study bundle uses local ad hoc signing, includes the upstream notices, and registers no file or URL handlers. Durable encrypted profiles have a [separate Keychain identity gate](https://github.com/Shreyasdbz/sight-browser/issues/97). The production engine selector, general web permissions, downloads, spoken VoiceOver, signing and update drills remain under [engine choice #41](https://github.com/Shreyasdbz/sight-browser/issues/41). WebKit remains the release engine.
 
+### Saving attachments in embedded Chromium
+
+The selected tab hands the original CEF download to Sight’s Downloads surface. After the user chooses a new file, CEF continues that request into temporary storage. Cancel discards the transfer. The same destination sheet and status list serve both engines. Open the list from the toolbar or with **Option+Cmd+L**. The native test activated links by pointer and keyboard. Chromium can require another user gesture for successive downloads. [Download acceptance criteria](https://github.com/Shreyasdbz/sight-browser/issues/101) · [CEF download callbacks](https://github.com/chromiumembedded/cef/blob/23f1736/include/cef_download_handler.h)
+
+Chromium can allocate an intermediate file before the destination callback. The host sets and reads back the download directory on the global, regular and private request contexts before navigation. Each process holds an exclusive lock on its own temporary directory. Normal Quit drains transfers and removes the directory. The next valid launch reclaims a crashed process’s Chromium scratch directory while preserving directories locked by live instances. A force quit during the final copy can also leave a temporary file in macOS’s item replacement directory on the chosen volume.
+
+After Chromium finishes, Sight copies file contents in bounded chunks on a worker, marks the staged copy as a web download and publishes it on the chosen volume with `RENAME_EXCL`. An existing file or symlink keeps its place even if it appeared during the transfer. The user’s file contains no copied browser-origin attributes. A private session discards its transfer list and cancels incomplete downloads when its last tab closes. Explicitly saved files belong to the user. [Search’s native transfer handoff](https://github.com/driceroland/Search/blob/10ed7b29db4b90f60fd9abf31355b073d2d5bec4/Sources/Search/Browser.swift#L9050) · [Chromium’s intermediate file](https://github.com/chromium/chromium/blob/158.0.8127.89/components/download/internal/common/base_file.cc#L131-L165)
+
+Sight’s visible Downloads list lasts for the session. In a retained study profile Chromium also kept regular download rows in its History database after Quit. The same profile contained none of the private fixture’s unique address, filename or cookie markers. Regular engine-history retention remains a release dependency for durable Chromium browsing. [Retention gate #102](https://github.com/Shreyasdbz/sight-browser/issues/102)
+
+Run the download check on the physical Mac with the development study, a visible window and an Accessibility-authorized driver. The harness chooses destinations in its own temporary directory.
+
+```sh
+python3 testing/engine-spike/embedded-tab/check-downloads.py "$study/build/ChromiumStudy.app"
+python3 testing/engine-spike/embedded-tab/check-download-scratch.py
+```
+
 ### Page zoom and private profiles
 
 Zoom In, Zoom Out and Actual Size use CEF’s native page zoom in the embedded study. Chromium sets the zoom for the site in its own request context. The regular default workspace uses the `Sight Default` directory. Named regular profiles keep their UUID directories. Chromium’s internal `Default` profile stays free of Sight browsing data because CEF creates off-the-record contexts from it. At initialization, Chromium copies the parent’s site zoom levels and subscribes to later changes. [CEF context creation](https://github.com/chromiumembedded/cef/blob/23f1736/libcef/browser/chrome/chrome_browser_context.cc#L149-L166) · [Chromium zoom inheritance](https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/chrome/browser/profiles/off_the_record_profile_impl.cc#326)

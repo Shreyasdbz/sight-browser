@@ -172,6 +172,7 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
       await browser.flush()
       #if DEBUG && SIGHT_CHROMIUM_STUDY
       browser.closePages()
+      await browser.downloads.stopForShutdown()
       SightCEFShutdown { sender.reply(toApplicationShouldTerminate: true) }
       #else
       sender.reply(toApplicationShouldTerminate: true)
@@ -395,6 +396,9 @@ private struct BrowserCommands: Commands {
         .disabled(browser.status.committedURL == nil || browser.isPrivateSelection || browser.savingBookmarkImport)
     }
     CommandMenu("Browser") {
+      Button("Downloads") { browser.showsDownloads.toggle() }
+        .keyboardShortcut("l", modifiers: [.command, .option])
+        .disabled(browserWindow != true || !browser.ready || NSApp.keyWindow?.attachedSheet != nil)
       if let id = browser.session.selectedID, let document = browser.document(for: id) as? LocalMarkdownDocument {
         Button("Previous Document Heading") { document.moveHeading(forward: false) }
           .keyboardShortcut(.upArrow, modifiers: [.command, .control])
