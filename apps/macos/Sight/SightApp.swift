@@ -38,7 +38,7 @@ struct SightApp: App {
     Window(windowTitle, id: "sight-browser") {
       BrowserView(browser: delegate.browser)
         .frame(minWidth: 640, minHeight: 420)
-        .focusedSceneValue(\.sightBrowserWindow, true)
+        .focusedSceneValue(delegate.browser)
         .task {
           await delegate.browser.start()
           delegate.startWorkspace()
@@ -47,7 +47,7 @@ struct SightApp: App {
         .onOpenURL { delegate.browser.openDocumentOrLink($0) }
     }
     .defaultSize(BrowserWindowSize.standard)
-    .commands { BrowserCommands(browser: delegate.browser, settingsPage: $settingsPage) }
+    .commands { BrowserCommands(primaryBrowser: delegate.browser, settingsPage: $settingsPage) }
 
     Settings {
       VStack(spacing: 0) {
@@ -75,7 +75,6 @@ struct SightApp: App {
         }
       }
       .frame(width: 440, height: 340)
-      .focusedSceneValue(\.sightBrowserWindow, false)
     }
   }
 }
@@ -261,19 +260,26 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
 extension FocusedValues {
   @Entry var revealSightRail: (() -> Void)?
   @Entry var numberedSightTabs: DisplayedTabs?
-  @Entry var sightBrowserWindow: Bool?
 }
 
 @MainActor
 private struct BrowserCommands: Commands {
-  let browser: BrowserController
+  let primaryBrowser: BrowserController
+  @FocusedValue(BrowserController.self) private var focusedBrowser
   @Binding var settingsPage: SettingsPage
   @Environment(\.openSettings) private var openSettings
   @FocusedValue(\.revealSightRail) private var revealRail
   @FocusedValue(\.numberedSightTabs) private var numberedTabs
-  @FocusedValue(\.sightBrowserWindow) private var browserWindow
   @State private var requestingDefault = false
   @State private var defaultBrowserResult: String?
+
+  // AppKit can miss the first shortcut after Settings closes if its menu item
+  // disappeared. Keep the items mounted and disable the group outside browser windows.
+  private func windowItems<Content: View>(
+    @ViewBuilder _ content: (BrowserController) -> Content
+  ) -> some View {
+    content(focusedBrowser ?? primaryBrowser).disabled(focusedBrowser == nil)
+  }
 
   private func requestDefaultBrowser() {
     guard !requestingDefault else { return }
@@ -315,7 +321,7 @@ private struct BrowserCommands: Commands {
     return .general
   }
 
-  private func chooseDocument() {
+  private func chooseDocument(in browser: BrowserController) {
     guard let window = NSApp.keyWindow, window.attachedSheet == nil, window.sheetParent == nil else { return }
     let panel = NSOpenPanel()
     panel.title = "Open File"
@@ -328,7 +334,7 @@ private struct BrowserCommands: Commands {
     }
   }
 
-  private func exportPage(_ format: PageExportSource.Format) {
+  private func exportPage(_ format: PageExportSource.Format, in browser: BrowserController) {
     guard let source = browser.pageExportSource(format), let window = browser.pageActionAnchor?.window,
       window.attachedSheet == nil else { return }
     let panel = NSSavePanel()
@@ -351,7 +357,7 @@ private struct BrowserCommands: Commands {
     }
   }
 
-  @ViewBuilder private var splitCommands: some View {
+  @ViewBuilder private func splitCommands(in browser: BrowserController) -> some View {
     let candidates = browser.session.splitCandidates
     let group = browser.session.activeSplit
     Menu(group == nil ? "Split Tab With" : "Add Tab to Split") {
@@ -363,32 +369,30 @@ private struct BrowserCommands: Commands {
         }
       }
     }
-    .disabled(browserWindow != true || !browser.ready || candidates.isEmpty)
+    .disabled(!browser.ready || candidates.isEmpty)
     if let group {
       Button(group.tabs.count == 2 ? "Focus Left Pane" : "Focus Previous Pane") {
         if group.tabs.count == 2 { browser.focusSplitPaneFromMenu(group.left) }
         else { browser.focusNextSplitPane(-1) }
       }
         .keyboardShortcut(.leftArrow, modifiers: [.command, .control])
-        .disabled(browserWindow != true || (group.tabs.count > 2 && !browser.canMoveFocusedPane(by: -1)))
+        .disabled(group.tabs.count > 2 && !browser.canMoveFocusedPane(by: -1))
       Button(group.tabs.count == 2 ? "Focus Right Pane" : "Focus Next Pane") {
         if group.tabs.count == 2 { browser.focusSplitPaneFromMenu(group.right) }
         else { browser.focusNextSplitPane(1) }
       }
         .keyboardShortcut(.rightArrow, modifiers: [.command, .control])
-        .disabled(browserWindow != true || (group.tabs.count > 2 && !browser.canMoveFocusedPane(by: 1)))
+        .disabled(group.tabs.count > 2 && !browser.canMoveFocusedPane(by: 1))
       Button("Move Pane Left") { browser.moveFocusedPane(by: -1) }
         .keyboardShortcut(.leftArrow, modifiers: [.control, .command, .shift])
-        .disabled(browserWindow != true || !browser.canMoveFocusedPane(by: -1))
+        .disabled(!browser.canMoveFocusedPane(by: -1))
       Button("Move Pane Right") { browser.moveFocusedPane(by: 1) }
         .keyboardShortcut(.rightArrow, modifiers: [.control, .command, .shift])
-        .disabled(browserWindow != true || !browser.canMoveFocusedPane(by: 1))
+        .disabled(!browser.canMoveFocusedPane(by: 1))
       if group.tabs.count > 2 {
         Button("Remove Pane from Split", action: browser.removeFocusedPane)
-          .disabled(browserWindow != true)
       }
       Button("Separate Split Tabs", action: browser.separateSplit)
-        .disabled(browserWindow != true)
     }
     Divider()
   }
@@ -402,214 +406,226 @@ private struct BrowserCommands: Commands {
     }
     #endif
     CommandGroup(replacing: .newItem) {
-      Button("New Tab", action: browser.openTab)
-        .keyboardShortcut("t", modifiers: .command)
-        .disabled(!browser.ready)
-      Button("New Private Tab", action: browser.openPrivateTab)
-        .keyboardShortcut("n", modifiers: [.command, .shift])
-        .disabled(!browser.ready)
-      Button("New Regular Tab", action: browser.openRegularTab)
-        .disabled(!browser.ready || !browser.isPrivateSelection)
-      Button("Duplicate Tab") { browser.duplicateTab(browser.session.selectedID) }
-        .disabled(browserWindow != true || !browser.canDuplicateSelectedTab)
-      Divider()
-      Button("Open File…", action: chooseDocument)
-        .keyboardShortcut("o", modifiers: .command)
-        .disabled(browserWindow != true || !browser.ready)
-    }
-    CommandGroup(replacing: .saveItem) {
-      Button("Export as PDF…") { exportPage(.pdf) }
-        .disabled(browserWindow != true || browser.exportablePageURL == nil)
-      Button("Save Page As…") { exportPage(.webArchive) }
-        .keyboardShortcut("s", modifiers: .command)
-        .disabled(browserWindow != true || browser.exportablePageURL == nil)
-      Divider()
-      if browserWindow == false {
-        Button("Close Settings") { NSApp.keyWindow?.performClose(nil) }
-          .keyboardShortcut("w", modifiers: .command)
-      } else {
-        Button("Close Tab", action: browser.closeSelected)
-          .keyboardShortcut("w", modifiers: .command)
+      windowItems { browser in
+        Button("New Tab", action: browser.openTab)
+          .keyboardShortcut("t", modifiers: .command)
+          .disabled(!browser.ready)
+        Button("New Private Tab", action: browser.openPrivateTab)
+          .keyboardShortcut("n", modifiers: [.command, .shift])
+          .disabled(!browser.ready)
+        Button("New Regular Tab", action: browser.openRegularTab)
+          .disabled(!browser.ready || !browser.isPrivateSelection)
+        Button("Duplicate Tab") { browser.duplicateTab(browser.session.selectedID) }
+          .disabled(!browser.canDuplicateSelectedTab)
+        Divider()
+        Button("Open File…") { chooseDocument(in: browser) }
+          .keyboardShortcut("o", modifiers: .command)
           .disabled(!browser.ready)
       }
-      if browserWindow == true, let numberedTabs {
-        RelatedTabCloseButtons(browser: browser, reference: nil, spaceID: browser.session.selectedSpaceID,
-                               profileID: browser.profile.id, expanded: numberedTabs.expanded)
-      }
-      Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
-        .keyboardShortcut("w", modifiers: [.command, .shift])
     }
-    CommandGroup(replacing: .printItem) {
-      Button("Share Page…", action: browser.shareSelectedPage)
-        .disabled(browserWindow != true || browser.shareablePageURL == nil)
-      Button("Print…") {
-        guard let window = browser.selectedDisplayedView?.window,
-          let operation = browser.printOperation()
-        else { return }
-        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
-      }
-      .keyboardShortcut("p", modifiers: .command)
-      .disabled(!browser.canPrint)
-    }
-    CommandGroup(after: .textEditing) {
-      Button("Find in Page", action: browser.requestFind)
-        .keyboardShortcut("f", modifiers: .command)
-        .disabled(!browser.canFind)
-    }
-    CommandGroup(after: .toolbar) {
-      Picker("Browser Layout", selection: Binding(
-        get: { browser.appearance.layout },
-        set: { browser.appearance.layout = $0 }
-      )) {
-        ForEach(BrowserLayout.allCases) { layout in Text(layout.title).tag(layout) }
-      }
-      .pickerStyle(.menu)
-      Button(browser.appearance.showsBookmarks ? "Hide Bookmarks Bar" : "Show Bookmarks Bar") {
-        browser.appearance.showsBookmarks.toggle()
-      }.keyboardShortcut("d", modifiers: [.command, .shift])
-      Button(browser.appearance.layout == .vertical
-             ? (browser.appearance.zenMode ? "Exit Zen Mode" : "Enter Zen Mode")
-             : (browser.appearance.autoHidesRail ? "Keep Tab Rail Visible" : "Auto-Hide Tab Rail")) {
-        browser.appearance.autoHidesRail.toggle()
-      }
-      .keyboardShortcut("b", modifiers: .command)
-      .disabled(browser.appearance.layout == .horizontal)
-      Button("Reveal Tab Rail") { revealRail?() }
-        .keyboardShortcut("b", modifiers: [.command, .option])
-        .disabled(revealRail == nil)
-    }
-    CommandMenu("Library") {
-      Button("History") { browser.showLibrary(.history) }
-        .keyboardShortcut("y", modifiers: .command)
-      Button("Reading List") { browser.showLibrary(.readingList) }
-      Button("Bookmarks") { browser.showLibrary(.bookmarks) }
-        .keyboardShortcut("b", modifiers: [.command, .shift])
-      Button("Add Bookmark", action: browser.bookmarkSelected)
-        .keyboardShortcut("d", modifiers: .command)
-        .disabled(browser.status.committedURL == nil || browser.isPrivateSelection || browser.savingBookmarkImport)
-    }
-    CommandMenu("Browser") {
-      Button("Downloads") { browser.showsDownloads.toggle() }
-        .keyboardShortcut("l", modifiers: [.command, .option])
-        .disabled(browserWindow != true || !browser.ready || NSApp.keyWindow?.attachedSheet != nil)
-      if let id = browser.session.selectedID, let document = browser.document(for: id) as? LocalMarkdownDocument {
-        Button("Previous Document Heading") { document.moveHeading(forward: false) }
-          .keyboardShortcut(.upArrow, modifiers: [.command, .control])
-          .disabled(browserWindow != true)
-        Button("Next Document Heading") { document.moveHeading(forward: true) }
-          .keyboardShortcut(.downArrow, modifiers: [.command, .control])
-          .disabled(browserWindow != true)
+    CommandGroup(replacing: .saveItem) {
+      windowItems { browser in
+        Button("Export as PDF…") { exportPage(.pdf, in: browser) }
+          .disabled(browser.exportablePageURL == nil)
+        Button("Save Page As…") { exportPage(.webArchive, in: browser) }
+          .keyboardShortcut("s", modifiers: .command)
+          .disabled(browser.exportablePageURL == nil)
         Divider()
-      }
-      Button("Tracking Protection Settings…") {
-        settingsPage = .privacy
-        openSettings()
-      }
-      splitCommands
-      if browser.floatingVideoTabID != nil {
-        Button("Return Video to Tab") { browser.endFloatingVideo(returnToSource: true) }
-      } else {
-        Button("Float Video", action: browser.requestFloatingVideo)
-          .disabled(browserWindow != true || !browser.canFloatVideo)
-      }
-      Button("Manage Tab Memory…") {
-        guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
-        browser.openMemoryCleanup()
-      }
-      .disabled(browserWindow != true || !browser.ready || browser.memoryCleanup != nil || browser.diskCleanup != nil || browser.libraryPanel != nil)
-      Button("Manage Website Data…") {
-        guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
-        browser.openDiskCleanup()
-      }
-      .disabled(browserWindow != true || !browser.ready || browser.isPrivateSelection || browser.memoryCleanup != nil || browser.diskCleanup != nil || browser.libraryPanel != nil)
-      Button("Command Palette…") {
-        guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
-        browser.togglePalette()
-      }
-        .keyboardShortcut(browser.siteUsesPaletteKey ? nil : KeyboardShortcut("k", modifiers: .command))
-        .disabled(browserWindow != true || !browser.ready || browser.libraryPanel != nil)
-      Button("Copy Address") { browser.copyAddress(clean: false, to: addressPasteboard) }
-        .keyboardShortcut("c", modifiers: [.command, .shift])
-        .disabled(browser.addressForCopy == nil)
-      Button("Copy Clean Link") { browser.copyAddress(clean: true, to: addressPasteboard) }
-        .disabled(browser.addressForCopy == nil)
-      Button("Paste and Go") { browser.pasteAndGo(from: addressPasteboard) }
-        .keyboardShortcut(.return, modifiers: [.command, .option])
-        .disabled(!browser.ready)
-      Button("Focus Address", action: browser.focusAddress)
-        .keyboardShortcut("l", modifiers: .command)
-      Button("Reopen Closed Tab", action: browser.reopenTab)
-        .keyboardShortcut("t", modifiers: [.command, .shift])
-        .disabled(!browser.session.canReopen)
-      Divider()
-      Button("Next Tab") { browser.stepSelection(1) }
-        .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
-      Button("Previous Tab") { browser.stepSelection(-1) }
-        .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
-      Button("Switch to Last Used Tab") {
-        guard let window = NSApp.keyWindow, window.attachedSheet == nil, window.sheetParent == nil,
-          browser.stepRecentTab(backwards: false) else { return }
-        browser.finishRecentTabSwitch()
-      }
-      .keyboardShortcut(.tab, modifiers: .control)
-      .disabled(browserWindow != true || !browser.canSwitchRecentTabs)
-      Menu("Select Tab by Number") {
-        ForEach(1...9, id: \.self) { number in
-          Button(number == 9 ? "Last Tab" : "Tab \(number)") {
-            guard let window = NSApp.keyWindow, window.attachedSheet == nil, window.sheetParent == nil,
-              let id = numberedTabs?[number] else { return }
-            browser.selectNumberedTab(id)
-          }
-          .keyboardShortcut(KeyEquivalent(Character(String(number))), modifiers: .command)
-          .disabled(numberedTabs?[number] == nil)
+        if let numberedTabs {
+          RelatedTabCloseButtons(browser: browser, reference: nil, spaceID: browser.session.selectedSpaceID,
+                                 profileID: browser.profile.id, expanded: numberedTabs.expanded)
         }
       }
-      .disabled(browserWindow != true || numberedTabs == nil)
-      Button("Move Tab Down") { browser.moveSelected(towardStart: false) }
-        .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
-      Button("Move Tab Up") { browser.moveSelected(towardStart: true) }
-        .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
-      Button("Next Space") { browser.stepSpace(1) }
-        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
-        .disabled(!browser.ready || browser.session.spaces.count < 2)
-      Button("Previous Space") { browser.stepSpace(-1) }
-        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-        .disabled(!browser.ready || browser.session.spaces.count < 2)
-      Button("Pin or Unpin Tab", action: browser.toggleSelectedPin)
-        .keyboardShortcut("p", modifiers: [.command, .shift])
-        .disabled(!browser.ready || browser.session.selectedID == nil)
-      Button("Go to Pin Home", action: browser.goToSelectedPinHome)
-        .keyboardShortcut("h", modifiers: [.command, .shift])
-        .disabled(
-          !browser.ready || browser.session.selectedID.flatMap(browser.session.tab)?.pin == nil)
-      Divider()
-      Button("Go Back", action: browser.goBack)
-        .keyboardShortcut("[", modifiers: .command)
-      Button("Go Forward", action: browser.goForward)
-        .keyboardShortcut("]", modifiers: .command)
-      Button("Reload", action: browser.reload)
-        .keyboardShortcut("r", modifiers: .command)
-        .disabled(browser.session.selectedID.flatMap(browser.session.tab)?.isLocalDocument == true)
-      Button("Reload Page From Origin", action: browser.reloadFromOrigin)
-        .keyboardShortcut("r", modifiers: [.command, .option])
-        .disabled(browserWindow != true || !browser.canReloadFromOrigin)
-      Button("Stop Loading", action: browser.stop)
-        .keyboardShortcut(".", modifiers: .command)
-      Divider()
-      Button(browser.selectedPage?.reader.view == nil ? "Show Reader" : "Hide Reader", action: browser.toggleReader)
-        .keyboardShortcut("r", modifiers: [.command, .shift])
-        .disabled(!browser.canToggleReader)
-      Button("Zoom In") { browser.zoomTarget?.increasePageZoom() }
-        .keyboardShortcut("=", modifiers: .command)
-        .disabled(browser.zoomTarget == nil)
-      Button("Zoom Out") { browser.zoomTarget?.decreasePageZoom() }
-        .keyboardShortcut("-", modifiers: .command)
-        .disabled(browser.zoomTarget == nil)
-      Button("Actual Size") { browser.zoomTarget?.resetPageZoom() }
-        .keyboardShortcut("0", modifiers: .command)
-        .disabled(browser.zoomTarget == nil)
-      Button("Revoke Camera and Microphone Access", action: browser.revokePagePermissions)
-        .disabled(browser.selectedPage == nil || browser.status.committedURL == nil)
+      Button(focusedBrowser == nil ? "Close Window" : "Close Tab") {
+        if let focusedBrowser { focusedBrowser.closeSelected() }
+        else { NSApp.keyWindow?.performClose(nil) }
+      }
+      .keyboardShortcut("w", modifiers: .command)
+      .disabled(focusedBrowser?.ready == false)
+      if focusedBrowser != nil {
+        Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
+          .keyboardShortcut("w", modifiers: [.command, .shift])
+      }
+    }
+    CommandGroup(replacing: .printItem) {
+      windowItems { browser in
+        Button("Share Page…", action: browser.shareSelectedPage)
+          .disabled(browser.shareablePageURL == nil)
+        Button("Print…") {
+          guard let window = browser.selectedDisplayedView?.window,
+            let operation = browser.printOperation()
+          else { return }
+          operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        }
+        .keyboardShortcut("p", modifiers: .command)
+        .disabled(!browser.canPrint)
+      }
+    }
+    CommandGroup(after: .textEditing) {
+      Button("Find in Page") { focusedBrowser?.requestFind() }
+        .keyboardShortcut("f", modifiers: .command)
+        .disabled(focusedBrowser?.canFind != true)
+    }
+    CommandGroup(after: .toolbar) {
+      windowItems { browser in
+        Picker("Browser Layout", selection: Binding(
+          get: { browser.appearance.layout },
+          set: { browser.appearance.layout = $0 }
+        )) {
+          ForEach(BrowserLayout.allCases) { layout in Text(layout.title).tag(layout) }
+        }
+        .pickerStyle(.menu)
+        Button(browser.appearance.showsBookmarks ? "Hide Bookmarks Bar" : "Show Bookmarks Bar") {
+          browser.appearance.showsBookmarks.toggle()
+        }.keyboardShortcut("d", modifiers: [.command, .shift])
+        Button(browser.appearance.layout == .vertical
+               ? (browser.appearance.zenMode ? "Exit Zen Mode" : "Enter Zen Mode")
+               : (browser.appearance.autoHidesRail ? "Keep Tab Rail Visible" : "Auto-Hide Tab Rail")) {
+          browser.appearance.autoHidesRail.toggle()
+        }
+        .keyboardShortcut("b", modifiers: .command)
+        .disabled(browser.appearance.layout == .horizontal)
+        Button("Reveal Tab Rail") { revealRail?() }
+          .keyboardShortcut("b", modifiers: [.command, .option])
+          .disabled(revealRail == nil)
+      }
+    }
+    CommandMenu("Library") {
+      windowItems { browser in
+        Button("History") { browser.showLibrary(.history) }
+          .keyboardShortcut("y", modifiers: .command)
+        Button("Reading List") { browser.showLibrary(.readingList) }
+        Button("Bookmarks") { browser.showLibrary(.bookmarks) }
+          .keyboardShortcut("b", modifiers: [.command, .shift])
+        Button("Add Bookmark", action: browser.bookmarkSelected)
+          .keyboardShortcut("d", modifiers: .command)
+          .disabled(browser.status.committedURL == nil || browser.isPrivateSelection || browser.savingBookmarkImport)
+      }
+    }
+    CommandMenu("Browser") {
+      windowItems { browser in
+        Button("Downloads") { browser.showsDownloads.toggle() }
+          .keyboardShortcut("l", modifiers: [.command, .option])
+          .disabled(!browser.ready || NSApp.keyWindow?.attachedSheet != nil)
+        if let focusedBrowser, let id = focusedBrowser.session.selectedID,
+          let document = focusedBrowser.document(for: id) as? LocalMarkdownDocument
+        {
+          Button("Previous Document Heading") { document.moveHeading(forward: false) }
+            .keyboardShortcut(.upArrow, modifiers: [.command, .control])
+          Button("Next Document Heading") { document.moveHeading(forward: true) }
+            .keyboardShortcut(.downArrow, modifiers: [.command, .control])
+          Divider()
+        }
+        Button("Tracking Protection Settings…") {
+          settingsPage = .privacy
+          openSettings()
+        }
+        if let focusedBrowser { splitCommands(in: focusedBrowser) }
+        if browser.floatingVideoTabID != nil {
+          Button("Return Video to Tab") { browser.endFloatingVideo(returnToSource: true) }
+        } else {
+          Button("Float Video", action: browser.requestFloatingVideo)
+            .disabled(!browser.canFloatVideo)
+        }
+        Button("Manage Tab Memory…") {
+          guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
+          browser.openMemoryCleanup()
+        }
+        .disabled(!browser.ready || browser.memoryCleanup != nil || browser.diskCleanup != nil || browser.libraryPanel != nil)
+        Button("Manage Website Data…") {
+          guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
+          browser.openDiskCleanup()
+        }
+        .disabled(!browser.ready || browser.isPrivateSelection || browser.memoryCleanup != nil || browser.diskCleanup != nil || browser.libraryPanel != nil)
+        Button("Command Palette…") {
+          guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
+          browser.togglePalette()
+        }
+          .keyboardShortcut(browser.siteUsesPaletteKey ? nil : KeyboardShortcut("k", modifiers: .command))
+          .disabled(!browser.ready || browser.libraryPanel != nil)
+        Button("Copy Address") { browser.copyAddress(clean: false, to: addressPasteboard) }
+          .keyboardShortcut("c", modifiers: [.command, .shift])
+          .disabled(browser.addressForCopy == nil)
+        Button("Copy Clean Link") { browser.copyAddress(clean: true, to: addressPasteboard) }
+          .disabled(browser.addressForCopy == nil)
+        Button("Paste and Go") { browser.pasteAndGo(from: addressPasteboard) }
+          .keyboardShortcut(.return, modifiers: [.command, .option])
+          .disabled(!browser.ready)
+        Button("Focus Address", action: browser.focusAddress)
+          .keyboardShortcut("l", modifiers: .command)
+        Button("Reopen Closed Tab", action: browser.reopenTab)
+          .keyboardShortcut("t", modifiers: [.command, .shift])
+          .disabled(!browser.session.canReopen)
+        Divider()
+        Button("Next Tab") { browser.stepSelection(1) }
+          .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+        Button("Previous Tab") { browser.stepSelection(-1) }
+          .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+        Button("Switch to Last Used Tab") {
+          guard let window = NSApp.keyWindow, window.attachedSheet == nil, window.sheetParent == nil,
+            browser.stepRecentTab(backwards: false) else { return }
+          browser.finishRecentTabSwitch()
+        }
+        .keyboardShortcut(.tab, modifiers: .control)
+        .disabled(!browser.canSwitchRecentTabs)
+        Menu("Select Tab by Number") {
+          ForEach(1...9, id: \.self) { number in
+            Button(number == 9 ? "Last Tab" : "Tab \(number)") {
+              guard let window = NSApp.keyWindow, window.attachedSheet == nil, window.sheetParent == nil,
+                let id = numberedTabs?[number] else { return }
+              browser.selectNumberedTab(id)
+            }
+            .keyboardShortcut(KeyEquivalent(Character(String(number))), modifiers: .command)
+            .disabled(numberedTabs?[number] == nil)
+          }
+        }
+        .disabled(numberedTabs == nil)
+        Button("Move Tab Down") { browser.moveSelected(towardStart: false) }
+          .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
+        Button("Move Tab Up") { browser.moveSelected(towardStart: true) }
+          .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
+        Button("Next Space") { browser.stepSpace(1) }
+          .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+          .disabled(!browser.ready || browser.session.spaces.count < 2)
+        Button("Previous Space") { browser.stepSpace(-1) }
+          .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+          .disabled(!browser.ready || browser.session.spaces.count < 2)
+        Button("Pin or Unpin Tab", action: browser.toggleSelectedPin)
+          .keyboardShortcut("p", modifiers: [.command, .shift])
+          .disabled(!browser.ready || browser.session.selectedID == nil)
+        Button("Go to Pin Home", action: browser.goToSelectedPinHome)
+          .keyboardShortcut("h", modifiers: [.command, .shift])
+          .disabled(
+            !browser.ready || browser.session.selectedID.flatMap(browser.session.tab)?.pin == nil)
+        Divider()
+        Button("Go Back", action: browser.goBack)
+          .keyboardShortcut("[", modifiers: .command)
+        Button("Go Forward", action: browser.goForward)
+          .keyboardShortcut("]", modifiers: .command)
+        Button("Reload", action: browser.reload)
+          .keyboardShortcut("r", modifiers: .command)
+          .disabled(browser.session.selectedID.flatMap(browser.session.tab)?.isLocalDocument == true)
+        Button("Reload Page From Origin", action: browser.reloadFromOrigin)
+          .keyboardShortcut("r", modifiers: [.command, .option])
+          .disabled(!browser.canReloadFromOrigin)
+        Button("Stop Loading", action: browser.stop)
+          .keyboardShortcut(".", modifiers: .command)
+        Divider()
+        Button(browser.selectedPage?.reader.view == nil ? "Show Reader" : "Hide Reader", action: browser.toggleReader)
+          .keyboardShortcut("r", modifiers: [.command, .shift])
+          .disabled(!browser.canToggleReader)
+        Button("Zoom In") { browser.zoomTarget?.increasePageZoom() }
+          .keyboardShortcut("=", modifiers: .command)
+          .disabled(browser.zoomTarget == nil)
+        Button("Zoom Out") { browser.zoomTarget?.decreasePageZoom() }
+          .keyboardShortcut("-", modifiers: .command)
+          .disabled(browser.zoomTarget == nil)
+        Button("Actual Size") { browser.zoomTarget?.resetPageZoom() }
+          .keyboardShortcut("0", modifiers: .command)
+          .disabled(browser.zoomTarget == nil)
+        Button("Revoke Camera and Microphone Access", action: browser.revokePagePermissions)
+          .disabled(browser.selectedPage == nil || browser.status.committedURL == nil)
+      }
     }
   }
 }

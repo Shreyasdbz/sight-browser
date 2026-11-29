@@ -127,6 +127,37 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertTrue(identity.exists)
   }
 
+  func testTabCommandsFollowFocusBetweenBrowserAndSettings() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+    XCTAssertTrue(app.buttons["tab-0"].waitForExistence(timeout: 8))
+
+    app.typeKey(",", modifierFlags: .command)
+    let settings = app.windows["Sight Settings"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 5))
+    app.typeKey("t", modifierFlags: .command)
+    app.typeKey("n", modifierFlags: [.command, .shift])
+    app.typeKey("l", modifierFlags: .command)
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["tab-0"].exists)
+    XCTAssertFalse(app.buttons["tab-1"].exists)
+
+    app.typeKey("t", modifierFlags: .command)
+    XCTAssertTrue(app.buttons["tab-1"].waitForExistence(timeout: 5))
+    app.typeKey("l", modifierFlags: .command)
+    app.typeText("window-command-fixture")
+    XCTAssertEqual(app.textFields["address"].value as? String, "window-command-fixture")
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(app.buttons["tab-1"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["tab-0"].exists)
+  }
+
   func testTrackingProtectionSettingsKeepTheSiteChoiceAndCloseWithoutClosingItsTab() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
