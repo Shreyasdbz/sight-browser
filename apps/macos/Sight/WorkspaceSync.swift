@@ -137,6 +137,7 @@ final class WorkspaceSync {
       }
       try Task.checkCancellation()
       display(target)
+      var waitingForDownload = false
       var activeError: Error?
       var saved = false
       let profileID = browser.profile.id
@@ -148,6 +149,8 @@ final class WorkspaceSync {
           // A newer edit can arrive between the local write and its receipt.
           lastProfile = try await target.folder.lastAcknowledgedProfile(id: profileID)
         }
+      } catch SharedProfileFolder.FolderError.awaitingDownload {
+        waitingForDownload = true
       } catch { activeError = error }
       try Task.checkCancellation()
       var otherError: Error?
@@ -155,10 +158,18 @@ final class WorkspaceSync {
         do {
           let othersSaved = try await exchangeOtherProfiles(in: target.folder)
           saved = saved && othersSaved
+        } catch SharedProfileFolder.FolderError.awaitingDownload {
+          waitingForDownload = true
         } catch { otherError = error }
       }
       try Task.checkCancellation()
-      let indexSaved = try await synchronizeIndex(in: target)
+      do {
+        let indexSaved = try await synchronizeIndex(in: target)
+        saved = saved && indexSaved
+      } catch SharedProfileFolder.FolderError.awaitingDownload {
+        waitingForDownload = true
+      }
+      try Task.checkCancellation()
       if let reason = target.unavailable {
         switch reason {
         case .differentDirectory, .differentAccount:
@@ -167,15 +178,13 @@ final class WorkspaceSync {
         }
         return
       }
+      if let activeError { throw activeError }
       if let otherError {
         if otherError is CancellationError { throw otherError }
-        if case SharedProfileFolder.FolderError.awaitingDownload = otherError { throw otherError }
-        if let activeError { throw activeError }
         status = "Some profiles couldn’t sync. Sight will retry."
         return
       }
-      saved = saved && indexSaved
-      if let activeError { throw activeError }
+      if waitingForDownload { throw SharedProfileFolder.FolderError.awaitingDownload }
       status =
         saved ? "Saved to the workspace folder." : "Waiting for the local profile to finish saving."
     } catch is CancellationError {
@@ -227,6 +236,7 @@ final class WorkspaceSync {
     let known = Set(localIDs)
     let ids = localIDs + listing.namedIDs.filter { !known.contains($0) }.map(Optional.some)
     var firstError: Error?
+    var waitingForDownload = false
     var saved = true
     for id in ids where id != browser.profile.id {
       try Task.checkCancellation()
@@ -234,12 +244,15 @@ final class WorkspaceSync {
         let received = try await browser.synchronizeInactiveProfile(
           id, with: folder, listing: listing)
         saved = saved && received
+      } catch SharedProfileFolder.FolderError.awaitingDownload {
+        waitingForDownload = true
       } catch {
         // Report the error after healthy siblings have had a chance to sync.
         if firstError == nil { firstError = error }
       }
     }
     if let firstError { throw firstError }
+    if waitingForDownload { throw SharedProfileFolder.FolderError.awaitingDownload }
     return saved
   }
 

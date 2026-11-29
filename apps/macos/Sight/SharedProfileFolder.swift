@@ -14,20 +14,26 @@ actor SharedProfileFolder {
     case overlappingFolders
   }
 
+  private let requestDownload: @Sendable (URL) throws -> Void
   private let verifyDirectory: @Sendable () throws -> Void
   private let root: URL
   let stateDirectory: URL
   private static let maximumBytes = 64 * 1024 * 1024
 
   /// The location owner supplies a separate local state directory for each workspace selection.
-  init(root: URL, stateDirectory: URL, verifyDirectory: @escaping @Sendable () throws -> Void = {})
-    throws
-  {
+  init(
+    root: URL, stateDirectory: URL,
+    requestDownload: @escaping @Sendable (URL) throws -> Void = {
+      try FileManager.default.startDownloadingUbiquitousItem(at: $0)
+    },
+    verifyDirectory: @escaping @Sendable () throws -> Void = {}
+  ) throws {
     let shared = root.standardizedFileURL.resolvingSymlinksInPath().pathComponents
     let state = stateDirectory.standardizedFileURL.resolvingSymlinksInPath().pathComponents
     guard root.isFileURL, stateDirectory.isFileURL, !shared.starts(with: state),
       !state.starts(with: shared)
     else { throw FolderError.overlappingFolders }
+    self.requestDownload = requestDownload
     self.verifyDirectory = verifyDirectory
     self.root = root
     self.stateDirectory = stateDirectory
@@ -162,15 +168,9 @@ actor SharedProfileFolder {
 
   func readRecords(_ urls: [URL], incorporate: (Data) throws -> Void) throws {
     try verifyDirectory()
+    try requestPendingDownloads(urls)
     for url in urls {
       try Task.checkCancellation()
-      let status = try url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
-      if url.lastPathComponent.hasSuffix(".json.icloud")
-        || status.ubiquitousItemDownloadingStatus.map({ $0 != .current }) == true
-      {
-        try? FileManager.default.startDownloadingUbiquitousItem(at: url)
-        throw FolderError.awaitingDownload
-      }
       try coordinatedRead(url) { item in
         try incorporate(Self.read(item))
         for conflict in NSFileVersion.unresolvedConflictVersionsOfItem(at: item) ?? [] {
@@ -178,6 +178,31 @@ actor SharedProfileFolder {
         }
       }
     }
+  }
+
+  /// Request every cloud-only or stale writer before reading this profile or index.
+  /// A slow or rejected request must not prevent the provider from fetching its siblings.
+  private func requestPendingDownloads(_ urls: [URL]) throws {
+    var pending = false
+    var firstError: Error?
+    for url in urls {
+      try Task.checkCancellation()
+      do {
+        if !url.lastPathComponent.hasSuffix(".json.icloud") {
+          let status = try url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+          guard let download = status.ubiquitousItemDownloadingStatus, download != .current else { continue }
+        }
+        pending = true
+        try requestDownload(url)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        if firstError == nil { firstError = error }
+      }
+    }
+    try Task.checkCancellation()
+    if let firstError { throw firstError }
+    if pending { throw FolderError.awaitingDownload }
   }
 
   private func exchange(

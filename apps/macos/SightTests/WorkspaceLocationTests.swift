@@ -22,6 +22,128 @@ final class WorkspaceLocationTests: XCTestCase {
     return defaults
   }
 
+  func testCloudOnlyWritersAreRequestedTogetherAndRetriedWithoutPartialPublication() async throws {
+    let files = FileManager.default
+    let root = try directory()
+    let state = try directory()
+    let requests = OSAllocatedUnfairLock(initialState: [String]())
+    let rejectFirst = OSAllocatedUnfairLock(initialState: true)
+    let folder = try SharedProfileFolder(root: root, stateDirectory: state, requestDownload: { url in
+      requests.withLock { $0.append(url.lastPathComponent) }
+      let refused = rejectFirst.withLock { first in
+        defer { first = false }
+        return first
+      }
+      if refused { throw CocoaError(.fileReadNoPermission) }
+    })
+    func profile(_ session: BrowserSession, id: UUID? = nil) -> SharedProfile {
+      SharedProfile(id: id, name: "Fixture", session: session, library: BrowsingLibrary())
+    }
+    var local = BrowserSession()
+    _ = try await folder.prepare(profile(local))
+    let writer = try DeviceProfileCheckpoint.writer(in: state)
+    let own = root.appendingPathComponent("sight-profile-default-" + writer.uuidString + ".json")
+    let before = try Data(contentsOf: own)
+    local.createSpace("Offline edit")
+
+    var peers: [(placeholder: URL, ready: URL, journal: Data)] = []
+    for name in ["Books", "Recipes", "Travel"] {
+      let id = UUID()
+      let filename = "sight-profile-default-" + id.uuidString + ".json"
+      let placeholder = root.appendingPathComponent("." + filename + ".icloud")
+      try Data().write(to: placeholder)
+      var remote = BrowserSession()
+      remote.createSpace(name)
+      let journal = try ProfileJournal(importing: profile(remote), writer: id)
+      peers.append((placeholder, root.appendingPathComponent(filename), try journal.encode()))
+    }
+
+    do {
+      _ = try await folder.prepare(profile(local))
+      XCTFail("The download request failed")
+    } catch let error as CocoaError {
+      XCTAssertEqual(error.code, .fileReadNoPermission)
+    } catch { XCTFail("Expected the provider failure, got \(error)") }
+    let all = peers.map { $0.placeholder.lastPathComponent }.sorted()
+    XCTAssertEqual(requests.withLock { $0.sorted() }, all)
+    XCTAssertEqual(try Data(contentsOf: own), before)
+    requests.withLock { $0.removeAll() }
+    do {
+      _ = try await folder.prepare(profile(local))
+      XCTFail("The profile still has pending writers")
+    } catch SharedProfileFolder.FolderError.awaitingDownload {}
+    XCTAssertEqual(requests.withLock { $0.sorted() }, all)
+    XCTAssertEqual(try Data(contentsOf: own), before)
+
+    let sibling = profile(BrowserSession(), id: UUID())
+    let received = try await folder.prepare(sibling)
+    XCTAssertEqual(received, sibling)
+    func finishDownload(_ peer: (placeholder: URL, ready: URL, journal: Data)) throws {
+      try peer.journal.write(to: peer.ready)
+      try files.removeItem(at: peer.placeholder)
+    }
+    try finishDownload(peers[0])
+    requests.withLock { $0.removeAll() }
+    do {
+      _ = try await folder.prepare(profile(local))
+      XCTFail("One downloaded writer cannot establish the complete profile")
+    } catch SharedProfileFolder.FolderError.awaitingDownload {}
+    XCTAssertEqual(requests.withLock { $0.sorted() }, peers.dropFirst().map { $0.placeholder.lastPathComponent }.sorted())
+    XCTAssertEqual(try Data(contentsOf: own), before)
+    let cached = try await folder.cachedProfile(for: profile(local))
+    XCTAssertEqual(cached, profile(local))
+    for peer in peers.dropFirst() { try finishDownload(peer) }
+    let merged = try await folder.prepare(profile(local))
+    XCTAssertEqual(Set(merged.spaces.map(\.name)), ["Personal", "Offline edit", "Books", "Recipes", "Travel"])
+  }
+
+  func testPendingIndexRequestsStopOnCancellationAndResumeFromTheSameBaseline() async throws {
+    let root = try directory()
+    let local = try directory()
+    let attempts = OSAllocatedUnfairLock(initialState: [URL]())
+    let cancel = OSAllocatedUnfairLock(initialState: true)
+    let folder = try SharedProfileFolder(root: root, stateDirectory: local, requestDownload: { url in
+      attempts.withLock { $0.append(url) }
+      if cancel.withLock({ $0 }) { withUnsafeCurrentTask { $0?.cancel() } }
+    })
+    let index = try SharedWorkspaceIndex(profileOrder: [nil], appearance: .init())
+    let writer = try DeviceProfileCheckpoint.writer(in: local)
+    let own = root.appendingPathComponent("sight-index-" + writer.uuidString + ".json")
+    _ = try await folder.prepareIndex(index, joiningFrom: nil, online: true)
+    let before = try Data(contentsOf: own)
+    let peer = UUID()
+    let stem = ".sight-index-" + peer.uuidString
+    let names = [stem + ".json.icloud", stem + " (conflicted copy).json.icloud"]
+    let items = names.map { root.appendingPathComponent($0) }
+    for item in items { try Data().write(to: item) }
+
+    let cancelled = Task { try await folder.prepareIndex(index, joiningFrom: nil, online: true) }
+    do {
+      _ = try await cancelled.value
+      XCTFail("Expected a cancelled provider scan")
+    } catch is CancellationError {}
+    XCTAssertEqual(attempts.withLock { $0.count }, 1)
+    XCTAssertEqual(try Data(contentsOf: own), before)
+    attempts.withLock { $0.removeAll() }
+    cancel.withLock { $0 = false }
+    do {
+      _ = try await folder.prepareIndex(index, joiningFrom: nil, online: true)
+      XCTFail("Both index files still need downloading")
+    } catch SharedProfileFolder.FolderError.awaitingDownload {}
+    XCTAssertEqual(attempts.withLock { Set($0.map(\.lastPathComponent)) }, Set(names))
+    XCTAssertEqual(try Data(contentsOf: own), before)
+    let remote = try SharedWorkspaceIndex(profileOrder: [nil], appearance: .init(layout: .vertical))
+    var journal = WorkspaceIndexJournal(index, writer: peer)
+    try journal.record(remote, since: index, writer: peer)
+    for item in items {
+      let name = String(item.lastPathComponent.dropFirst().dropLast(".icloud".count))
+      try journal.encode().write(to: root.appendingPathComponent(name))
+      try FileManager.default.removeItem(at: item)
+    }
+    let merged = try await folder.prepareIndex(index, joiningFrom: nil, online: true)
+    XCTAssertEqual(merged, remote)
+  }
+
   func testDriveBindingSurvivesRestartAndRejectsAChangedAccountOrReplacedFolder() async throws {
     let parent = try directory()
     let drive = parent.appendingPathComponent("Drive", isDirectory: true)
@@ -402,7 +524,7 @@ final class WorkspaceLocationTests: XCTestCase {
     let release = DispatchSemaphore(value: 0)
     // The verifier runs on the folder actor. Only its first call pauses.
     let firstCheck = OSAllocatedUnfairLock(initialState: true)
-    let folder = try SharedProfileFolder(root: root, stateDirectory: directory()) {
+    let folder = try SharedProfileFolder(root: root, stateDirectory: directory(), verifyDirectory: {
       let shouldWait = firstCheck.withLock { pending in
         defer { pending = false }
         return pending
@@ -411,7 +533,7 @@ final class WorkspaceLocationTests: XCTestCase {
         read.fulfill()
         _ = release.wait(timeout: .now() + 8)
       }
-    }
+    })
     let syncing = Task {
       try await host.synchronizeInactiveProfile(id, with: folder, listing: listing)
     }
