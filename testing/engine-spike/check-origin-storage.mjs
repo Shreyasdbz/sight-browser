@@ -86,7 +86,7 @@ async function inPage(cdp, url, run, browserContextId) {
   }
 }
 
-async function checkPartition(cdp, top, embedded, seed = false) {
+async function checkPartition(cdp, top, embedded, { seed = false, database = true, browserContextId } = {}) {
   await inPage(cdp, top + '/', async session => {
     const frameURL = embedded + '/partition-frame' + (seed ? '#seed' : '');
     const probe = `new Promise(resolve => {
@@ -97,8 +97,8 @@ async function checkPartition(cdp, top, embedded, seed = false) {
       });
       document.body.append(frame);
     })`;
-    assert.deepEqual(await evaluate(cdp, session, probe), [true, true], 'Cross-site partition lost data');
-  });
+    assert.deepEqual(await evaluate(cdp, session, probe), [true, database], 'Unexpected cross-site partition data');
+  }, browserContextId);
 }
 
 async function withBrowser(run) {
@@ -163,17 +163,57 @@ const settingsOrigins = `(async () => {
   });
 })()`;
 
+// Chromium's own database diagnostic groups backing-store buckets by full storage key.
+// Return only what a cleanup inventory needs. Database names, paths and values stay out.
+async function databaseFootprints(cdp) {
+  const before = requests;
+  const rows = await inPage(cdp, 'chrome://indexeddb-internals/', session => evaluate(cdp, session, `(async () => {
+    const {IdbInternalsHandler} = await import('./indexed_db_internals.mojom-webui.js');
+    const {error, partitions} = await IdbInternalsHandler.getRemote().getAllBucketsAcrossAllStorageKeys();
+    if (error !== null) throw new Error('IndexedDB metadata unavailable');
+    return partitions.flatMap(p => p.originList.flatMap(({origin, storageKeys}) => storageKeys.map(group => ({
+      origin: new URL(origin.scheme + '://' + origin.host + ':' + origin.port).origin,
+      key: group.serializedStorageKey,
+      topHost: group.topLevelSite.siteAsOrigin.host,
+      bytes: group.buckets.reduce((total, b) => total + b.size, 0n).toString(),
+    }))));
+  })()`));
+  assert.equal(requests, before, 'IndexedDB inventory contacted a fixture site');
+  assert.equal(new Set(rows.map(row => row.key)).size, rows.length, 'Duplicate storage key');
+  return rows;
+}
+
+function embeddedKey(rows, origin, top) {
+  // These loopback hosts are distinct schemeful sites. Use the engine-issued key for removal.
+  const matches = rows.filter(row => row.origin === origin && row.topHost === new URL(top).hostname);
+  assert.equal(matches.length, 1, 'Expected one IndexedDB footprint for this embedded site');
+  assert.notEqual(matches[0].key, origin + '/');
+  return matches[0].key;
+}
+
+async function clearDatabaseFootprint(cdp, key) {
+  const before = requests;
+  await inPage(cdp, 'about:blank', session => cdp.send('Storage.clearDataForStorageKey', {
+    storageKey: key, storageTypes: 'indexeddb',
+  }, session));
+  assert.equal(requests, before, 'IndexedDB removal contacted a fixture site');
+}
+
 try {
   const target = await fixtureOrigin();
   const sibling = await fixtureOrigin();
   // Cookies are shared across ports. Use a separate loopback host for single-category fixtures.
   const localOnly = await fixtureOrigin('localhost');
   const databaseOnly = await fixtureOrigin('localhost');
+  const cacheOnly = await fixtureOrigin('localhost');
+  const deletedDatabase = await fixtureOrigin('localhost');
+  const otherEmbeddingSite = await fixtureOrigin('other.localhost');
   const privateOnly = await fixtureOrigin();
   const embeddingSite = await fixtureOrigin('localhost');
   const sources = { target, sibling, localOnly, databaseOnly };
   const inspect = (cdp, origin) => inPage(cdp, origin + '/', session => evaluate(cdp, session, state));
 
+  let selectedPartition;
   await withBrowser(async cdp => {
     for (const origin of [target, sibling]) {
       await inPage(cdp, origin + '/', session => evaluate(cdp, session, seedMixed));
@@ -188,7 +228,21 @@ try {
       assert.equal(await evaluate(cdp, session, 'document.cookie'), '');
       await evaluate(cdp, session, seedDatabase);
     });
-    await checkPartition(cdp, embeddingSite, target, true);
+    await inPage(cdp, cacheOnly + '/', session => evaluate(cdp, session,
+      "caches.open('fixture').then(cache => cache.put('/saved', new Response('fixture data')))"));
+    await inPage(cdp, deletedDatabase + '/', async session => {
+      await evaluate(cdp, session, seedDatabase);
+      assert.equal(await evaluate(cdp, session, `(async () => {
+        await new Promise((yes, no) => {
+          const deletion = indexedDB.deleteDatabase('fixture');
+          deletion.onsuccess = yes;
+          deletion.onerror = no;
+        });
+        return (await indexedDB.databases()).length;
+      })()`), 0);
+    });
+    await checkPartition(cdp, embeddingSite, target, { seed: true });
+    await checkPartition(cdp, otherEmbeddingSite, target, { seed: true });
     await inPage(cdp, target + '/', async session => {
       const markers = await evaluate(cdp, session, `(async () => [
         localStorage.getItem('partition'), (await indexedDB.databases()).some(db => db.name === 'partition')
@@ -220,6 +274,20 @@ try {
         const db = usageBreakdown.find(row => row.storageType === 'indexeddb');
         assert.ok(db && Number.isSafeInteger(db.usage) && db.usage >= 0);
         console.log('IndexedDB-only origin reported ' + db.usage + ' bytes');
+        const rows = await databaseFootprints(cdp);
+        for (const origin of [target, sibling, databaseOnly]) {
+          const row = rows.find(r => r.key === origin + '/');
+          assert.ok(row && BigInt(row.bytes) >= 0n, 'Closed IndexedDB footprint missing');
+        }
+        const footprint = rows.find(row => row.key === databaseOnly + '/');
+        console.log('IndexedDB-only backing store reported ' + footprint.bytes + ' bytes');
+        for (const origin of [cacheOnly, localOnly, privateOnly]) {
+          assert.ok(!rows.some(row => row.origin === origin), 'Non-IndexedDB or private site in inventory');
+        }
+        const residual = rows.find(row => row.key === deletedDatabase + '/');
+        console.log('Deleted last database: ' + (residual ? residual.bytes + ' backing-store bytes remain' : 'no footprint'));
+        selectedPartition = embeddedKey(rows, target, embeddingSite);
+        assert.notEqual(selectedPartition, embeddedKey(rows, target, otherEmbeddingSite));
         // A future runtime may support these off-page. Surface unexpected protocol failures.
         for (const [method, origin, resultField] of [
           ['IndexedDB.requestDatabaseNames', databaseOnly, 'databaseNames'],
@@ -238,6 +306,11 @@ try {
           const beforeClear = requests;
           await cdp.send('Storage.clearDataForStorageKey', { storageKey: target + '/', storageTypes: category }, session);
           assert.equal(requests, beforeClear, 'Removal contacted a fixture site');
+          if (category === 'indexeddb') {
+            const rows = await databaseFootprints(cdp);
+            assert.ok(!rows.some(row => row.key === target + '/'), 'Cleared first-party footprint still listed');
+            assert.equal(embeddedKey(rows, target, embeddingSite), selectedPartition);
+          }
           expected[index] = false;
           assert.deepEqual(await inspect(cdp, target), expected, category + ' scope');
         }
@@ -251,12 +324,41 @@ try {
   });
 
   await withBrowser(async cdp => {
+    const rows = await databaseFootprints(cdp);
+    assert.ok(!rows.some(row => row.key === target + '/'), 'First-party footprint returned after restart');
+    assert.equal(embeddedKey(rows, target, embeddingSite), selectedPartition);
     assert.deepEqual(await inspect(cdp, target), [false, false, false, false, true]);
     await checkPartition(cdp, embeddingSite, target);
     assert.deepEqual(await inspect(cdp, sibling), full);
     assert.equal(await inPage(cdp, localOnly + '/', session => evaluate(cdp, session, "localStorage.getItem('fixture')")), 'kept');
     assert.equal(await inPage(cdp, databaseOnly + '/', session =>
       evaluate(cdp, session, "indexedDB.databases().then(dbs => dbs.some(db => db.name === 'fixture'))")), true);
+
+    await inPage(cdp, target + '/', session => evaluate(cdp, session, seedDatabase));
+    const { browserContextId } = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true });
+    try {
+      await checkPartition(cdp, embeddingSite, target, { seed: true, browserContextId });
+      await clearDatabaseFootprint(cdp, selectedPartition);
+      const residual = rows.find(row => row.key === deletedDatabase + '/');
+      if (residual) await clearDatabaseFootprint(cdp, residual.key);
+      const remaining = await databaseFootprints(cdp);
+      assert.ok(!remaining.some(r => r.key === selectedPartition || r.key === deletedDatabase + '/'));
+      assert.ok(remaining.some(r => r.key === target + '/'));
+      assert.equal(embeddedKey(remaining, target, otherEmbeddingSite), embeddedKey(rows, target, otherEmbeddingSite));
+      await checkPartition(cdp, embeddingSite, target, { browserContextId });
+    } finally {
+      await cdp.send('Target.disposeBrowserContext', { browserContextId });
+    }
+  });
+
+  await withBrowser(async cdp => {
+    const rows = await databaseFootprints(cdp);
+    assert.ok(!rows.some(r => r.key === selectedPartition || r.key === deletedDatabase + '/'));
+    await checkPartition(cdp, embeddingSite, target, { database: false });
+    await checkPartition(cdp, otherEmbeddingSite, target);
+    assert.deepEqual(await inspect(cdp, target), [false, true, false, false, true]);
+    assert.equal(await inPage(cdp, cacheOnly + '/', session => evaluate(cdp, session, "caches.has('fixture')")), true);
+    console.log('PASS cold IndexedDB inventory, embedded-key removal, private isolation and surviving partition after restart');
   });
   console.log('PASS exact first-party storage-key removal, cookie, sibling, private and cross-site partition isolation, and restart');
 } finally {
