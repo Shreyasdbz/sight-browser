@@ -76,6 +76,7 @@ final class BrowserController {
   @ObservationIgnored private weak var pendingPaneFocus: NSView?
   // Only released regular tabs have a snapshot. Switching profiles discards it.
   private var releasedPages: [UUID: (state: Any, zoom: CGFloat, scroll: CGPoint?, url: URL)] = [:]
+  var showsDownloads = false
   private(set) var findRequest = 0
   private(set) var session = BrowserSession()
   private(set) var ready = false
@@ -1238,7 +1239,15 @@ final class BrowserController {
     if let existing = pages[id] { return existing }
     #if DEBUG && SIGHT_CHROMIUM_STUDY
     let instance = UUID()
-    let page = ChromiumPage(instanceID: instance, context: chromiumContext(for: id)) { [weak self] change in
+    let stillSelected = { [weak self] in
+      self?.ready == true && self?.session.selectedID == id && self?.pages[id]?.instanceID == instance
+    }
+    let page = ChromiumPage(instanceID: instance, context: chromiumContext(for: id), onDownload: { [weak self] download, name in
+      guard let self, stillSelected(), let window = pages[id]?.contentView.window,
+        let tab = session.tab(id) else { download.cancel(); return }
+      downloads.accept(download, suggestedName: name, in: window, isPrivate: tab.isPrivate,
+                       tabID: id, stillSelected: stillSelected)
+    }) { [weak self] change in
       guard let self, self.pages[id]?.instanceID == instance else { return }
       self.receive(change, for: id)
     }

@@ -86,7 +86,10 @@ bool ChromiumStorage::prepare() {
     root_ = @(canonical);
     workspace = [root_ stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
   }
-  if (setenv("SIGHT_TEST_SESSION_PATH", workspace.fileSystemRepresentation, 1) == 0) return true;
+  char darwinTemp[PATH_MAX];
+  size_t size = confstr(_CS_DARWIN_USER_TEMP_DIR, darwinTemp, sizeof(darwinTemp));
+  if (size && size <= sizeof(darwinTemp) && downloads_.prepare(@(darwinTemp))
+      && setenv("SIGHT_TEST_SESSION_PATH", workspace.fileSystemRepresentation, 1) == 0) return true;
   finish();
   return false;
 }
@@ -105,6 +108,7 @@ void ChromiumStorage::configureCommandLine(CefCommandLine& command) const {
 }
 
 void ChromiumStorage::finish() {
+  downloads_.finish();
   if (disposable_ && root_) [NSFileManager.defaultManager removeItemAtPath:root_ error:nil];
   disposable_ = false;
   root_ = nil;

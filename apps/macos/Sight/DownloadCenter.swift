@@ -2,8 +2,11 @@
 import AppKit
 import Observation
 import WebKit
+#if DEBUG && SIGHT_CHROMIUM_STUDY
+import SightCEF
+#endif
 
-/// Owns WebKit transfers and their transient UI state on the main actor.
+/// Owns browser transfers and their transient UI state on the main actor.
 @MainActor
 @Observable
 final class DownloadCenter: NSObject, WKDownloadDelegate {
@@ -22,8 +25,33 @@ final class DownloadCenter: NSObject, WKDownloadDelegate {
     var state = State.choosing
   }
 
+  private enum Engine {
+    case webKit(WKDownload)
+    #if DEBUG && SIGHT_CHROMIUM_STUDY
+    case chromium(SightCEFDownload)
+    #endif
+
+    @MainActor var progress: Double? {
+      switch self {
+      case .webKit(let download): download.progress.totalUnitCount > 0 ? download.progress.fractionCompleted : nil
+      #if DEBUG && SIGHT_CHROMIUM_STUDY
+      case .chromium(let download): download.progress >= 0 ? download.progress : nil
+      #endif
+      }
+    }
+
+    @MainActor func cancel() {
+      switch self {
+      case .webKit(let download): download.cancel(nil)
+      #if DEBUG && SIGHT_CHROMIUM_STUDY
+      case .chromium(let download): download.cancel()
+      #endif
+      }
+    }
+  }
+
   private struct Transfer {
-    let download: WKDownload
+    let engine: Engine
     let tabID: UUID?
     weak var window: NSWindow?
     var panel: NSSavePanel?
@@ -31,6 +59,9 @@ final class DownloadCenter: NSObject, WKDownloadDelegate {
 
   private(set) var items: [Item] = []
   private var active: [UUID: Transfer] = [:]
+  #if DEBUG && SIGHT_CHROMIUM_STUDY
+  private var publications: [UUID: Task<Void, Never>] = [:]
+  #endif
   private let selectDestination: ((String) async -> URL?)?
 
   init(selectDestination: ((String) async -> URL?)? = nil) {
@@ -39,13 +70,18 @@ final class DownloadCenter: NSObject, WKDownloadDelegate {
 
   func accept(_ download: WKDownload, in window: NSWindow?, isPrivate: Bool, tabID: UUID? = nil) {
     guard identifier(of: download) == nil else { return }
-    let id = UUID()
-    items.insert(Item(id: id, isPrivate: isPrivate), at: 0)
-    active[id] = Transfer(download: download, tabID: tabID, window: window)
+    _ = begin(.webKit(download), in: window, isPrivate: isPrivate, tabID: tabID)
     download.delegate = self
   }
 
-  func progress(for id: UUID) -> Double { active[id]?.download.progress.fractionCompleted ?? 0 }
+  private func begin(_ engine: Engine, in window: NSWindow?, isPrivate: Bool, tabID: UUID?) -> UUID {
+    let id = UUID()
+    items.insert(Item(id: id, isPrivate: isPrivate), at: 0)
+    active[id] = Transfer(engine: engine, tabID: tabID, window: window)
+    return id
+  }
+
+  func progress(for id: UUID) -> Double? { active[id]?.engine.progress }
 
   func hasActiveDownload(for id: UUID) -> Bool {
     active.values.contains { $0.tabID == id }
@@ -54,7 +90,10 @@ final class DownloadCenter: NSObject, WKDownloadDelegate {
   func cancel(_ id: UUID) {
     guard let transfer = active.removeValue(forKey: id) else { return }
     transfer.panel?.cancel(nil)
-    transfer.download.cancel(nil)
+    #if DEBUG && SIGHT_CHROMIUM_STUDY
+    publications[id]?.cancel()
+    #endif
+    transfer.engine.cancel()
     update(id) { $0.state = .cancelled }
   }
 
@@ -68,6 +107,11 @@ final class DownloadCenter: NSObject, WKDownloadDelegate {
     _ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String
   ) async -> URL? {
     guard let id = identifier(of: download) else { return nil }
+    return await chooseDestination(for: id, suggestedFilename: suggestedFilename)
+  }
+
+  private func chooseDestination(for id: UUID, suggestedFilename: String) async -> URL? {
+    guard active[id] != nil else { return nil }
     let name = Self.safeName(suggestedFilename)
     update(id) { $0.name = name }
     let destination: URL?
@@ -104,6 +148,70 @@ final class DownloadCenter: NSObject, WKDownloadDelegate {
     return destination
   }
 
+  #if DEBUG && SIGHT_CHROMIUM_STUDY
+  func accept(_ download: SightCEFDownload, suggestedName: String, in window: NSWindow,
+              isPrivate: Bool, tabID: UUID, stillSelected: @escaping () -> Bool) {
+    let id = begin(.chromium(download), in: window, isPrivate: isPrivate, tabID: tabID)
+    guard let directory = SightCEFDownloadDirectory() else {
+      finish(id, as: .failed)
+      download.cancel()
+      return
+    }
+    let payload = DownloadPayload(in: directory)
+    var destination: URL?
+    download.updated = { [weak self] state in
+      guard state != .transferring else { return }
+      guard let self, active[id] != nil else { return }
+      switch state {
+      case .completed:
+        if let destination { publish(payload, to: destination, for: id) }
+        else { finish(id, as: .failed) }
+      case .cancelled: finish(id, as: .cancelled)
+      default: finish(id, as: .failed)
+      }
+    }
+    Task {
+      guard stillSelected(),
+        let chosen = await chooseDestination(for: id, suggestedFilename: suggestedName),
+        stillSelected(), active[id] != nil
+      else {
+        finish(id, as: .cancelled)
+        download.cancel()
+        return
+      }
+      destination = chosen
+      download.start(at: payload.url)
+    }
+  }
+
+  /// Wait for cancelled copies to release their temporary files before the process exits.
+  func stopForShutdown() async {
+    clear()
+    for publication in Array(publications.values) { await publication.value }
+  }
+
+  private func publish(_ payload: DownloadPayload, to destination: URL, for id: UUID) {
+    publications[id] = Task {
+      defer { publications[id] = nil }
+      let copy = Task.detached(priority: .userInitiated) {
+        let publication = try DownloadPublication(destination: destination)
+        try publication.prepare(from: payload)
+        return publication
+      }
+      do {
+        let publication = try await withTaskCancellationHandler {
+          try await copy.value
+        } onCancel: { copy.cancel() }
+        guard !Task.isCancelled, active[id] != nil else { return }
+        try publication.publish()
+        finish(id, as: .completed)
+      } catch {
+        finish(id, as: .failed)
+      }
+    }
+  }
+  #endif
+
   func downloadDidFinish(_ download: WKDownload) {
     if let id = identifier(of: download) { finish(id, as: .completed) }
   }
@@ -113,11 +221,15 @@ final class DownloadCenter: NSObject, WKDownloadDelegate {
   }
 
   private func identifier(of download: WKDownload) -> UUID? {
-    active.first { $0.value.download === download }?.key
+    active.first {
+      if case .webKit(let candidate) = $0.value.engine { return candidate === download }
+      return false
+    }?.key
   }
 
   private func finish(_ id: UUID, as state: Item.State) {
-    guard active.removeValue(forKey: id) != nil else { return }
+    guard let transfer = active.removeValue(forKey: id) else { return }
+    transfer.panel?.cancel(nil)
     update(id) { $0.state = state }
   }
 

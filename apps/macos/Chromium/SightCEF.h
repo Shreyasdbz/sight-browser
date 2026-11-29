@@ -4,6 +4,8 @@
 NS_ASSUME_NONNULL_BEGIN
 /// Starts the loopback development runtime on the AppKit thread. Returns NO if storage setup fails.
 FOUNDATION_EXPORT BOOL SightCEFStart(void);
+/// Process-private staging directory for Chromium downloads, available while the runtime is active.
+FOUNDATION_EXPORT NSURL *_Nullable SightCEFDownloadDirectory(void);
 /// Call after all pages have been closed, while AppKit still owns the main loop.
 FOUNDATION_EXPORT void SightCEFShutdown(void (^finished)(void));
 
@@ -17,10 +19,27 @@ typedef NS_ENUM(NSInteger, SightCEFEvent) {
   SightCEFEventFailed, SightCEFEventTerminated
 };
 
+typedef NS_ENUM(NSInteger, SightCEFDownloadState) {
+  SightCEFDownloadStateTransferring, SightCEFDownloadStateCompleted,
+  SightCEFDownloadStateCancelled, SightCEFDownloadStateFailed
+};
+
+/// An originating Chromium request. All methods and callbacks use the AppKit thread.
+@interface SightCEFDownload : NSObject
+- (instancetype)init NS_UNAVAILABLE;
+/// Fraction in 0...1, or -1 while the total size is unknown.
+@property(nonatomic, readonly) double progress;
+@property(nonatomic, copy, nullable) void (^updated)(SightCEFDownloadState);
+/// Continue to an absent staging file in an existing private directory.
+- (void)startAtURL:(NSURL *)url NS_SWIFT_NAME(start(at:));
+- (void)cancel;
+@end
+
 /// Owns a native Chromium child view. Close explicitly when its Sight tab is discarded.
 @interface SightCEFPage : NSView
 - (instancetype)initWithContext:(SightCEFContext *)context;
 @property(nonatomic, copy, nullable) void (^changed)(SightCEFEvent, NSString *_Nullable);
+@property(nonatomic, copy, nullable) void (^downloadRequested)(SightCEFDownload *, NSString *);
 @property(nonatomic, readonly) BOOL canGoBack;
 @property(nonatomic, readonly) BOOL canGoForward;
 - (void)openURL:(NSURL *)url;
