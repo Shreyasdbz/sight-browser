@@ -231,3 +231,51 @@ private struct InterruptedWrite: Error {}
   try FileManager.default.removeItem(at: disk.primary)
   #expect(try await store.load() == .recovered(original))
 }
+
+@Test func localDocumentIdentityLivesOnlyInTheOpenTab() throws {
+  var session = BrowserSession()
+  let page = session.open(url: URL(string: "https://example.test/"))
+  let file = session.openLocalDocument(named: "synthetic.md", isPrivate: false)
+  #expect(session.tab(file)?.title == "synthetic.md")
+  let paired = session.pairSelected(with: page)
+  #expect(paired)
+  let snapshot = try WorkspaceArchive.encode(session)
+  let restored = try WorkspaceArchive.decode(snapshot)
+  #expect(restored.tabs.map(\.id) == [page])
+  #expect(restored.selectedID == page)
+  #expect(!String(decoding: snapshot, as: UTF8.self).contains("synthetic.md"))
+  let secondPage = session.open(url: URL(string: "https://second.test/"))
+  session.select(file)
+  let added = session.addSplitTab(secondPage, beside: file)
+  #expect(added)
+  let withSplit = try WorkspaceArchive.decode(WorkspaceArchive.encode(session))
+  #expect(Set(withSplit.selectedSpace.splits.flatMap(\.tabs)) == [page, secondPage])
+  session.close(file)
+  #expect(session.reopenLast() == nil)
+
+  for privacy in [false, true] {
+    let transient = session.openLocalDocument(named: "second.md", isPrivate: privacy)
+    session.leaveLocalDocument(UUID())
+    session.leaveLocalDocument(transient)
+    #expect(session.tab(transient)?.title == nil)
+    #expect(session.tab(transient)?.isRestorable == !privacy)
+    #expect(session.tab(transient)?.isLocalDocument == false)
+    session.close(transient)
+    #expect(session.reopenLast() == (privacy ? nil : transient))
+  }
+}
+
+@Test func localDocumentCanOccupyAnUnusedTabInTheSameMode() {
+  var session = BrowserSession()
+  let initial = session.open()
+  let privateFile = session.openLocalDocument(
+    named: "private.md", isPrivate: true, reusingEmptyTab: true)
+  #expect(privateFile != initial)
+  session.select(initial)
+  let first = session.openLocalDocument(named: "first.md", isPrivate: false, reusingEmptyTab: true)
+  #expect(first == initial)
+  let second = session.openLocalDocument(
+    named: "second.md", isPrivate: false, reusingEmptyTab: true)
+  #expect(second != initial)
+  #expect(session.tab(first)?.title == "first.md")
+}

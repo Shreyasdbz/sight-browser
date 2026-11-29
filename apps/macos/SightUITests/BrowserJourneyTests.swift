@@ -8,6 +8,38 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testOpenMarkdownFromFileMenuAndNavigateItsHeadings() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let document = directory.appendingPathComponent("Field Notes.md")
+    try "# Field notebook\n\nFirst entry.\n\n## Closing notes\n\nLast entry."
+      .write(to: document, atomically: true, encoding: .utf8)
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.appendingPathComponent("profile").path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+    app.menuBars.menuBarItems["File"].click()
+    app.menuItems["Open Markdown…"].click()
+    app.typeKey("g", modifierFlags: [.command, .shift])
+    app.typeText(document.path)
+    app.typeKey(.return, modifierFlags: [])
+    app.typeKey(.return, modifierFlags: [])
+
+    let identity = app.staticTexts["committed-origin"]
+    let trustedName = NSPredicate(format: "label == %@ OR value == %@", "Local file · Field Notes.md", "Local file · Field Notes.md")
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: trustedName, object: identity)], timeout: 8), .completed)
+    XCTAssertTrue(app.webViews.staticTexts["Field notebook"].waitForExistence(timeout: 8))
+    app.typeKey(.downArrow, modifierFlags: [.command, .control])
+    app.typeKey("f", modifierFlags: .command)
+    XCTAssertTrue(app.textFields["find-in-page"].waitForExistence(timeout: 3))
+    app.typeKey(.escape, modifierFlags: [])
+    app.typeKey("o", modifierFlags: .command)
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(identity.exists)
+  }
+
   func testTrackingProtectionSettingsKeepTheSiteChoiceAndCloseWithoutClosingItsTab() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The desktop entry point owns one restorable browser window.
 @main
@@ -16,7 +17,7 @@ struct SightApp: App {
         .focusedSceneValue(\.sightBrowserWindow, true)
         .task { await delegate.browser.start() }
         .onDisappear { delegate.browser.endFloatingVideo() }
-        .onOpenURL { delegate.browser.openExternalLink($0) }
+        .onOpenURL { delegate.browser.openDocumentOrLink($0) }
     }
     .defaultSize(width: 1000, height: 680)
     .commands { BrowserCommands(browser: delegate.browser, settingsPage: $settingsPage) }
@@ -200,6 +201,19 @@ private struct BrowserCommands: Commands {
     return .general
   }
 
+  private func chooseMarkdown() {
+    guard let window = NSApp.keyWindow, window.attachedSheet == nil, window.sheetParent == nil else { return }
+    let panel = NSOpenPanel()
+    panel.title = "Open Markdown"
+    panel.allowedContentTypes = [UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText)]
+    panel.allowsMultipleSelection = false
+    panel.canChooseDirectories = false
+    panel.beginSheetModal(for: window) { result in
+      guard result == .OK, let url = panel.url else { return }
+      browser.openMarkdownFile(url)
+    }
+  }
+
   @ViewBuilder private var splitCommands: some View {
     let candidates = browser.session.splitCandidates
     let group = browser.session.activeSplit
@@ -257,6 +271,10 @@ private struct BrowserCommands: Commands {
         .disabled(!browser.ready)
       Button("New Regular Tab", action: browser.openRegularTab)
         .disabled(!browser.ready || !browser.isPrivateSelection)
+      Divider()
+      Button("Open Markdown…", action: chooseMarkdown)
+        .keyboardShortcut("o", modifiers: .command)
+        .disabled(browserWindow != true || !browser.ready)
     }
     CommandGroup(replacing: .saveItem) {
       if browserWindow == false {
@@ -274,7 +292,7 @@ private struct BrowserCommands: Commands {
       Button("Share Page…", action: browser.shareSelectedPage)
         .disabled(browserWindow != true || browser.shareablePageURL == nil)
       Button("Print…") {
-        guard let window = browser.selectedPage?.displayedView.window,
+        guard let window = browser.selectedDisplayedView?.window,
           let operation = browser.printOperation()
         else { return }
         operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
@@ -285,7 +303,7 @@ private struct BrowserCommands: Commands {
     CommandGroup(after: .textEditing) {
       Button("Find in Page", action: browser.requestFind)
         .keyboardShortcut("f", modifiers: .command)
-        .disabled(browser.selectedPage == nil)
+        .disabled(browser.selectedDisplayedView == nil)
     }
     CommandGroup(after: .toolbar) {
       Picker("Browser Layout", selection: Binding(
@@ -315,6 +333,15 @@ private struct BrowserCommands: Commands {
         .disabled(browser.status.committedURL == nil || browser.isPrivateSelection || browser.savingBookmarkImport)
     }
     CommandMenu("Browser") {
+      if let id = browser.session.selectedID, let document = browser.document(for: id) {
+        Button("Previous Document Heading") { document.moveHeading(forward: false) }
+          .keyboardShortcut(.upArrow, modifiers: [.command, .control])
+          .disabled(browserWindow != true)
+        Button("Next Document Heading") { document.moveHeading(forward: true) }
+          .keyboardShortcut(.downArrow, modifiers: [.command, .control])
+          .disabled(browserWindow != true)
+        Divider()
+      }
       Button("Tracking Protection Settings…") {
         settingsPage = .privacy
         openSettings()
@@ -384,6 +411,7 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut("]", modifiers: .command)
       Button("Reload", action: browser.reload)
         .keyboardShortcut("r", modifiers: .command)
+        .disabled(browser.session.selectedID.flatMap(browser.session.tab)?.isLocalDocument == true)
       Button("Stop Loading", action: browser.stop)
         .keyboardShortcut(".", modifiers: .command)
       Divider()

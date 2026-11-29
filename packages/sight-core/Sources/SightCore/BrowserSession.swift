@@ -13,6 +13,11 @@ public struct BrowserTab: Equatable, Identifiable, Sendable {
   public internal(set) var url: URL?
   public internal(set) var title: String?
   public let isPrivate: Bool
+  /// The file and its display name belong only to this running session.
+  public internal(set) var isLocalDocument = false
+
+  /// Whether a tab may enter a regular session snapshot or recently closed list.
+  public var isRestorable: Bool { !isPrivate && !isLocalDocument }
   public internal(set) var pin: BrowserPin?
 
   /// A folder's pins are ordered separately from root pins and unpinned tabs.
@@ -219,7 +224,34 @@ public struct BrowserSession: Equatable, Sendable {
   /// Opens a tab after the current tabs and selects it.
   @discardableResult
   public mutating func open(url: URL? = nil, isPrivate: Bool = false) -> UUID {
-    let tab = BrowserTab(id: UUID(), url: url, title: nil, isPrivate: isPrivate)
+    appendAndSelect(BrowserTab(id: UUID(), url: url, title: nil, isPrivate: isPrivate))
+  }
+
+  /// Opens a transient document tab. The platform host owns the file access grant.
+  public mutating func openLocalDocument(
+    named name: String, isPrivate: Bool, reusingEmptyTab: Bool = false
+  ) -> UUID {
+    if reusingEmptyTab, let id = selectedID, let position = locate(id), let tab = tab(id),
+      tab.url == nil, tab.title == nil, tab.pin == nil, !tab.isLocalDocument,
+      tab.isPrivate == isPrivate
+    {
+      spaces[position.space].tabs[position.tab].title = name
+      spaces[position.space].tabs[position.tab].isLocalDocument = true
+      return id
+    }
+    return appendAndSelect(
+      BrowserTab(id: UUID(), url: nil, title: name, isPrivate: isPrivate, isLocalDocument: true))
+  }
+
+  /// Releases a document's transient metadata before a user navigates its tab to the web.
+  public mutating func leaveLocalDocument(_ id: UUID) {
+    guard let location = locate(id), spaces[location.space].tabs[location.tab].isLocalDocument
+    else { return }
+    spaces[location.space].tabs[location.tab].isLocalDocument = false
+    spaces[location.space].tabs[location.tab].title = nil
+  }
+
+  private mutating func appendAndSelect(_ tab: BrowserTab) -> UUID {
     let index = active
     spaces[index].tabs.append(tab)
     spaces[index].selectedID = tab.id
@@ -296,7 +328,8 @@ public struct BrowserSession: Equatable, Sendable {
   public mutating func pinTab(_ id: UUID) {
     guard let location = locate(id) else { return }
     let tab = spaces[location.space].tabs[location.tab]
-    guard !tab.isPrivate, tab.pin == nil, let url = tab.url, AddressIntent.allowsNavigation(to: url)
+    guard tab.isRestorable, tab.pin == nil, let url = tab.url,
+      AddressIntent.allowsNavigation(to: url)
     else { return }
     spaces[location.space].tabs[location.tab].pin = BrowserPin(home: url, groupID: nil)
   }
@@ -381,7 +414,7 @@ public struct BrowserSession: Equatable, Sendable {
       return
     }
     let tab = removeTab(from: location)
-    guard !tab.isPrivate else { return }
+    guard tab.isRestorable else { return }
     closed.append(
       ClosedTab(tab: tab, originalIndex: location.tab, spaceID: spaces[location.space].id))
     if closed.count > Self.closeLimit { closed.removeFirst() }
@@ -580,10 +613,16 @@ extension BrowserSession {
       init(_ space: BrowserSpace) {
         id = space.id
         name = space.name
-        tabs = space.tabs.filter { !$0.isPrivate }.map(Tab.init)
+        tabs = space.tabs.filter(\.isRestorable).map(Tab.init)
         let regularIDs = Set(tabs.map(\.metadata.id))
-        let regularSplits = space.splits.filter { $0.tabs.allSatisfy(regularIDs.contains) }
-        splits = regularSplits.isEmpty ? nil : regularSplits.map(Split.init)
+        let regularSplits = space.splits.compactMap { split -> Split? in
+          let kept = split.tabs.indices.filter { regularIDs.contains(split.tabs[$0]) }
+          guard kept.count >= 2 else { return nil }
+          if kept.count == split.tabs.count { return Split(split) }
+          return Split(
+            BrowserSplit(tabs: kept.map { split.tabs[$0] }, sizes: kept.map { split.sizes[$0] }))
+        }
+        splits = regularSplits.isEmpty ? nil : regularSplits
         groups = space.groups.map { Group(id: $0.id, name: $0.name, parentID: $0.parentID) }
         selectedID =
           tabs.first { $0.metadata.id == space.selectedID }?.metadata.id
