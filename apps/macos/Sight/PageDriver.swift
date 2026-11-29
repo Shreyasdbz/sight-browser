@@ -371,10 +371,19 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
       break
     }
 
+    return reloadDocument(fromOrigin: false)
+  }
+
+  func reloadFromOrigin() {
+    _ = reloadDocument(fromOrigin: true)
+  }
+
+  private func reloadDocument(fromOrigin: Bool) -> Bool {
     // A same-document traversal can move the cursor while the document is still loading.
     guard let committedURL else { return false }
-    let target = currentItem.map(Target.history) ?? .address(committedURL)
-    return begin(webView.reload(), target: target)
+    let target = webView.backForwardList.currentItem.map(Target.history) ?? .address(committedURL)
+    let navigation = fromOrigin ? webView.reloadFromOrigin() : webView.reload()
+    return begin(navigation, target: target)
   }
 
   func stop() {

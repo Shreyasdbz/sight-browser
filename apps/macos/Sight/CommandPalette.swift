@@ -44,10 +44,12 @@ final class CommandPalette {
     case sharePage = "Share Page…"
     case floatVideo = "Float Video"
     case returnVideo = "Return Video to Tab"
+    case reloadFromOrigin = "Reload Page From Origin"
     case duplicateTab = "Duplicate Tab"
 
     func matches(_ term: String) -> Bool {
       if term.isEmpty || rawValue.localizedCaseInsensitiveContains(term) { return true }
+      if self == .reloadFromOrigin { return "Hard Reload".localizedCaseInsensitiveContains(term) }
       if self == .floatVideo { return "Picture in Picture".localizedCaseInsensitiveContains(term) || term.lowercased() == "pip" }
       guard self == .sharePage else { return false }
       return ["Add to Notes", "Add to Reminders"].contains { $0.localizedCaseInsensitiveContains(term) }
@@ -61,6 +63,7 @@ final class CommandPalette {
       case .sharePage: browser.shareablePageURL != nil
       case .floatVideo: browser.canFloatVideo
       case .returnVideo: browser.floatingVideoTabID != nil
+      case .reloadFromOrigin: browser.canReloadFromOrigin
       case .duplicateTab: browser.canDuplicateSelectedTab
       case .readingList, .websiteData: !browser.isPrivateSelection
       }
@@ -250,6 +253,7 @@ final class CommandPalette {
     case .action(.sharePage): browser.shareSelectedPage()
     case .action(.floatVideo): browser.requestFloatingVideo()
     case .action(.returnVideo): browser.endFloatingVideo(returnToSource: true)
+    case .action(.reloadFromOrigin): browser.reloadFromOrigin()
     case .action(.duplicateTab): browser.duplicateTab(sourceTab)
     }
   }

@@ -73,6 +73,8 @@ protocol NavigationPage: AnyObject {
   func goBack()
   func goForward()
   @discardableResult func reload() -> Bool
+  /// Revalidate the committed document using the engine’s origin reload policy.
+  func reloadFromOrigin()
   func stop()
   func close()
 }
@@ -148,13 +150,16 @@ final class ChromiumPage: NavigationPage {
   func goForward() { native.goForward() }
   func reload() -> Bool {
     if committed != nil {
-      native.reload()
+      native.reload(ignoringCache: false)
     } else if let lastAddress {
       open(lastAddress, restoring: false)
     } else {
       return false
     }
     return true
+  }
+  func reloadFromOrigin() {
+    if committed != nil { native.reload(ignoringCache: true) }
   }
   func stop() { native.stop() }
   func close() { native.close() }

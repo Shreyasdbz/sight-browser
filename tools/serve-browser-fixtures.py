@@ -67,8 +67,30 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    asset_revision = 0
+    asset_lock = Lock()
+    reload_route = re.compile(r"/reload-test/[0-9a-f]{32}/(first|second|asset\.js)")
+
+    def reload_fixture(self, name):
+        """Two independent documents share one fresh, long-lived script URL."""
+        if name != "asset.js":
+            self.send_html(f'<title>{name}</title><script src="asset.js"></script>'.encode())
+            return
+        with self.asset_lock:
+            Handler.asset_revision += 1
+            body = f'document.title += " revision {Handler.asset_revision}";'.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/javascript")
+        self.send_header("Cache-Control", "public, max-age=86400")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         """Serve a fixture or redirect to the second fixture."""
+        if match := self.reload_route.fullmatch(self.path):
+            self.reload_fixture(match[1])
+            return
         if match := self.pin_icon_route.fullmatch(self.path):
             self.pin_icon(*match.groups())
             return

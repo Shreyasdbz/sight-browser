@@ -2468,10 +2468,57 @@ final class BrowserControllerTests: XCTestCase {
     browser.addressText = "unsubmitted search terms"
 
     browser.reload()
+    XCTAssertFalse(browser.canReloadFromOrigin)
+    browser.reloadFromOrigin()
 
     XCTAssertEqual(browser.realizedPageCount, 0)
     XCTAssertEqual(browser.addressText, "unsubmitted search terms")
     XCTAssertNil(browser.status.committedURL)
+  }
+
+  @MainActor
+  func testOriginReloadRevalidatesSharedScriptAndPreservesPrivateTabHistory() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let browser = BrowserController(sessionDirectory: directory, profileDefaults: defaults)
+    await browser.start()
+    browser.openPrivateTab()
+    let id = try XCTUnwrap(browser.session.selectedID)
+    let run = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    let root = "http://127.0.0.1:8765/reload-test/" + run + "/"
+
+    func visit(_ name: String) async throws -> String {
+      browser.addressText = root + name
+      XCTAssertTrue(browser.submitAddress())
+      let loaded = await waitUntil {
+        browser.canReloadFromOrigin && browser.status.committedURL?.lastPathComponent == name
+          && browser.selectedPage?.webView.title?.hasPrefix(name + " revision ") == true
+      }
+      XCTAssertTrue(loaded)
+      return try XCTUnwrap(browser.selectedPage?.webView.title)
+    }
+
+    let first = try await visit("first")
+    let cached = try await visit("second")
+    XCTAssertEqual(first.split(separator: " ").last, cached.split(separator: " ").last)
+    let page = try XCTUnwrap(browser.selectedPage)
+    browser.addressText = "unsubmitted draft"
+    browser.reloadFromOrigin()
+    let fresh = await waitUntil {
+      browser.canReloadFromOrigin && page.webView.title?.hasPrefix("second revision ") == true
+        && page.webView.title != cached
+    }
+    XCTAssertTrue(fresh)
+    XCTAssertEqual(browser.session.selectedID, id)
+    XCTAssertEqual(page.webView.url?.absoluteString, root + "second")
+    browser.goBack()
+    let back = await waitUntil { browser.status.committedURL?.absoluteString == root + "first" }
+    XCTAssertTrue(back)
+    XCTAssertTrue(browser.library.history.isEmpty)
+    await browser.flush()
   }
 
   @MainActor
