@@ -1,8 +1,10 @@
 # Quality gates
 
-Use a 1280 × 840-point browser window for standard desktop visual checks. Record the actual window and page viewport when layout affects a result. Use the 640-point minimum and a 190-point rail for dedicated narrow-width regressions. Compare like-sized captures when reviewing design changes.
+Use a 1280 × 840-point browser window for standard desktop visual checks. Record the actual window and page viewport when layout affects a result. Use the 640-point minimum and a 190-point rail for dedicated narrow-width regressions.
 
-For user-visible changes, compare with the previous Sight build and use Arc as the primary design reference. Use Search or Orbit when qualifying a workflow they offer. Review captures at 1× for alignment, typography, contrast and truncation. Drive the same journey with keyboard and pointer and check initial focus, visible selection, Escape and where focus lands after completion. Check Reduce Transparency and Increase Contrast for material changes and Reduce Motion for transitions. Record which comparisons ran and what needs follow-up. [Apple's Liquid Glass guidance](https://developer.apple.com/videos/play/wwdc2025/219/) · [NN/g's guidance on motion](https://www.nngroup.com/articles/animation-purpose-ux/)
+Include a few screenshots in each PR that changes visible behavior. For an existing feature, show the same core states before and after at matching window sizes and appearances. For a new feature or surface, show its key states.
+
+For user-visible changes, compare with the previous Sight build and use Arc as the primary design reference. Use Search or Orbit when qualifying a workflow they offer. Review captures at 1× for alignment, typography, contrast and truncation. Drive the same journey with keyboard and pointer and check initial focus, visible selection, Escape and where focus lands after completion. Check Reduce Transparency and Increase Contrast for material changes and Reduce Motion for transitions. Record which comparisons ran and what needs follow-up. [Arc's macOS release notes](https://resources.arc.net/hc/en-us/articles/20498293324823-Arc-for-macOS-2024-2026-Release-Notes) · [Apple's Liquid Glass guidance](https://developer.apple.com/videos/play/wwdc2025/219/) · [NN/g's guidance on motion](https://www.nngroup.com/articles/animation-purpose-ux/)
 
 
 This policy applies as each feature lands. For each change test the nearest public behavior and add a regression reproducing any failure. Never lower a coverage floor silently.
