@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #import "SightCEF.h"
 #import "ChromiumPaletteText.h"
+#import "ChromiumCookieDomains.h"
 #import "ChromiumDownloads.h"
 #import "ChromiumStorage.h"
 #import <crt_externs.h>
@@ -187,6 +188,10 @@ class FixtureRequests final : public CefRequestContextHandler, public CefResourc
     context = CefRequestContext::CreateContext(settings, requests);
   }
   return self;
+}
+- (void)visitCookieDomainsDeleting:(NSSet<NSString *> *)domains
+                        completion:(void (^)(NSDictionary<NSString *, NSNumber *> *))completion {
+  VisitChromiumCookieDomains(context, domains, completion);
 }
 @end
 

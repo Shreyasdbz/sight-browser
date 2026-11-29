@@ -1281,6 +1281,18 @@ final class BrowserController {
   func openDiskCleanup() {
     guard ready, !isPrivateSelection, diskCleanup == nil, memoryCleanup == nil, libraryPanel == nil else { return }
     dismissPalette()
+    #if DEBUG && SIGHT_CHROMIUM_STUDY
+    let context = regularChromiumContext()
+    diskCleanup = DiskCleanup(profileName: profile.name, readCookies: {
+      await withCheckedContinuation { reply in
+        context.visitCookieDomains(deleting: []) { counts in reply.resume(returning: counts?.mapValues(\.intValue)) }
+      }
+    }, removeCookies: { domains in
+      await withCheckedContinuation { reply in
+        context.visitCookieDomains(deleting: domains) { counts in reply.resume(returning: counts != nil) }
+      }
+    }, didStartRemoval: { [weak self] in self?.trackDataRemoval($0) })
+    #else
     diskCleanup = DiskCleanup(
       profileName: profile.name, store: regularDataStore,
       didStartRemoval: { [weak self] removal in self?.trackDataRemoval(removal) }
@@ -1295,9 +1307,10 @@ final class BrowserController {
         }
       }
     }
+    #endif
   }
 
-  /// A profile transition or normal Quit waits for every previously confirmed WebKit batch.
+  /// A profile transition or normal Quit waits for confirmed website data removal.
   func trackDataRemoval(_ removal: Task<Void, Never>) {
     let previous = pendingDataRemoval
     pendingDataRemoval = Task {
@@ -1556,6 +1569,10 @@ final class BrowserController {
       chromiumPrivateContext = context
       return context
     }
+    return regularChromiumContext()
+  }
+
+  private func regularChromiumContext() -> SightCEFContext {
     // CEF's off-the-record contexts inherit preferences from Chromium's Default profile.
     // Keep every regular Sight tab, including the default workspace, out of that parent.
     let context = chromiumRegularContext ?? SightCEFContext(profile: profile.id?.uuidString ?? "Sight Default")

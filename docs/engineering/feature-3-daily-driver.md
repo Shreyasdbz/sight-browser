@@ -33,6 +33,8 @@ WebKit does not report a byte total for an entire site group or an individual da
 
 Filter by site and select individual categories. Tab and Shift+Tab move through the filter and checkboxes, and Space toggles the focused category. **Review Selection…** lists the selected site groups and categories and describes the effects. For example, clearing cookies may sign you out, and clearing databases can discard locally saved work. **Cancel** returns to the inventory with your selections. **Clear Selected Data** (Cmd+Return in the review) applies the reviewed choices to the named profile, then reads the store again. If a category still appears, Sight keeps it selected for another review. An active site can recreate data.
 
+In the embedded Chromium development host, this command opens **Chromium Cookies** for the current regular profile. The chart ranks the five domains with the most cookies. The full list includes each stored domain and its count. Selecting a leading-dot domain clears the cookies shared under that domain. Host-only cookies listed separately have their own checkbox. Other Chromium storage categories are tracked in [#146](https://github.com/Shreyasdbz/sight-browser/issues/146).
+
 ## Managing tab memory
 
 Choose **Browser → Manage Tab Memory…** or search for **Manage Tab Memory** with Cmd+K. The chart measures Sight’s own process across profiles. WebKit runs pages and other services in separate processes. The tab counts show how many tabs you can release, how many are protected and how many are already dormant in the current profile and browsing mode.

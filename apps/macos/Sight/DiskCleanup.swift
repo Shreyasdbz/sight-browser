@@ -2,7 +2,7 @@
 import Observation
 import WebKit
 
-/// Website data that WebKit can inspect and remove by domain in a persistent profile.
+/// Website data categories that can be reviewed for removal from a regular profile.
 enum StorageCategory: String, CaseIterable, Identifiable {
   case cookies, localStorage, indexedDB, fileSystem, fetchCache, diskCache, workers
   case mediaKeys, deviceIDs, searches, webSQL, legacyCache
@@ -71,16 +71,23 @@ final class DiskCleanup: Identifiable {
   struct Site: Identifiable {
     let name: String
     let categories: [StorageCategory]
+    var cookieCount: Int? = nil
     var id: String { name }
   }
 
   let profileName: String
   typealias RemoveData = @MainActor (Set<String>, [WKWebsiteDataRecord]) async -> Void
-  private let remove: RemoveData
-  private let store: WKWebsiteDataStore
+  /// The removal closure retains the records and engine context that produced this inventory.
+  private struct Inventory {
+    let sites: [Site]
+    let remove: @MainActor ([Item]) async -> Bool
+  }
+  let cookiesOnly: Bool
+  private let fetchInventory: @MainActor () async -> Inventory?
   private let didStartRemoval: (Task<Void, Never>) -> Void
   private let loadedPages: @MainActor () -> [PageDriver]
-  @ObservationIgnored private var records: [String: [WKWebsiteDataRecord]] = [:]
+  @ObservationIgnored private var inventory: Inventory?
+  @ObservationIgnored private var available = Set<Item>()
   @ObservationIgnored private var estimatesTask: Task<Void, Never>?
   private var active = true
   private(set) var sites: [Site] = []
@@ -99,17 +106,51 @@ final class DiskCleanup: Identifiable {
     loadedPages: @escaping @MainActor () -> [PageDriver]
   ) {
     self.profileName = profileName
-    self.remove =
-      remove ?? { types, records in await store.removeData(ofTypes: types, for: records) }
-    self.store = store
+    cookiesOnly = false
     self.didStartRemoval = didStartRemoval
     self.loadedPages = loadedPages
+    let delete = remove ?? { types, records in await store.removeData(ofTypes: types, for: records) }
+    fetchInventory = {
+      let types = Set(StorageCategory.allCases.map(\.webKitType))
+      let current = await store.dataRecords(ofTypes: types)
+      let records = Dictionary(grouping: current, by: \.displayName)
+      let sites = records.keys.sorted().compactMap { name -> Site? in
+        let types = records[name, default: []].reduce(into: Set<String>()) { $0.formUnion($1.dataTypes) }
+        let categories = StorageCategory.allCases.filter { types.contains($0.webKitType) }
+        return categories.isEmpty ? nil : Site(name: name, categories: categories)
+      }
+      return Inventory(sites: sites) { items in
+        // Clear each category only on the sites reviewed for that category.
+        for (category, group) in Dictionary(grouping: items, by: \.category) {
+          let scoped = group.flatMap { records[$0.site, default: []] }.filter { $0.dataTypes.contains(category.webKitType) }
+          if !scoped.isEmpty { await delete([category.webKitType], scoped) }
+        }
+        return true
+      }
+    }
+  }
+
+  init(profileName: String, readCookies: @escaping @MainActor () async -> [String: Int]?,
+       removeCookies: @escaping @MainActor (Set<String>) async -> Bool,
+       didStartRemoval: @escaping (Task<Void, Never>) -> Void) {
+    self.profileName = profileName
+    cookiesOnly = true
+    self.didStartRemoval = didStartRemoval
+    loadedPages = { [] }
+    fetchInventory = {
+      guard let counts = await readCookies() else { return nil }
+      let sites = counts.keys.sorted().map { Site(name: $0, categories: [.cookies], cookieCount: counts[$0]) }
+      return Inventory(sites: sites) { items in
+        await removeCookies(Set(items.map(\.site)))
+      }
+    }
   }
 
   func close() {
     active = false
     estimatesTask?.cancel()
-    records.removeAll()
+    inventory = nil
+    available.removeAll()
     preview = nil
     selection.removeAll()
     sites.removeAll()
@@ -129,24 +170,23 @@ final class DiskCleanup: Identifiable {
     guard active else { return }
     estimatesTask?.cancel()
     estimates.removeAll()
-    let types = Set(StorageCategory.allCases.map(\.webKitType))
-    let current = await store.dataRecords(ofTypes: types)
+    let current = await fetchInventory()
     guard active else { return }
-    records = Dictionary(grouping: current, by: \.displayName)
+    inventory = current
+    sites = current?.sites ?? []
+    available.removeAll(keepingCapacity: true)
     var totals: [StorageCategory: Int] = [:]
-    sites = records.keys.sorted().compactMap { name in
-      let types = records[name, default: []].reduce(into: Set<String>()) {
-        $0.formUnion($1.dataTypes)
+    for site in sites {
+      for category in site.categories {
+        totals[category, default: 0] += 1
+        available.insert(Item(site: site.name, category: category))
       }
-      let categories = StorageCategory.allCases.filter { types.contains($0.webKitType) }
-      guard !categories.isEmpty else { return nil }
-      for category in categories { totals[category, default: 0] += 1 }
-      return Site(name: name, categories: categories)
     }
     counts = totals
-    selection = selection.filter(contains)
-    hasLoaded = true
-    measureOpenOrigins()
+    selection.formIntersection(available)
+    hasLoaded = current != nil
+    if current == nil { feedback = "Couldn’t read website data for this profile. Try Refresh." }
+    if !cookiesOnly { measureOpenOrigins() }
   }
 
   /// Estimates are optional. A slow or unresponsive page cannot delay inspection or clearing.
@@ -181,7 +221,7 @@ final class DiskCleanup: Identifiable {
   }
 
   private func contains(_ item: Item) -> Bool {
-    records[item.site]?.contains { $0.dataTypes.contains(item.category.webKitType) } == true
+    available.contains(item)
   }
 
   func setSelected(_ value: Bool, item: Item) {
@@ -203,31 +243,23 @@ final class DiskCleanup: Identifiable {
   }
 
   func confirm() async {
-    guard active, !isClearing, let preview, !preview.isEmpty else { return }
+    guard active, !isClearing, let preview, !preview.isEmpty, let inventory else { return }
     isClearing = true
-    // Removing the union of sites and the union of types would clear unchecked combinations.
-    // Capture every batch before yielding so closing the sheet cannot split the confirmed work.
-    let batches = Dictionary(grouping: preview, by: \.category).map { category, items in
-      let scoped = items.flatMap { records[$0.site, default: []] }.filter {
-        $0.dataTypes.contains(category.webKitType)
-      }
-      return (category.webKitType, scoped)
-    }
-    let removal = Task { [remove] in
-      for (type, scoped) in batches where !scoped.isEmpty {
-        await remove([type], scoped)
-      }
-    }
+    var removalSucceeded = false
+    let removal = Task { removalSucceeded = await inventory.remove(preview) }
     didStartRemoval(removal)
     await removal.value
     await readInventory()
-    if active {
+    if active && hasLoaded {
       let remaining = preview.filter(contains)
       selection = Set(remaining)
-      feedback =
-        remaining.isEmpty
-        ? "The selected data no longer appears in this profile."
-        : "\(remaining.count) selected site and category combinations still contain data. Open sites can create data again."
+      if !removalSucceeded {
+        feedback = "Chromium couldn’t confirm removal. Review the refreshed cookie list."
+      } else {
+        feedback = remaining.isEmpty
+          ? "The selected data no longer appears in this profile."
+          : "\(remaining.count) selected site and category combinations still contain data. Open sites can create data again."
+      }
     }
     self.preview = nil
     isClearing = false

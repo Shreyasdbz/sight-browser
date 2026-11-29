@@ -8,6 +8,36 @@ import XCTest
 
 final class WebsiteDataTests: XCTestCase {
   @MainActor
+  func testCookieCleanupUsesExactReviewedKeysAndReportsUnavailableRemeasurement() async {
+    var domains: [String: Int]? = ["example.test": 2, ".example.test": 1]
+    var removals: [Set<String>] = []
+    let panel = DiskCleanup(profileName: "Fixture", readCookies: { domains }, removeCookies: { selected in
+      removals.append(selected)
+      domains = nil
+      return true
+    }, didStartRemoval: { _ in })
+    let host = DiskCleanup.Item(site: "example.test", category: .cookies)
+    await panel.reload()
+    XCTAssertEqual(panel.sites.map(\.cookieCount), [1, 2])
+    panel.setSelected(true, item: host)
+    panel.preparePreview()
+    panel.cancelPreview()
+    await panel.confirm()
+    XCTAssertTrue(removals.isEmpty)
+    panel.preparePreview()
+    await panel.confirm()
+    XCTAssertEqual(removals, [["example.test"]])
+    XCTAssertFalse(panel.hasLoaded)
+    XCTAssertEqual(panel.feedback, "Couldn’t read website data for this profile. Try Refresh.")
+    XCTAssertTrue(panel.selection.isEmpty)
+    domains = [".example.test": 1]
+    await panel.reload()
+    XCTAssertTrue(panel.hasLoaded)
+    XCTAssertNil(panel.feedback)
+    XCTAssertEqual(panel.sites.map(\.name), [".example.test"])
+  }
+
+  @MainActor
   func testStorageEstimateReadsLoadedRegularOriginAndExcludesPrivatePage() async throws {
     let profile = UUID()
     removeStoreAfterTest(profile)
