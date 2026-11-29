@@ -2,6 +2,29 @@
 import Foundation
 import SightCore
 
+/// Owns one session writer and one library writer per profile for all windows on this Mac.
+@MainActor
+final class DeviceProfileStorage {
+  let directory: URL
+  private var stores: [UUID?: LocalProfileStores]
+
+  init(directory: URL, defaultSession: SessionStore? = nil) {
+    self.directory = directory
+    stores = [nil: LocalProfileStores(directory: directory, session: defaultSession)]
+  }
+
+  func directory(for profile: UUID?) -> URL {
+    profile.map { directory.appendingPathComponent("Profiles").appendingPathComponent($0.uuidString) } ?? directory
+  }
+
+  func stores(for profile: UUID?) -> LocalProfileStores {
+    if let existing = stores[profile] { return existing }
+    let local = LocalProfileStores(directory: directory(for: profile))
+    stores[profile] = local
+    return local
+  }
+}
+
 /// Session and library for one regular profile. Background exchange uses only these
 /// device-local stores and never needs a website data store, window or renderer.
 struct LocalProfileStores: Sendable {

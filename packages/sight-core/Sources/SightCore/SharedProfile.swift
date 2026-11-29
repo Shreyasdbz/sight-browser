@@ -30,15 +30,7 @@ public struct SharedProfile: Equatable, Sendable {
   public init(id: UUID?, name: String, session: BrowserSession, library: BrowsingLibrary) {
     self.id = id
     self.name = name
-    spaces = session.spaces.map { space in
-      let pins = space.tabs.compactMap { tab -> Pin? in
-        guard tab.isRestorable, let pin = tab.pin else { return nil }
-        return Pin(
-          id: pin.sharedID ?? tab.id, home: pin.home, savedTitle: pin.savedTitle,
-          groupID: pin.groupID)
-      }
-      return Space(id: space.id, name: space.name, groups: space.groups, pins: pins)
-    }
+    spaces = session.sharedSpaces
     bookmarks = library.bookmarks
     readingList = library.readingList
   }
@@ -117,6 +109,18 @@ public struct SharedProfile: Equatable, Sendable {
 }
 
 extension BrowserSession {
+  var sharedSpaces: [SharedProfile.Space] {
+    spaces.map { space in
+      let pins = space.tabs.compactMap { tab -> SharedProfile.Pin? in
+        guard tab.isRestorable, let pin = tab.pin else { return nil }
+        return SharedProfile.Pin(
+          id: pin.sharedID ?? tab.id, home: pin.home, savedTitle: pin.savedTitle,
+          groupID: pin.groupID)
+      }
+      return SharedProfile.Space(id: space.id, name: space.name, groups: space.groups, pins: pins)
+    }
+  }
+
   /// Builds the receiving device's view of the resolved catalog before committing any changes.
   func projecting(_ incoming: [SharedProfile.Space], closedIDs: [UUID]) -> (
     spaces: [BrowserSpace], active: UUID
