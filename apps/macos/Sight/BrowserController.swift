@@ -91,6 +91,9 @@ final class BrowserController {
   private(set) var savingBookmarkImport = false
   private var deferredLibrarySave = false
   private var pages: [UUID: PageDriver] = [:]
+  private var documents: [UUID: LocalMarkdownDocument] = [:]
+  private var documentReads: [UUID: Task<String, Error>] = [:]
+  var documentOpenError: String?
   private var pageState: [UUID: PageState] = [:]
   private var privateDataStore: WKWebsiteDataStore?
   private var pendingExternalLinks: [(url: URL, isPrivate: Bool)] = []
@@ -128,12 +131,17 @@ final class BrowserController {
   }
 
   func page(for id: UUID) -> PageDriver? { pages[id] }
+  func document(for id: UUID) -> LocalMarkdownDocument? { documents[id] }
+  func displayedView(for id: UUID) -> WKWebView? { documents[id]?.webView ?? pages[id]?.displayedView }
+  var selectedDisplayedView: WKWebView? { session.selectedID.flatMap(displayedView(for:)) }
   func status(for id: UUID) -> PageState { pageState[id] ?? PageState() }
 
   var selectedPage: PageDriver? { session.selectedID.flatMap { pages[$0] } }
   var isPrivateSelection: Bool { session.selectedID.flatMap(session.tab)?.isPrivate == true }
   var status: PageState { session.selectedID.flatMap { pageState[$0] } ?? PageState() }
-  var canPrint: Bool { ready && selectedPage != nil && status.committedURL != nil }
+  var canPrint: Bool {
+    ready && (session.selectedID.flatMap(document(for:)) != nil || (selectedPage != nil && status.committedURL != nil))
+  }
 
   var canToggleReader: Bool {
     ready && !status.isLoading && status.committedURL != nil && selectedPage?.canReadArticle == true
@@ -222,7 +230,7 @@ final class BrowserController {
     palette.stop()
     self.palette = nil
     if restoringFocus {
-      if let view = selectedPage?.displayedView { view.window?.makeFirstResponder(view) }
+      if let view = selectedDisplayedView { view.window?.makeFirstResponder(view) }
       else { focusRequest += 1 }
     }
   }
@@ -246,7 +254,7 @@ final class BrowserController {
   }
 
   func printOperation() -> NSPrintOperation? {
-    guard canPrint, let webView = selectedPage?.displayedView,
+    guard canPrint, let webView = selectedDisplayedView,
       let info = NSPrintInfo.shared.copy() as? NSPrintInfo
     else { return nil }
     info.horizontalPagination = .fit
@@ -262,6 +270,7 @@ final class BrowserController {
   var selectedIndex: Int? { session.tabs.firstIndex { $0.id == session.selectedID } }
 
   var origin: String {
+    if let id = session.selectedID, session.tab(id)?.isLocalDocument == true { return "Local document" }
     guard let url = status.committedURL,
       let scheme = url.scheme?.lowercased(), let host = url.host
     else { return "No committed page" }
@@ -294,6 +303,7 @@ final class BrowserController {
     await flush()
     pendingWrite = nil
     pendingLibraryWrite = nil
+    clearDocuments()
     pages.removeAll()
     releasedPages.removeAll()
     pageState.removeAll()
@@ -375,7 +385,12 @@ final class BrowserController {
     if links.isEmpty, revealRestoredSelection { revealSelection() }
     let restoredPrivate = isPrivateSelection
     for link in links {
-      showExternalLink(link.url, isPrivate: link.isPrivate || restoredPrivate)
+      let isPrivate = link.isPrivate || restoredPrivate
+      if link.url.isFileURL {
+        showMarkdownFile(link.url, isPrivate: isPrivate)
+      } else {
+        showExternalLink(link.url, isPrivate: isPrivate)
+      }
     }
   }
 
@@ -389,9 +404,106 @@ final class BrowserController {
     showExternalLink(url, isPrivate: isPrivateSelection)
   }
 
+  /// Native open events may carry either a chosen document or a web URL.
+  func openDocumentOrLink(_ url: URL) {
+    if url.isFileURL { openMarkdownFile(url) } else { openExternalLink(url) }
+  }
+
+  func openMarkdownFile(_ url: URL) {
+    guard MarkdownFile.accepts(url) else { return }
+    guard ready else {
+      pendingExternalLinks.append((url, isPrivateSelection))
+      return
+    }
+    showMarkdownFile(url, isPrivate: isPrivateSelection)
+  }
+
+  private func showMarkdownFile(
+    _ url: URL, isPrivate: Bool, referencedByDocument: Bool = false, fragment: String? = nil
+  ) {
+    let reuseBlank = selectedPage == nil && addressText.isEmpty && session.activeSplit == nil
+    let id = session.openLocalDocument(
+      named: LocalFileDisplay.literal(url.lastPathComponent), isPrivate: isPrivate, reusingEmptyTab: reuseBlank)
+    documentOpenError = nil
+    addressIsFocused = false
+    addressSubmission += 1
+    revealSelection()
+    if !isPrivate { save() }
+    let focusAtOpen = focusRequest
+    let read = Task.detached(priority: .userInitiated) {
+      try MarkdownFile.read(url, referencedByDocument: referencedByDocument)
+    }
+    documentReads[id] = read
+    Task { [weak self] in
+      let result = await read.result
+      guard let self, documentReads.removeValue(forKey: id) != nil, session.tab(id)?.isLocalDocument == true
+      else { return }
+      switch result {
+      case .success(let text):
+        let document = LocalMarkdownDocument(
+          fileURL: url, source: text,
+          openLink: { [weak self] link in
+            guard let self, ready, session.selectedID == id, documents[id] != nil,
+              AddressIntent.allowsNavigation(to: link) else { return }
+            showExternalLink(link, isPrivate: isPrivate)
+          },
+          approveImage: { [weak self] imageURL in
+            await self?.approveReferencedFile(imageURL, from: id, using: MarkdownFileApproval.approveImage) == true
+          },
+          openDocumentLink: { [weak self] link in
+            guard var parts = URLComponents(url: link, resolvingAgainstBaseURL: false) else { return }
+            let heading = parts.fragment
+            parts.fragment = nil
+            guard let file = parts.url, MarkdownFile.accepts(file) else { return }
+            Task { [weak self] in
+              guard let self, await approveReferencedFile(file, from: id, using: MarkdownFileApproval.approveDocument)
+              else { return }
+              showMarkdownFile(file, isPrivate: isPrivate, referencedByDocument: true, fragment: heading)
+            }
+          })
+        if let fragment { document.scrollToFragment(fragment) }
+        documents[id] = document
+        if session.selectedID == id && focusRequest == focusAtOpen && !addressIsFocused && palette == nil {
+          pendingPaneFocus = document.webView
+        }
+      case .failure(let error):
+        let showError = ready && session.selectedID == id
+        if ready { closeTab(id) } else { session.close(id) }
+        guard showError else { return }
+        documentOpenError = switch error {
+        case MarkdownFile.ReadError.tooLarge: "Sight can open Markdown documents up to 4 MB."
+        case MarkdownFile.ReadError.invalidText: "This document needs to be saved as UTF-8 text."
+        default: "Sight couldn’t read this document. Check its availability and open it again."
+        }
+      }
+    }
+  }
+
+  private func approveReferencedFile(
+    _ url: URL, from id: UUID, using prompt: (URL, NSWindow?) async -> Bool
+  ) async -> Bool {
+    guard ready, session.selectedID == id, let document = documents[id],
+      let window = document.webView.window, window.attachedSheet == nil else { return false }
+    let approved = await prompt(url, window)
+    return approved && ready && session.selectedID == id && documents[id] === document
+  }
+
+  private func clearDocuments() {
+    for read in documentReads.values { read.cancel() }
+    documentReads.removeAll()
+    for document in documents.values { document.close() }
+    documents.removeAll()
+    documentOpenError = nil
+  }
+
+  private func discardDocument(_ id: UUID) {
+    documentReads.removeValue(forKey: id)?.cancel()
+    documents.removeValue(forKey: id)?.close()
+  }
+
   private func showExternalLink(_ url: URL, isPrivate: Bool) {
     let tab = session.selectedID.flatMap(session.tab)
-    if tab?.isPrivate != isPrivate || tab?.url != nil || tab?.pin != nil
+    if tab?.isPrivate != isPrivate || tab?.url != nil || tab?.pin != nil || tab?.isLocalDocument == true
       || selectedPage != nil || !addressText.isEmpty
     {
       session.open(isPrivate: isPrivate)
@@ -517,9 +629,9 @@ final class BrowserController {
   }
 
   private func focusSelectedPaneContent() {
-    if floatingVideoTabID == session.selectedID || selectedPage == nil {
+    if floatingVideoTabID == session.selectedID || selectedDisplayedView == nil {
       focusAddress()
-    } else if let view = selectedPage?.displayedView {
+    } else if let view = selectedDisplayedView {
       pendingPaneFocus = view
       applyPendingPaneFocus(to: view)
     }
@@ -529,7 +641,7 @@ final class BrowserController {
   private func remountSelectedPage() {
     guard let id = session.selectedID else { return }
     pageState[id]?.attachmentRevision += 1
-    guard let page = selectedPage?.displayedView, floatingVideoTabID != session.selectedID,
+    guard let page = selectedDisplayedView, floatingVideoTabID != session.selectedID,
       let responder = page.window?.firstResponder as? NSView, responder.isDescendant(of: page) else { return }
     pendingPaneFocus = page
   }
@@ -546,7 +658,7 @@ final class BrowserController {
   private func applyPendingPaneFocus(to view: WKWebView) {
     guard pendingPaneFocus === view, let window = view.window else { return }
     pendingPaneFocus = nil
-    guard selectedPage?.displayedView === view,
+    guard selectedDisplayedView === view,
       floatingVideoTabID != session.selectedID, palette == nil, window.attachedSheet == nil else { return }
     window.makeFirstResponder(view)
   }
@@ -554,7 +666,7 @@ final class BrowserController {
   func goHome() {
     guard ready else { return }
     if let home = session.selectedSpace.tabs.first(where: {
-      $0.url == nil && $0.pin == nil && $0.isPrivate == isPrivateSelection && pages[$0.id] == nil
+      $0.url == nil && $0.pin == nil && !$0.isLocalDocument && $0.isPrivate == isPrivateSelection && pages[$0.id] == nil
     }) {
       selectTab(home.id)
       focusAddress()
@@ -576,7 +688,9 @@ final class BrowserController {
 
   func closeTab(_ id: UUID) {
     guard ready, let tab = session.tab(id) else { return }
+    let selected = session.selectedID
     stopFloatingVideo(for: id)
+    discardDocument(id)
     session.close(id)
     releasedPages[id] = nil
     pages[id] = nil
@@ -588,7 +702,12 @@ final class BrowserController {
       downloads.clear(privateOnly: true)
     }
     if session.tabs.isEmpty || session.selectedID == id { session.open() }
-    revealSelection()
+    if session.selectedID != selected || selected == id {
+      revealSelection()
+    } else {
+      extensions?.syncTabs()
+      refreshPalette()
+    }
     save()
   }
 
@@ -722,6 +841,7 @@ final class BrowserController {
     } catch {
       return false
     }
+    clearDocuments()
     pages.removeAll()
     releasedPages.removeAll()
     pageState.removeAll()
@@ -759,7 +879,7 @@ final class BrowserController {
   func shareSelectedPage() {
     guard let url = shareablePageURL else { return }
     let anchor: NSView? = floatingVideoTabID == session.selectedID
-      ? videoSourceWindow?.contentView : selectedPage?.displayedView
+      ? videoSourceWindow?.contentView : selectedDisplayedView
     guard let anchor else { return }
     dismissPalette()
     presentPageShare(url, anchor)
@@ -806,6 +926,11 @@ final class BrowserController {
     switch AddressIntent(text: addressText) {
     case .navigate(let url), .search(let url):
       let id = session.selectedID ?? session.open()
+      if session.tab(id)?.isLocalDocument == true {
+        discardDocument(id)
+        session.leaveLocalDocument(id)
+        extensions?.syncTabs()
+      }
       if pages[id]?.isExtensionPage == true {
         pages[id] = nil
         pageState[id] = nil
@@ -963,11 +1088,11 @@ final class BrowserController {
   func requestFind() {
     pendingPaneFocus = nil
     dismissPalette()
-    if selectedPage != nil { findRequest += 1 }
+    if selectedDisplayedView != nil { findRequest += 1 }
   }
 
   func find(_ text: String, backwards: Bool) async -> Bool {
-    guard !text.isEmpty, let view = selectedPage?.displayedView else { return false }
+    guard !text.isEmpty, let view = selectedDisplayedView else { return false }
     let configuration = WKFindConfiguration()
     configuration.backwards = backwards
     configuration.wraps = true
@@ -976,15 +1101,15 @@ final class BrowserController {
         continuation.resume(returning: result.matchFound)
       }
     }
-    return view === selectedPage?.displayedView && matched
+    return view === selectedDisplayedView && matched
   }
 
   func zoom(by change: Double) {
-    guard let view = selectedPage?.displayedView else { return }
+    guard let view = selectedDisplayedView else { return }
     view.pageZoom = min(3, max(0.5, view.pageZoom + change))
   }
 
-  func resetZoom() { selectedPage?.displayedView.pageZoom = 1 }
+  func resetZoom() { selectedDisplayedView?.pageZoom = 1 }
 
   func revokePagePermissions() {
     selectedPage?.revokeMediaPermissions()

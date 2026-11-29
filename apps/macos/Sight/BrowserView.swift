@@ -5,6 +5,41 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
+enum LocalFileDisplay {
+  /// Keeps formatting characters and literal escape sequences distinguishable in trusted chrome.
+  static func literal(_ value: String) -> String {
+    value.unicodeScalars.map { scalar in
+      switch scalar.properties.generalCategory {
+      case .control, .format, .lineSeparator, .paragraphSeparator: return scalar.escaped(asASCII: true)
+      default: return scalar == "\\" ? "\\\\" : String(scalar)
+      }
+    }.joined()
+  }
+}
+
+@MainActor
+enum MarkdownFileApproval {
+  static func approveImage(_ url: URL, in window: NSWindow?) async -> Bool {
+    await confirm(url, in: window, title: "Allow this local image?",
+                  message: "Sight will read this file to display it in the document.", action: "Allow Image")
+  }
+
+  static func approveDocument(_ url: URL, in window: NSWindow?) async -> Bool {
+    await confirm(url, in: window, title: "Open this local document?",
+                  message: "Sight will read this Markdown file and open it in a new tab.", action: "Open Document")
+  }
+
+  private static func confirm(_ url: URL, in window: NSWindow?, title: String, message: String, action: String) async -> Bool {
+    guard url.isFileURL, let window, window.attachedSheet == nil, window.isKeyWindow else { return false }
+    let alert = NSAlert()
+    alert.messageText = title
+    alert.informativeText = message + "\n\n" + LocalFileDisplay.literal(url.path(percentEncoded: false))
+    alert.addButton(withTitle: "Cancel")
+    alert.addButton(withTitle: action)
+    return await alert.beginSheetModal(for: window) == .alertSecondButtonReturn
+  }
+}
+
 /// Native browser chrome and live WebKit mounts for the visible tabs.
 struct BrowserView: View {
   @Bindable var browser: BrowserController
@@ -84,7 +119,7 @@ struct BrowserView: View {
     .navigationTitle(browser.isPrivateSelection ? "Sight — Private" : "Sight")
     .navigationSubtitle(
       browser.appearance.layout == .vertical && browser.appearance.autoHidesRail
-        ? browser.origin : ""
+        ? selectedDocumentIdentity ?? browser.origin : ""
     )
     .background {
       WindowKeyMonitor { event, _ in
@@ -143,7 +178,7 @@ struct BrowserView: View {
       .defaultAppStorage(browser.profileDefaults)
       .disabled(!browser.ready)
       .onChange(of: browser.ready) {
-        if browser.ready && browser.selectedPage == nil { focusAddress() }
+        if browser.ready && browser.selectedDisplayedView == nil { focusAddress() }
       }
       .onChange(of: browser.palette != nil) {
         if browser.palette != nil {
@@ -192,7 +227,7 @@ struct BrowserView: View {
       .onChange(of: browser.session.selectedID) {
         showWorkspace = false
         railRevealed = false
-        if browser.selectedPage != nil && showAddressOverlay {
+        if browser.selectedDisplayedView != nil && showAddressOverlay {
           showAddressOverlay = false
           addressFocused = false
         }
@@ -207,6 +242,14 @@ struct BrowserView: View {
 
   var body: some View {
     focusedWindow
+      .alert("Open Markdown", isPresented: Binding(
+        get: { browser.documentOpenError != nil },
+        set: { if !$0 { browser.documentOpenError = nil } }
+      )) {
+        Button("OK", role: .cancel) {}
+      } message: {
+        Text(browser.documentOpenError ?? "")
+      }
       .sheet(item: Binding(get: { browser.memoryCleanup }, set: { panel in
         if panel == nil { browser.closeMemoryCleanup() }
       })) { cleanup in
@@ -300,7 +343,7 @@ struct BrowserView: View {
 
   private func splitPane(_ id: UUID, index: Int, count: Int) -> some View {
     let status = browser.status(for: id)
-    let origin = status.committedURL.flatMap(WebOrigin.init)?.displayName
+    let origin = browser.session.tab(id)?.isLocalDocument == true ? "Local file" : status.committedURL.flatMap(WebOrigin.init)?.displayName
     let title = browser.session.tab(id)?.title ?? origin ?? "New Tab"
     let selected = browser.session.selectedID == id
     let pair = count == 2
@@ -366,18 +409,20 @@ struct BrowserView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded { activate?() })
-      } else if let id, let page = browser.page(for: id) {
-        if page.reader.unavailable {
+      } else if let id, let displayed = browser.displayedView(for: id) {
+        if browser.page(for: id)?.reader.unavailable == true {
           Text("Reader is unavailable for this page.").font(.callout)
             .accessibilityIdentifier("reader-unavailable")
         }
-        let displayed = page.displayedView
         PageHost(page: displayed, activate: activate, acceptsPage: {
-          guard browser.page(for: id)?.displayedView === displayed, browser.floatingVideoTabID != id else { return false }
+          guard browser.displayedView(for: id) === displayed, browser.floatingVideoTabID != id else { return false }
           if activate != nil { return browser.session.activeSplit?.contains(id) == true }
           return browser.session.selectedID == id && browser.session.activeSplit == nil
         }, onMount: browser.focusPaneWhenAttached)
           .id(status.attachmentRevision)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if let id, browser.session.tab(id)?.isLocalDocument == true {
+        ProgressView("Opening local document")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if status.extensionPageUnavailable {
         ContentUnavailableView(
@@ -671,9 +716,9 @@ struct BrowserView: View {
     let selected = browser.session.selectedID == tab.id
     return Button {
       browser.selectTab(tab.id, focusPane: true)
-      if browser.selectedPage != nil { addressFocused = false }
+      if browser.selectedDisplayedView != nil { addressFocused = false }
     } label: {
-      Label(title, systemImage: tab.isPrivate ? "eye.slash" : (tab.pin == nil ? "globe" : "pin"))
+      Label(title, systemImage: tab.isPrivate ? "eye.slash" : tab.isLocalDocument ? "doc.text" : (tab.pin == nil ? "globe" : "pin"))
         .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
@@ -865,7 +910,7 @@ struct BrowserView: View {
   private func dismissRail() {
     railRevealed = false
     keyboardRail = false
-    if let page = browser.selectedPage?.displayedView {
+    if let page = browser.selectedDisplayedView {
       page.window?.makeFirstResponder(page)
     }
   }
@@ -886,7 +931,7 @@ struct BrowserView: View {
     addressFocused = false
     dismissAddressSuggestions()
     browser.addressText = browser.status.committedURL?.absoluteString ?? ""
-    if let page = browser.selectedPage?.displayedView {
+    if let page = browser.selectedDisplayedView {
       page.window?.makeFirstResponder(page)
     }
   }
@@ -956,6 +1001,7 @@ struct BrowserView: View {
       control("Stop Loading", image: "xmark", id: "stop-loading", action: browser.stop)
     } else {
       control("Reload", image: "arrow.clockwise", id: "reload", action: browser.reload)
+        .disabled(selectedDocumentIdentity != nil)
     }
   }
 
@@ -983,13 +1029,18 @@ struct BrowserView: View {
   }
 
   private var originLabel: some View {
-    Text(browser.origin)
+    Text(verbatim: selectedDocumentIdentity ?? browser.origin)
       .font(.caption.monospaced())
       .foregroundStyle(.secondary)
       .lineLimit(1)
       .truncationMode(.middle)
-      .accessibilityLabel("Committed origin: \(browser.origin)")
+      .accessibilityLabel(selectedDocumentIdentity ?? "Committed origin: \(browser.origin)")
       .accessibilityIdentifier("committed-origin")
+  }
+
+  private var selectedDocumentIdentity: String? {
+    guard let id = browser.session.selectedID, let tab = browser.session.tab(id), tab.isLocalDocument else { return nil }
+    return "Local file · " + (tab.title ?? "Markdown")
   }
 
   private var addressBinding: Binding<String> {

@@ -153,6 +153,9 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     closePopup()
     for context in contexts.values { try? controller.unload(context) }
     contexts.removeAll()
+    for tab in tabs.values { tab.retire() }
+    tabs.removeAll()
+    activeTab = nil
   }
 
   func prepareStoreInstall(_ text: String) async {
@@ -670,6 +673,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
     let ids = Set(regularTabs.map(\.id))
     for id in tabs.keys.filter({ !ids.contains($0) }) {
       if let tab = tabs.removeValue(forKey: id) {
+        tab.retire()
         controller.didCloseTab(tab, windowIsClosing: false)
       }
     }
@@ -693,7 +697,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate, WKWebE
   }
 
   private var regularTabs: [BrowserTab] {
-    browser?.session.spaces.flatMap(\.tabs).filter { !$0.isPrivate } ?? []
+    browser?.session.spaces.flatMap(\.tabs).filter { !$0.isPrivate && !$0.isLocalDocument } ?? []
   }
 
   @objc private func popupDidClose(_ notice: Notification) {
@@ -874,6 +878,12 @@ private final class ExtensionTab: NSObject, WKWebExtensionTab {
     self.id = id
     self.browser = browser
     owner = window
+  }
+
+  /// A retired wrapper must not resolve metadata through an ID reused for a local document.
+  func retire() {
+    browser = nil
+    owner = nil
   }
 
   func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? { owner }
