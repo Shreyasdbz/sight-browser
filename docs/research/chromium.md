@@ -183,7 +183,7 @@ The check opens temporary copies of the shared LevelDB stores. It reads current 
 
 ### Find in the displayed Chromium tab
 
-The experimental host sends Find and StopFinding directly to the displayed CEF browser. Cmd+F opens Sight’s Find bar. Return and Cmd+G advance. Cmd+Shift+G goes back. Navigation, closing the bar and renderer loss retire the active search. The query stays out of page scripts and the macOS Find pasteboard.
+The experimental host sends Find and StopFinding directly to the displayed CEF browser. Cmd+F opens Sight’s Find bar. Typing searches after a short pause. Return or Cmd+G advances, including when pressed during that initial pause. Cmd+Shift+G goes back. Navigation, closing the bar and renderer loss retire the active search. The query stays out of page scripts and the macOS Find pasteboard.
 
 On physical arm64 macOS 27.2.1, searching for three separated headings returned ordinals **1 → 2 → 3 → 1 → 3**. The viewport stayed at the first heading throughout. This leaves [#105](https://github.com/Shreyasdbz/sight-browser/issues/105) open. The pinned CEF wrapper passes false to Chromium’s scroll-to-match parameter. Requalify against an upstream fix before enabling this workflow for release. A page-script workaround would have to handle nested scroll containers, frames and hidden content. [CEF issue 4372](https://github.com/chromiumembedded/cef/issues/4372) · [Pinned CEF implementation](https://github.com/chromiumembedded/cef/blob/23f1736/libcef/browser/browser_host_base.cc#L639-L658)
 

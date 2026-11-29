@@ -57,6 +57,7 @@ struct BrowserView: View {
   @State private var findText = ""
   @State private var findFeedback: String?
   @State private var findTask: Task<Void, Never>?
+  @State private var findSteps: [Bool] = []
   @State private var showExtensions = false
   @State private var naming: NameAction?
   @State private var name = ""
@@ -510,9 +511,8 @@ struct BrowserView: View {
         .accessibilityIdentifier("find-in-page")
         .onSubmit { searchPage(backwards: false) }
         .onChange(of: findText) {
-          findTask?.cancel()
-          browser.clearPageFind()
-          findFeedback = nil
+          resetFindSearch()
+          searchPage(backwards: false, afterEdit: true)
         }
         .onExitCommand(perform: closeFind)
       control("Previous Match", image: "chevron.up", id: "find-previous") {
@@ -529,27 +529,39 @@ struct BrowserView: View {
     .padding(6)
   }
 
-  private func searchPage(backwards: Bool) {
-    findTask?.cancel()
-    guard !findText.isEmpty else { return }
+  private func searchPage(backwards: Bool, afterEdit: Bool = false) {
+    guard showFind, !findText.isEmpty else { return }
+    findSteps.append(backwards)
+    guard findTask == nil else { return }
     let text = findText
     let document = browser.findDocumentRevision
     weak var view = browser.selectedDisplayedView
     findTask = Task {
-      guard !Task.isCancelled, document == browser.findDocumentRevision, view === browser.selectedDisplayedView else { return }
-      let found = await browser.find(text, backwards: backwards)
-      guard !Task.isCancelled else { return }
-      findFeedback = found?.label
+      // Keep keyboard steps behind the initial lookup, even during the typing pause.
+      if afterEdit { try? await Task.sleep(for: .milliseconds(100)) }
+      while !Task.isCancelled, document == browser.findDocumentRevision,
+        view === browser.selectedDisplayedView, findText == text, !findSteps.isEmpty {
+        let stepBackwards = findSteps.removeFirst()
+        let found = await browser.find(text, backwards: stepBackwards)
+        if !Task.isCancelled, findText == text { findFeedback = found?.label }
+      }
+      if !Task.isCancelled { findTask = nil }
     }
+  }
+
+  private func resetFindSearch() {
+    findTask?.cancel()
+    findTask = nil
+    findSteps.removeAll()
+    browser.clearPageFind()
+    findFeedback = nil
   }
 
   private func closeFind() {
     guard showFind else { return }
-    findTask?.cancel()
-    browser.clearPageFind()
+    resetFindSearch()
     showFind = false
     findText = ""
-    findFeedback = nil
   }
 
   private func libraryView(_ panel: BrowserController.LibraryPanel) -> some View {

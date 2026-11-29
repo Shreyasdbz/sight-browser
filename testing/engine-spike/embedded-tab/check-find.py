@@ -108,8 +108,6 @@ def verify(app, controls, profile, fixture, server):
 
         def search(query, expected):
             command('find-type', query)
-            clear_result()
-            command('find-submit')
             result(expected)
 
         def visible_match(index):
@@ -123,6 +121,7 @@ def verify(app, controls, profile, fixture, server):
         try:
             until(lambda: present('address'), 'Sight window')
             command('download-activate')
+            command('standard-window')
             select_page('first')
             until(lambda: command('menu-state', 'Find in Page').stdout.strip() == 'enabled', 'enabled Find in Page')
 
@@ -145,8 +144,8 @@ def verify(app, controls, profile, fixture, server):
             print(f'Native ordinals (1, 2, 3, 1, 3), visible matches {observed}, scrollY {offsets}', flush=True)
 
             open_find()
-            command('find-type', 'COPPER')
-            command('find-submit')
+            command('find-type-and-next', 'COPPER')
+            result('2 of 3')
             search('not in these notes', 'No matches')
             time.sleep(.25)
             assert succeeds('find-result', 'No matches'), 'Superseded query changed the current Find result'
@@ -165,7 +164,7 @@ def verify(app, controls, profile, fixture, server):
             clear_result()
             open_find()
             search('copper', '1 of 1')
-            print('PASS no matches, clearing, Escape and new document at the same address', flush=True)
+            print('PASS search while typing, immediate Next, no matches, clearing, Escape and same-address reload', flush=True)
 
             command('new-tab')
             until(lambda: present('tab-1'), 'second tab')

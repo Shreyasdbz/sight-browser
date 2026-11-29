@@ -193,10 +193,11 @@ case "zoom-in": key(24, .maskCommand)
 case "zoom-out": key(27, .maskCommand)
 case "actual-size": key(29, .maskCommand)
 case "find-open": key(3, .maskCommand)
-case "find-type":
+case "find-type", "find-type-and-next":
   guard let field = find("find-in-page"), attr(field, "AXFocused") as? Bool == true else { exit(4) }
   key(0, .maskCommand)
   if value.isEmpty { key(51) } else { key(0, text: value) }
+  if action == "find-type-and-next" { key(36) }
 case "find-submit": key(36)
 case "find-escape": key(53)
 case "find-result":
