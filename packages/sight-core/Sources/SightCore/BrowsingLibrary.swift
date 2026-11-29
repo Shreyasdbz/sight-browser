@@ -131,7 +131,7 @@ public struct BrowsingLibrary: Codable, Equatable, Sendable {
       && (lastImportedURLs?.isSubset(of: bookmarks.map(\.url)) ?? true)
   }
 
-  private static func valid(_ pages: [Page]) -> Bool {
+  static func valid(_ pages: [Page]) -> Bool {
     Set(pages.map(\.url)).count == pages.count
       && pages.allSatisfy { AddressIntent.allowsNavigation(to: $0.url) }
   }
