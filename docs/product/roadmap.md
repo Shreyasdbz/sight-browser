@@ -82,6 +82,8 @@ The project director owns feature requests and can veto product direction. The d
 
 ### Full-vertical rail reference
 
+![Director-supplied layout reference showing the rail beside an inset article](full-vertical-reference.jpg)
+
 Use the director’s reference for the proportions and hierarchy of the full-vertical layout. The page fills an inset rounded surface beside a quiet neutral rail. A compact navigation row sits at the top, followed by the address field and new-tab button. Show the current Space’s root pins as favicon tiles, ordinary tabs as single-line rows, and pin groups as collapsible, subtly tinted lists. Anchor the Space switcher and library/settings controls at the foot. Keep the selected row legible in light, dark and increased-contrast appearances. At narrow widths, preserve the committed origin, keyboard access and room for the page. Horizontal and mixed layouts remain selectable. [Rail implementation and visual checks](https://github.com/Shreyasdbz/sight-browser/issues/108)
 
 ## Search browsing workflows
