@@ -39,6 +39,12 @@ actor SharedProfileFolder {
     self.stateDirectory = stateDirectory
   }
 
+  func stageMissingBaselines(from join: WorkspaceJoin) async throws {
+    for profile in try await join.profiles(needingBaselineIn: stateDirectory) {
+      try DeviceProfileCheckpoint.stageJoin(profile, in: stateDirectory)
+    }
+  }
+
   /// Stages offline changes locally before contacting the provider. A failed exchange leaves
   /// both the user's normal session and the prior merge history available for a later retry.
   func prepare(_ local: SharedProfile, online: Bool = true, listing: Listing? = nil) throws

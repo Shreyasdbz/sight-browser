@@ -38,13 +38,19 @@ struct DeviceProfileCheckpoint: Equatable {
     directory.appendingPathComponent((profileID?.uuidString ?? "default") + ".json")
   }
 
+  static func needsJoin(_ id: UUID?, in directory: URL) -> Bool {
+    let file = file(in: directory, profileID: id)
+    return !FileManager.default.fileExists(atPath: file.path)
+      && !FileManager.default.fileExists(atPath: file.appendingPathExtension("joining").path)
+  }
+
   /// Persist the view at folder selection before publishing the binding. If the app quits
   /// before its first exchange, edits made after selection must still win over legacy data.
   static func stageJoin(_ profile: SharedProfile, in directory: URL) throws {
     let checkpoint = file(in: directory, profileID: profile.id)
     let start = checkpoint.appendingPathExtension("joining")
     let files = FileManager.default
-    guard !files.fileExists(atPath: checkpoint.path), !files.fileExists(atPath: start.path) else { return }
+    guard needsJoin(profile.id, in: directory) else { return }
     try files.createDirectory(at: directory, withIntermediateDirectories: true)
     try profile.encode().write(to: start, options: .atomic)
   }

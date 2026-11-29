@@ -23,7 +23,7 @@ final class WorkspaceSync {
   private var pending = false
   private var force = false
   private var lastProfile: SharedProfile?
-  private var joiningProfile: SharedProfile?
+  private var join: WorkspaceJoin?
   private var joiningIndex: SharedWorkspaceIndex?
   private var lastIndex: SharedWorkspaceIndex?
   private var indexReceipt: Task<Void, Error>?
@@ -48,7 +48,7 @@ final class WorkspaceSync {
   func start() {
     guard !started else { return }
     started = true
-    joiningProfile = browser.currentSharedProfile
+    join = WorkspaceJoin(browser: browser)
     joiningIndex = try? browser.workspaceIndex()
     browser.appearance.didChange = { [weak self] in self?.request() }
     browser.workspaceDidChange = { [weak self] allProfiles in self?.request(force: allProfiles) }
@@ -99,7 +99,7 @@ final class WorkspaceSync {
   func select(_ url: URL?) async {
     guard !changing else { return }
     changing = true
-    let beforeSelection = browser.currentSharedProfile
+    let beforeSelection = WorkspaceJoin(browser: browser)
     let indexBeforeSelection = try? browser.workspaceIndex()
     selectionError = nil
     scheduled?.cancel()
@@ -107,15 +107,17 @@ final class WorkspaceSync {
     running?.cancel()
     await running?.value
     do {
+      let profiles = try await beforeSelection.profiles()
       let target: WorkspaceLocation.Destination
       if let url {
         target = try await locations.choose(
-          url, joiningFrom: beforeSelection, index: indexBeforeSelection)
+          url, joiningFrom: profiles, index: indexBeforeSelection)
       } else {
         target = try await locations.useCloud(
-          joiningFrom: beforeSelection, index: indexBeforeSelection)
+          joiningFrom: profiles, index: indexBeforeSelection)
       }
       display(target)
+      join = nil
       lastProfile = nil
       joiningIndex = indexBeforeSelection
       lastIndex = nil
@@ -139,7 +141,7 @@ final class WorkspaceSync {
         return
       }
       guard
-        let target = try await locations.resolve(joiningFrom: joiningProfile, index: joiningIndex)
+        let target = try await locations.resolve(joiningFrom: join, index: joiningIndex)
       else {
         path = nil
         custom = false
@@ -148,6 +150,11 @@ final class WorkspaceSync {
         return
       }
       try Task.checkCancellation()
+      // Older bindings may have joined only the original window's profile.
+      if let join {
+        try await target.folder.stageMissingBaselines(from: join)
+        self.join = nil
+      }
       display(target)
       var waitingForDownload = false
       var activeError: Error?
@@ -157,7 +164,6 @@ final class WorkspaceSync {
         saved = try await browser.synchronizeProfile(
           with: target.folder, online: target.unavailable == nil)
         if saved {
-          joiningProfile = nil
           // A newer edit can arrive between the local write and its receipt.
           lastProfile = try await target.folder.lastAcknowledgedProfile(id: profileID)
         }

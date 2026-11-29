@@ -308,7 +308,7 @@ final class WorkspaceLocationTests: XCTestCase {
       SharedProfile(id: nil, name: "Default", session: session, library: BrowsingLibrary())
     }
     let initial = snapshot()
-    _ = try await WorkspaceLocation(local: local, cloud: { nil }).choose(root, joiningFrom: initial)
+    _ = try await WorkspaceLocation(local: local, cloud: { nil }).choose(root, joiningFrom: [initial])
     session.renameSpace(session.selectedSpaceID, to: "Already shared")
     _ = try await peer.prepare(snapshot())
     session.renameSpace(session.selectedSpaceID, to: "Edited during selection")
@@ -316,6 +316,128 @@ final class WorkspaceLocationTests: XCTestCase {
     let joining = try XCTUnwrap(restored).folder
     let merged = try await joining.prepare(snapshot())
     XCTAssertEqual(merged.spaces.first?.name, "Edited during selection")
+  }
+
+  @MainActor
+  func testJoiningFolderPreservesLaterEditsToOtherOpenAndInactiveProfiles() async throws {
+    try await checkProfileEditsDuringJoin(automatic: false)
+  }
+
+  @MainActor
+  func testDefaultDriveStagesOtherProfilesBeforeItsFirstExchange() async throws {
+    try await checkProfileEditsDuringJoin(automatic: true)
+  }
+
+  @MainActor
+  func testPreviouslyBoundFolderStagesMissingProfilesDuringStartup() async throws {
+    try await checkProfileEditsDuringJoin(automatic: false, legacy: true)
+  }
+
+  @MainActor
+  private func checkProfileEditsDuringJoin(automatic: Bool, legacy: Bool = false) async throws {
+    let local = try directory()
+    let defaults = preferences()
+    let storage = DeviceProfileStorage(directory: local, defaults: defaults)
+    let primary = BrowserController(deviceStorage: storage, windowID: nil)
+    await primary.start()
+    await primary.createProfile("Filed")
+    let inactive = try XCTUnwrap(primary.profile.id)
+    let personal = primary.session.selectedSpaceID
+    let localTab = try XCTUnwrap(primary.session.selectedID)
+    await primary.selectProfile(nil)
+    let window = try await storage.stores(for: nil).session.createWindow(from: primary.session)
+    let second = BrowserController(deviceStorage: storage, windowID: window)
+    await second.start()
+    await second.createProfile("Open")
+    let active = try XCTUnwrap(second.profile.id)
+    let home = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    second.addressText = home.absoluteString
+    XCTAssertTrue(second.submitAddress())
+    try await waitFor { second.status.committedURL == home && !second.status.isLoading }
+    second.bookmarkSelected()
+    let bookmark = try XCTUnwrap(second.library.bookmarks.first)
+    let openOnly = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/second.html?local-window-only"))
+    second.addressText = openOnly.absoluteString
+    XCTAssertTrue(second.submitAddress())
+    try await waitFor { second.status.committedURL == openOnly && !second.status.isLoading }
+    let secondTab = try XCTUnwrap(second.session.selectedID)
+    let drive = try directory()
+    let root = drive.appendingPathComponent("Sight", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    let peer = try SharedProfileFolder(root: root, stateDirectory: directory())
+    var remote = BrowserSession()
+    remote.renameSpace(personal, to: "Peer Space")
+    var library = BrowsingLibrary()
+    library.bookmark(home, title: "Peer bookmark", isPrivate: false)
+    for id in [inactive, active] {
+      _ = try await peer.prepare(SharedProfile(id: id, name: "Peer name", session: remote, library: library))
+    }
+
+    let location = WorkspaceLocation(local: local) {
+      automatic ? WorkspaceLocation.CloudDrive(url: drive, account: "QA" as NSString) : nil
+    }
+    if legacy {
+      let old = try await location.choose(root, joiningFrom: [primary.currentSharedProfile])
+      // Delay both named scopes at the provider, as when a Mac starts before Drive downloads them.
+      let placeholders = [inactive, active].map { root.appendingPathComponent(".sight-profile-\($0)-pending.json.icloud") }
+      for url in placeholders { try Data().write(to: url) }
+      let resumed = WorkspaceSync(browser: primary, locations: location)
+      resumed.start()
+      let directory = await old.folder.stateDirectory
+      try await waitFor {
+        [inactive, active].allSatisfy { !DeviceProfileCheckpoint.needsJoin($0, in: directory) }
+      }
+      resumed.stop()
+      for url in placeholders { try FileManager.default.removeItem(at: url) }
+    } else if automatic {
+      let selected = try await location.resolve(
+        joiningFrom: WorkspaceJoin(browser: primary), index: primary.workspaceIndex())
+      XCTAssertEqual(selected?.custom, false)
+    } else {
+      let joining = WorkspaceSync(browser: primary, locations: location)
+      await joining.select(root)
+      XCTAssertNil(joining.selectionError)
+    }
+    second.removeLibraryPage(bookmark, from: .bookmarks)
+    second.renameSpace(personal, to: "Edited in second window")
+    await primary.selectProfile(inactive)
+    try primary.renameProfile(inactive, to: "Renamed after choosing folder")
+    await primary.flush()
+    await second.flush()
+
+    // Restart before the first exchange. The two profiles now sync from their saved sessions.
+    let restored = BrowserController(sessionDirectory: local, profileDefaults: defaults)
+    await restored.start()
+    await restored.selectProfile(nil)
+    let rebound = try await location.resolve()
+    let folder = try XCTUnwrap(rebound).folder
+    let files = try await folder.list()
+    for id in [inactive, active] {
+      let saved = try await restored.synchronizeInactiveProfile(id, with: folder, listing: files)
+      XCTAssertTrue(saved)
+    }
+    await restored.selectProfile(inactive)
+    XCTAssertEqual(restored.profile.name, "Renamed after choosing folder")
+    XCTAssertEqual(restored.session.selectedSpace.name, "Peer Space")
+    XCTAssertEqual(restored.session.selectedID, localTab)
+    XCTAssertEqual(restored.library.bookmarks.first?.url, home)
+    await restored.selectProfile(active)
+    XCTAssertEqual(restored.session.selectedSpace.name, "Edited in second window")
+    XCTAssertEqual(restored.profile.name, "Peer name")
+    XCTAssertTrue(restored.library.bookmarks.isEmpty)
+    let peerOffer = try await peer.prepare(SharedProfile(id: active, name: "Peer name", session: remote, library: library))
+    XCTAssertTrue(peerOffer.bookmarks.isEmpty)
+    XCTAssertEqual(peerOffer.spaces.first?.name, "Edited in second window")
+    let localWindow = try await restored.deviceStorage.stores(for: active).session.load(window: window)
+    guard case .restored(let kept) = localWindow else { return XCTFail("Expected the second window to restore") }
+    XCTAssertEqual(kept.selectedID, secondTab)
+    XCTAssertEqual(kept.tab(secondTab)?.url, openOnly)
+    for url in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+      let bytes = try Data(contentsOf: url)
+      XCTAssertNil(bytes.range(of: Data("local-window-only".utf8)))
+      XCTAssertNil(bytes.range(of: Data(secondTab.uuidString.utf8)))
+    }
+    await restored.flush()
   }
 
   @MainActor
