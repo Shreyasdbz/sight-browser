@@ -222,7 +222,7 @@ def journey(app, controls, directory, server, fixture, profile, force_exit):
         def row(name, state):
             until(lambda: has('download-row', name + '\n' + state), 'download row status: ' + state)
 
-        def show(action='downloads'):
+        def show(action='toolbar'):
             if action == 'toolbar':
                 control('press', 'downloads')
             else:
@@ -268,7 +268,7 @@ def journey(app, controls, directory, server, fixture, profile, force_exit):
             marker.unlink()
             control('download-activate')
             until(lambda: control('menu-state', 'Downloads').stdout.strip() == 'enabled', 'enabled Browser > Downloads')
-            show('toolbar')
+            show()
             status('No downloads in this session.')
             hide()
 
@@ -278,7 +278,7 @@ def journey(app, controls, directory, server, fixture, profile, force_exit):
             done_choosing()
             file_at(chosen, approved)
             clean_staging()
-            show()
+            show('shortcut')
             status('Saved')
             hide()
             print('PASS authenticated original request, explicit native destination, exact bytes, quarantine and Downloads shortcut', flush=True)
