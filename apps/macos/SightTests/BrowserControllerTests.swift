@@ -199,6 +199,10 @@ final class BrowserControllerTests: XCTestCase {
     let host = ZenWindowControls.Host(frame: NSRect(x: 0, y: 0, width: 70, height: 30))
     try XCTUnwrap(window.contentView).addSubview(host)
     let frame = window.frame
+    let originalMask = window.styleMask
+    let transparent = window.titlebarAppearsTransparent
+    let closeButton = try XCTUnwrap(window.standardWindowButton(.closeButton))
+    let originallyHidden = closeButton.isHiddenOrHasHiddenAncestor
     host.setEnabled(true)
     let entered = await waitUntil { host.subviews.count == 3 && window.styleMask.contains(.fullSizeContentView) }
     XCTAssertTrue(entered)
@@ -209,6 +213,9 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertTrue(window.styleMask.contains(.titled))
     XCTAssertEqual(window.frame, frame)
     XCTAssertTrue(host.subviews.isEmpty)
+    XCTAssertEqual(window.styleMask, originalMask)
+    XCTAssertEqual(window.titlebarAppearsTransparent, transparent)
+    XCTAssertEqual(window.standardWindowButton(.closeButton)?.isHiddenOrHasHiddenAncestor, originallyHidden)
   }
 
   @MainActor
