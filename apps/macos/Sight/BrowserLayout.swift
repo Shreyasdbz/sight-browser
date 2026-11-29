@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import Carbon.HIToolbox
 import SightCore
 import SwiftUI
 
@@ -17,6 +18,49 @@ extension BrowserLayout {
     case .vertical: "Full Vertical"
     }
   }
+}
+
+/// Tab positions in the active Space's horizontal strip or visible rail rows.
+struct NumberedTabs: Equatable {
+  private let order: [UUID]
+
+  init(space: BrowserSpace, layout: BrowserLayout, expanded: Set<UUID>) {
+    if layout == .horizontal {
+      order = space.tabs.map(\.id)
+      return
+    }
+    var root: [UUID] = []
+    var ordinary: [UUID] = []
+    var pinned: [UUID: [UUID]] = [:]
+    for tab in space.tabs {
+      switch tab.section {
+      case .unpinned: ordinary.append(tab.id)
+      case .pinned(nil): root.append(tab.id)
+      case .pinned(let group?): pinned[group, default: []].append(tab.id)
+      }
+    }
+    let children = Dictionary(grouping: space.groups, by: \.parentID)
+    var pending = Array(children[nil, default: []].reversed())
+    var grouped: [UUID] = []
+    while let group = pending.popLast() {
+      guard expanded.contains(group.id) else { continue }
+      grouped += pinned[group.id, default: []]
+      pending.append(contentsOf: children[group.id, default: []].reversed())
+    }
+    order = layout == .vertical ? root + ordinary + grouped : root + grouped + ordinary
+  }
+
+  subscript(number: Int) -> UUID? {
+    if number == 9 { return order.last }
+    guard (1...8).contains(number), order.count >= number else { return nil }
+    return order[number - 1]
+  }
+
+  /// Number-row positions also work on input sources that type symbols without Shift.
+  static let numberRow = [
+    kVK_ANSI_1: 1, kVK_ANSI_2: 2, kVK_ANSI_3: 3, kVK_ANSI_4: 4, kVK_ANSI_5: 5,
+    kVK_ANSI_6: 6, kVK_ANSI_7: 7, kVK_ANSI_8: 8, kVK_ANSI_9: 9,
+  ]
 }
 
 /// App-wide chrome preferences. Workspace exports and private tab state are independent.

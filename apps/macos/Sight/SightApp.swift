@@ -260,6 +260,7 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
 
 extension FocusedValues {
   @Entry var revealSightRail: (() -> Void)?
+  @Entry var numberedSightTabs: NumberedTabs?
   @Entry var sightBrowserWindow: Bool?
 }
 
@@ -269,6 +270,7 @@ private struct BrowserCommands: Commands {
   @Binding var settingsPage: SettingsPage
   @Environment(\.openSettings) private var openSettings
   @FocusedValue(\.revealSightRail) private var revealRail
+  @FocusedValue(\.numberedSightTabs) private var numberedTabs
   @FocusedValue(\.sightBrowserWindow) private var browserWindow
   @State private var requestingDefault = false
   @State private var defaultBrowserResult: String?
@@ -540,6 +542,18 @@ private struct BrowserCommands: Commands {
         .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
       Button("Previous Tab") { browser.stepSelection(-1) }
         .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+      Menu("Select Tab by Number") {
+        ForEach(1...9, id: \.self) { number in
+          Button(number == 9 ? "Last Tab" : "Tab \(number)") {
+            guard let window = NSApp.keyWindow, window.attachedSheet == nil, window.sheetParent == nil,
+              let id = numberedTabs?[number] else { return }
+            browser.selectNumberedTab(id)
+          }
+          .keyboardShortcut(KeyEquivalent(Character(String(number))), modifiers: .command)
+          .disabled(numberedTabs?[number] == nil)
+        }
+      }
+      .disabled(browserWindow != true || numberedTabs == nil)
       Button("Move Tab Down") { browser.moveSelected(towardStart: false) }
         .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
       Button("Move Tab Up") { browser.moveSelected(towardStart: true) }
