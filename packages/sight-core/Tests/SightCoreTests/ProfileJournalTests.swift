@@ -80,14 +80,24 @@ private func profile(
   let shared = old.createSpace("Original")!
   var remote = old
   remote.renameSpace(shared, to: "Remote name")
-  old.createSpace("Local only")
+  old.createSpace("Local one")
+  old.createSpace("Local two")
+  let group = old.createGroup("Imported folder")!
+  for address in [home, saved] {
+    let tab = old.open(url: address)
+    old.pinTab(tab)
+    old.groupTab(tab, in: group)
+  }
   var library = BrowsingLibrary()
   library.bookmark(saved, title: "Local bookmark", isPrivate: false)
+  library.bookmark(home, title: "Another", isPrivate: false)
+  library.saveForReading(saved, title: "Later", isPrivate: false)
   let peer = try ProfileJournal(importing: profile(remote), writer: writerB)
   let joined = try ProfileJournal(importing: profile(old, library), writer: writerA, peers: [peer])
   let result = try joined.resolved()
-  #expect(result.spaces.map(\.name) == ["Personal", "Remote name", "Local only"])
-  #expect(result.bookmarks == library.bookmarks)
+  #expect(result.spaces.map(\.name) == ["Personal", "Remote name", "Local one", "Local two"])
+  #expect(result.bookmarks == library.bookmarks && result.readingList == library.readingList)
+  #expect(result.spaces[0] == profile(old).spaces[0])
 }
 
 @Test func concurrentFolderMovesRecoverCyclesAndOrphanedPinsDeterministically() throws {

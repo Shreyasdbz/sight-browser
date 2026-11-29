@@ -39,6 +39,28 @@ enum ProfileRecord {
       }
     }
 
+    /// A joining legacy device keeps its own relative order for genuinely new items.
+    func appendingNewMembers(from local: Value, to existing: Value, added: Set<Key>) -> Value? {
+      func appended<ID: Hashable>(_ prior: [ID], _ incoming: [ID], _ key: (ID) -> Key) -> [ID]? {
+        let known = Set(prior)
+        let tail = incoming.filter { !known.contains($0) && added.contains(key($0)) }
+        return tail.isEmpty ? nil : prior + tail
+      }
+      switch (self, existing, local) {
+      case (.spaces, .ids(let prior), .ids(let incoming)):
+        return appended(prior, incoming, Key.space).map(Value.ids)
+      case (.groups, .ids(let prior), .ids(let incoming)):
+        return appended(prior, incoming, Key.group).map(Value.ids)
+      case (.pins, .ids(let prior), .ids(let incoming)):
+        return appended(prior, incoming, Key.pin).map(Value.ids)
+      case (.bookmarks, .pageIDs(let prior), .pageIDs(let incoming)):
+        return appended(prior, incoming, Key.bookmark).map(Value.pageIDs)
+      case (.readingList, .pageIDs(let prior), .pageIDs(let incoming)):
+        return appended(prior, incoming, Key.reading).map(Value.pageIDs)
+      default: return nil
+      }
+    }
+
     func accepts(_ value: Value?) -> Bool {
       switch self {
       case .bookmark(let id), .reading(let id):

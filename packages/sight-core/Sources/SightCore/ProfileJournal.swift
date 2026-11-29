@@ -42,8 +42,19 @@ public struct ProfileJournal: Equatable, Sendable {
     profileID = local.id
     entries = [:]
     for peer in peers { try merge(peer) }
-    for (key, value) in ProfileRecord.values(of: local) where entries[key] == nil {
-      entries[key] = Entry(counter: peers.isEmpty ? 1 : 0, writer: writer, value: value)
+    let localValues = ProfileRecord.values(of: local)
+    let additions = Set(localValues.keys).subtracting(entries.keys)
+    for key in additions {
+      entries[key] = Entry(counter: peers.isEmpty ? 1 : 0, writer: writer, value: localValues[key])
+    }
+    guard !peers.isEmpty else { return }
+    let last = entries.values.map(\.counter).max() ?? 0
+    for (key, value) in localValues where !additions.contains(key) {
+      guard let existing = entries[key]?.value,
+        let order = key.appendingNewMembers(from: value, to: existing, added: additions)
+      else { continue }
+      guard last < UInt64.max - 1 else { throw SessionStoreError.corruptSnapshot }
+      entries[key] = Entry(counter: last + 1, writer: writer, value: order)
     }
   }
 
