@@ -7,7 +7,9 @@ Sight is an early-stage open-source browser project for macOS. The goal is a qui
 - **Bring your extensions.** Installing supported Chrome Web Store extensions directly from Sight is a release requirement, not a claim of full Chromium API parity.
 - **Stay in control.** Sync and AI are optional. Browser control is local and permissioned.
 
-**Status:** The first desktop development slice targets macOS 15.4+ on Apple silicon. It provides local navigation, keyboard tabs and session restore. There is no public installer, hosted sync service or deployed Railway project yet. See the [desktop test and profiling guide](docs/engineering/feature-1-session.md) for verification commands. `apps/ios` remains reserved; the [workspace folder design](docs/adr/0010-workspace-folder.md) specifies automatic iCloud Drive sync for profiles, Spaces, pins and bookmarks, with a user-selected folder override. Open tabs restore locally. Folder sync is in development.
+The Apple silicon development build uses WebKit. It supports regular and private browsing, multiple windows, Spaces and pins, three tab layouts, page-only Zen mode, and Cmd+K search across windows in the same profile. The embedded Chromium build is available for qualification. The public installer and engine picker remain release gates. [Desktop verification](docs/engineering/feature-1-session.md) · [Engine decision](docs/adr/0009-engine-choice.md)
+
+Sight starts without a browser account. The Mac app can exchange profiles, Spaces, pins, bookmarks and portable preferences through a workspace folder. Ordinary tabs restore on the Mac that opened them. Local folder recovery has been tested. Signed iCloud Drive delivery between two Macs is still open. [Workspace design](docs/adr/0010-workspace-folder.md) · [Current release gates](docs/product/roadmap.md#parity-checkpoint)
 
 All independently deployable products live under `apps/`. The [repository layout](docs/architecture/overview.md#repository-layout) reserves `apps/web-site` for the marketing site and a separate prefix for any future hosted services. Folder sync runs in the native app.
 
