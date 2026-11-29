@@ -533,3 +533,19 @@ private struct InterruptedWrite: Error {}
   #expect(try await store.load(window: window) == previousWindow)
   #expect(try Data(contentsOf: primary) == corrupt)
 }
+
+@Test func firstOpeningCommitsOneBlankTabAndReopeningPreservesLaterWrites() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = SessionStore(directory: root)
+  #expect(try await store.load() == .empty)
+  guard case .restored(var first) = try await store.openPrimaryWindow() else {
+    Issue.record("Missing first window")
+    return
+  }
+  #expect(first.selectedID != nil && first.tabs.count == 1)
+  #expect(try await store.load() == .restored(first))
+  first.open(url: URL(string: "https://fixture.test/")!)
+  try await store.save(first)
+  #expect(try await store.openPrimaryWindow() == .restored(first))
+}

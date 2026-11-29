@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import Foundation
+import Observation
 import SightCore
 
 /// All windows currently presenting a profile publish catalog edits and queue disk writes here.
@@ -11,17 +12,49 @@ final class ProfileWindowSessions {
 }
 
 /// Owns one session writer and one library writer per profile for all windows on this Mac.
-@MainActor
+@MainActor @Observable
 final class DeviceProfileStorage {
   let directory: URL
-  private var stores: [UUID?: LocalProfileStores]
+  let defaults: UserDefaults
+  let appearance: BrowserAppearance
+  private(set) var profiles: [BrowserController.Profile]
+  @ObservationIgnored private var stores: [UUID?: LocalProfileStores]
 
   let windows = NSHashTable<BrowserController>.weakObjects()
-  var inactiveWrite: Task<Bool, Error>?
+  @ObservationIgnored var inactiveWrite: Task<Bool, Error>?
 
-  init(directory: URL, defaultSession: SessionStore? = nil) {
+  init(directory: URL, defaultSession: SessionStore? = nil, defaults provided: UserDefaults? = nil) {
+    let defaults = provided ?? Self.defaultProfilePreferences(directory: directory)
+    self.defaults = defaults
+    appearance = BrowserAppearance(defaults: defaults)
     self.directory = directory
     stores = [nil: LocalProfileStores(directory: directory, session: defaultSession)]
+    let saved =
+      defaults.data(forKey: "local-profiles").flatMap {
+        try? JSONDecoder().decode([BrowserController.Profile].self, from: $0)
+      } ?? []
+    let builtIn = BrowserController.Profile(id: nil, name: "Default")
+    var seen = Set<UUID?>()
+    var restored = saved.filter { seen.insert($0.id).inserted }.map { $0.id == nil ? builtIn : $0 }
+    if !seen.contains(nil) { restored.insert(builtIn, at: 0) }
+    profiles = restored
+  }
+
+  private static func defaultProfilePreferences(directory: URL) -> UserDefaults {
+    #if DEBUG
+      if ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] != nil {
+        return UserDefaults(suiteName: "Sight.Tests.\(directory.lastPathComponent)") ?? .standard
+      }
+    #endif
+    return .standard
+  }
+
+  /// Every window observes the same verified profile names and order. Only the
+  /// window that selects a profile changes its browsing session.
+  func storeProfiles(_ updated: [BrowserController.Profile]) throws {
+    defaults.set(try JSONEncoder().encode(updated), forKey: "local-profiles")
+    profiles = updated
+    for window in windows.allObjects { window.workspaceDidChange?(true) }
   }
 
   func window(in profile: UUID?, excluding current: BrowserController? = nil) -> BrowserController? {

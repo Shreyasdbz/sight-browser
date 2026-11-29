@@ -40,7 +40,7 @@ final class BrowserController {
   let deviceStorage: DeviceProfileStorage
   let windowID: UUID?
   var workspaceDidChange: ((_ checkOtherProfiles: Bool) -> Void)?
-  let appearance: BrowserAppearance
+  var appearance: BrowserAppearance { deviceStorage.appearance }
   private let trackerProtection: TrackerProtection
   private let trackerPreferences: TrackerPreferences
   private var trackerRules: WKContentRuleList?
@@ -58,7 +58,7 @@ final class BrowserController {
     set { recentIDsByProfile[profile.id] = newValue }
   }
   private(set) var recentTabGesture: RecentTabGesture?
-  let profileDefaults: UserDefaults
+  var profileDefaults: UserDefaults { deviceStorage.defaults }
   private var profileGeneration = 0
   private var store: SessionStore
   private let saveOverride: ((BrowserSession) async throws -> Void)?
@@ -69,8 +69,9 @@ final class BrowserController {
   let downloads: DownloadCenter
   private(set) var extensions: ExtensionManager?
   private var synchronizingProfile = false
-  private(set) var profiles: [Profile]
-  private(set) var profile = Profile(id: nil, name: "Default")
+  var profiles: [Profile] { deviceStorage.profiles }
+  private var selectedProfile: Profile
+  var profile: Profile { profiles.first { $0.id == selectedProfile.id } ?? selectedProfile }
   private(set) var profileLibrary: ProfileLibrary
   var library: BrowsingLibrary { profileLibrary.pages }
   var libraryWarning: String? { profileLibrary.warning }
@@ -128,28 +129,27 @@ final class BrowserController {
     trackerProtection: TrackerProtection? = nil,
     saveSession: ((BrowserSession) async throws -> Void)? = nil
   ) {
-    let storage = DeviceProfileStorage(directory: sessionDirectory ?? Self.defaultSessionDirectory(), defaultSession: store)
-    self.init(deviceStorage: storage, windowID: nil, profileDefaults: profileDefaults, downloads: downloads,
+    let storage = DeviceProfileStorage(directory: sessionDirectory ?? Self.defaultSessionDirectory(),
+                                       defaultSession: store, defaults: profileDefaults)
+    self.init(deviceStorage: storage, windowID: nil, downloads: downloads,
               extensionControllerForProfile: extensionControllerForProfile, enableExtensions: enableExtensions,
               trackerProtection: trackerProtection, saveSession: saveSession)
   }
 
   init(
     deviceStorage: DeviceProfileStorage, windowID: UUID?, profile: Profile = Profile(id: nil, name: "Default"),
-    profileDefaults: UserDefaults? = nil, downloads: DownloadCenter? = nil,
+    downloads: DownloadCenter? = nil,
     extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)? = nil,
     enableExtensions: Bool = false, trackerProtection: TrackerProtection? = nil,
     saveSession: ((BrowserSession) async throws -> Void)? = nil
   ) {
     self.deviceStorage = deviceStorage
     self.windowID = windowID
-    self.profile = profile
-    let defaults = profileDefaults ?? Self.defaultProfilePreferences(directory: deviceStorage.directory)
-    self.profileDefaults = defaults
+    self.selectedProfile = profile
+    let defaults = deviceStorage.defaults
     self.trackerProtection = trackerProtection ?? TrackerProtection()
     trackerPreferences = TrackerPreferences(defaults)
     paletteShortcuts = PaletteShortcuts(defaults)
-    appearance = BrowserAppearance(defaults: defaults)
     let local = deviceStorage.stores(for: profile.id)
     self.store = local.session
     self.downloads = downloads ?? DownloadCenter()
@@ -160,15 +160,6 @@ final class BrowserController {
     self.enableExtensions = enableExtensions
     regularExtensionController = extensionControllerForProfile?(profile.id)
     if let id = profile.id { regularDataStore = WKWebsiteDataStore(forIdentifier: id) }
-    let saved =
-      defaults.data(forKey: "local-profiles").flatMap {
-        try? JSONDecoder().decode([Profile].self, from: $0)
-      } ?? []
-    let builtIn = Profile(id: nil, name: "Default")
-    var seen = Set<UUID?>()
-    var restored = saved.filter { seen.insert($0.id).inserted }.map { $0.id == nil ? builtIn : $0 }
-    if !seen.contains(nil) { restored.insert(builtIn, at: 0) }
-    profiles = restored
     if profile.id != nil {
       trackerPreferences.load(profile: profile.id)
       paletteShortcuts.load(profile: profile.id)
@@ -375,8 +366,6 @@ final class BrowserController {
     guard ready, profile.id == id, let clean = availableProfileName(name, renaming: id),
       clean != profile.name else { return }
     try registerProfile(id, name: clean)
-    profile = Profile(id: id, name: clean)
-    workspaceDidChange?(false)
   }
 
   func moveCurrentProfile(earlier: Bool) throws {
@@ -385,8 +374,7 @@ final class BrowserController {
     guard profiles.indices.contains(neighbor) else { return }
     var updated = profiles
     updated.swapAt(index, neighbor)
-    try storeProfiles(updated)
-    workspaceDidChange?(false)
+    try deviceStorage.storeProfiles(updated)
   }
 
   var currentSharedProfile: SharedProfile {
@@ -455,7 +443,6 @@ final class BrowserController {
     try shared.apply(to: profile.id, session: &workspace, library: &savedPages)
     if let id = shared.id, shared.name != profile.name {
       try registerProfile(id, name: shared.name)
-      profile = Profile(id: id, name: shared.name)
     }
     if workspace != session {
       adoptWorkspace(workspace)
@@ -529,13 +516,7 @@ final class BrowserController {
     } else {
       updated.append(Profile(id: id, name: name))
     }
-    try storeProfiles(updated)
-  }
-
-  private func storeProfiles(_ updated: [Profile]) throws {
-    let bytes = try JSONEncoder().encode(updated)
-    profileDefaults.set(bytes, forKey: "local-profiles")
-    profiles = updated
+    try deviceStorage.storeProfiles(updated)
   }
 
   func workspaceIndex() throws -> SharedWorkspaceIndex {
@@ -548,7 +529,7 @@ final class BrowserController {
     let current = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0) })
     let ordered = Set(index.profileOrder)
     let updated = index.profileOrder.compactMap { current[$0] } + profiles.filter { !ordered.contains($0.id) }
-    if updated.map(\.id) != profiles.map(\.id) { try storeProfiles(updated) }
+    if updated.map(\.id) != profiles.map(\.id) { try deviceStorage.storeProfiles(updated) }
     if appearance.settings != index.appearance { appearance.settings = index.appearance }
     return try workspaceIndex()
   }
@@ -578,7 +559,7 @@ final class BrowserController {
     sessionWarning = nil
     libraryPanel = nil
     allowsWrites = true
-    profile = profiles.first { $0.id == target.id } ?? target
+    selectedProfile = target
     paletteShortcuts.load(profile: id)
     trackerPreferences.load(profile: id)
     regularExtensionController = extensionControllerForProfile?(id)
@@ -645,6 +626,7 @@ final class BrowserController {
   }
 
   private func restoreSession(enteringProfile: Bool) async throws -> SessionLoad {
+    if windowID == nil { return try await store.openPrimaryWindow(allowExtensionPages: true) }
     do {
       return try await store.load(window: windowID, allowExtensionPages: true)
     } catch SessionStoreError.unknownWindow {
@@ -1916,15 +1898,6 @@ final class BrowserController {
                            updatingPrimarySpaces: profileSessions.durableCatalog != catalog)
       profileSessions.durableCatalog = catalog
     }
-  }
-
-  private static func defaultProfilePreferences(directory: URL) -> UserDefaults {
-    #if DEBUG
-      if ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] != nil {
-        return UserDefaults(suiteName: "Sight.Tests.\(directory.lastPathComponent)") ?? .standard
-      }
-    #endif
-    return .standard
   }
 
   private static func defaultSessionDirectory() -> URL {
