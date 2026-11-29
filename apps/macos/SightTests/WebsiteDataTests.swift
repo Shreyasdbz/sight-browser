@@ -15,7 +15,7 @@ final class WebsiteDataTests: XCTestCase {
       removals.append(selected)
       domains = nil
       return true
-    }, didStartRemoval: { _ in })
+    }, readDatabases: { [] }, removeDatabases: { _ in false }, didStartRemoval: { _ in })
     let host = DiskCleanup.Item(site: "example.test", category: .cookies)
     await panel.reload()
     XCTAssertEqual(panel.sites.map(\.cookieCount), [1, 2])
@@ -35,6 +35,56 @@ final class WebsiteDataTests: XCTestCase {
     XCTAssertTrue(panel.hasLoaded)
     XCTAssertNil(panel.feedback)
     XCTAssertEqual(panel.sites.map(\.name), [".example.test"])
+  }
+
+  @MainActor
+  func testDatabaseCleanupFreezesTheReviewedPartitionAndCategory() async throws {
+    let origin = "https://db.test"
+    let topSites: [String?] = [nil, "https://first.test", "https://second.test"]
+    var rows = topSites.enumerated().map { index, top in
+      DiskCleanup.DatabaseFootprint(key: origin + "/" + (top.map { "^0" + $0 } ?? ""),
+                                    origin: origin, embeddedUnder: top, bytes: index == 0 ? nil : Int64(index - 1))
+    }
+    let selected = DiskCleanup.Item(site: rows[1].key, category: .indexedDB)
+    var removed: [Set<String>] = []
+    var canInspect = true
+    let panel = DiskCleanup(profileName: "Fixture", readCookies: { ["db.test": 2] },
+                            removeCookies: { _ in XCTFail("Unreviewed cookies"); return false },
+                            readDatabases: { canInspect ? rows : nil }, removeDatabases: { keys in
+      removed.append(keys)
+      rows.removeAll { keys.contains($0.key) }
+      canInspect = false
+      return true
+    }, didStartRemoval: { _ in })
+    await panel.reload()
+    XCTAssertEqual(Set(panel.sites.map(\.id)).count, 4)
+    XCTAssertEqual(panel.counts[.indexedDB], 3)
+    let row = try XCTUnwrap(panel.sites.first { $0.id == selected.site })
+    XCTAssertTrue(row.reviewName.contains("Embedded under https://first.test"))
+    XCTAssertEqual(row.database?.bytes, 0)
+    panel.setSelected(true, item: selected)
+    panel.preparePreview()
+    panel.setSelected(true, item: .init(site: rows[2].key, category: .indexedDB))
+    XCTAssertEqual(panel.preview, [selected])
+    panel.cancelPreview()
+    await panel.confirm()
+    XCTAssertTrue(removed.isEmpty)
+    panel.preparePreview()
+    await panel.confirm()
+    XCTAssertEqual(removed, [[selected.site]])
+    XCTAssertNotNil(panel.inventoryNotice)
+    XCTAssertEqual(panel.feedback, "Couldn’t verify IndexedDB removal.")
+    XCTAssertEqual(panel.sites.map(\.id), ["db.test"])
+    canInspect = true
+    await panel.reload()
+    XCTAssertNil(panel.inventoryNotice)
+    XCTAssertEqual(panel.counts[.indexedDB], 2)
+    let sibling = DiskCleanup.Item(site: rows[1].key, category: .indexedDB)
+    panel.setSelected(true, item: sibling)
+    panel.preparePreview()
+    panel.close()
+    await panel.confirm()
+    XCTAssertEqual(removed, [[selected.site]])
   }
 
   @MainActor

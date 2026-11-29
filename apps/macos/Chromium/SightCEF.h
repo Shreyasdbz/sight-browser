@@ -16,6 +16,11 @@ FOUNDATION_EXPORT void SightCEFShutdown(void (^finished)(void));
 - (void)visitCookieDomainsDeleting:(NSSet<NSString *> *)domains
                         completion:(void (^)(NSDictionary<NSString *, NSNumber *> *_Nullable))completion
     NS_SWIFT_NAME(visitCookieDomains(deleting:completion:));
+/// Enumerates regular IndexedDB footprints. Deletes only keys that remain in the reviewed context.
+/// A nil reply indicates inspection or removal failed. No interactive browser view is created.
+- (void)visitDatabaseStorageDeleting:(NSSet<NSString *> *)keys
+                          completion:(void (^)(NSArray<NSDictionary<NSString *, NSString *> *> *_Nullable))completion
+    NS_SWIFT_NAME(visitDatabaseStorage(deleting:completion:));
 @end
 
 typedef NS_ENUM(NSInteger, SightCEFEvent) {
