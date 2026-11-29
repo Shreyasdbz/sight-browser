@@ -6,6 +6,7 @@ import SwiftUI
 struct TabSplitView<Pane: View>: View {
   let split: BrowserSplit
   let selected: UUID?
+  let accessibilityLabel: String
   let resize: (UUID, Double) -> Void
   @ViewBuilder let pane: (UUID, Int) -> Pane
   @State private var drag: Drag?
@@ -63,6 +64,7 @@ struct TabSplitView<Pane: View>: View {
           }
           .frame(height: geometry.size.height)
         }
+        .accessibilityLabel(Text(verbatim: accessibilityLabel))
         .onChange(of: selected, initial: true) { if let selected { scroll.scrollTo(selected) } }
         .onChange(of: split.tabs) {
           drag = nil
