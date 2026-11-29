@@ -44,6 +44,7 @@ final class CommandPalette {
     case sharePage = "Share Page…"
     case floatVideo = "Float Video"
     case returnVideo = "Return Video to Tab"
+    case duplicateTab = "Duplicate Tab"
 
     func matches(_ term: String) -> Bool {
       if term.isEmpty || rawValue.localizedCaseInsensitiveContains(term) { return true }
@@ -60,6 +61,7 @@ final class CommandPalette {
       case .sharePage: browser.shareablePageURL != nil
       case .floatVideo: browser.canFloatVideo
       case .returnVideo: browser.floatingVideoTabID != nil
+      case .duplicateTab: browser.canDuplicateSelectedTab
       case .readingList, .websiteData: !browser.isPrivateSelection
       }
     }
@@ -248,6 +250,7 @@ final class CommandPalette {
     case .action(.sharePage): browser.shareSelectedPage()
     case .action(.floatVideo): browser.requestFloatingVideo()
     case .action(.returnVideo): browser.endFloatingVideo(returnToSource: true)
+    case .action(.duplicateTab): browser.duplicateTab(sourceTab)
     }
   }
 }

@@ -18,6 +18,10 @@ public struct BrowserTab: Equatable, Identifiable, Sendable {
 
   /// Whether a tab may enter a regular session snapshot or recently closed list.
   public var isRestorable: Bool { !isPrivate && !isLocalDocument }
+  /// Whether the tab has a web destination that can be opened in a fresh tab.
+  public var canDuplicate: Bool {
+    !isLocalDocument && url.map(AddressIntent.allowsNavigation(to:)) == true
+  }
   public internal(set) var pin: BrowserPin?
   /// True until this device first opens a pin received from another device.
   public internal(set) var isUnopenedPin = false
@@ -261,6 +265,26 @@ public struct BrowserSession: Equatable, Sendable {
   @discardableResult
   public mutating func open(url: URL? = nil, isPrivate: Bool = false) -> UUID {
     appendAndSelect(BrowserTab(id: UUID(), url: url, title: nil, isPrivate: isPrivate))
+  }
+
+  /// Selects a new, unpinned copy of a web destination in the source Space and privacy mode.
+  /// A copy of a pinned tab starts the ordinary tab list.
+  @discardableResult
+  public mutating func duplicateTab(_ id: UUID) -> BrowserTab? {
+    guard let position = locate(id) else { return nil }
+    let source = spaces[position.space].tabs[position.tab]
+    guard source.canDuplicate else { return nil }
+    let copy = BrowserTab(
+      id: UUID(), url: source.url, title: source.title, isPrivate: source.isPrivate)
+    let index =
+      source.pin == nil
+      ? position.tab + 1
+      : spaces[position.space].tabs.firstIndex { $0.pin == nil }
+        ?? spaces[position.space].tabs.count
+    spaces[position.space].tabs.insert(copy, at: index)
+    selectedSpaceID = spaces[position.space].id
+    spaces[position.space].selectedID = copy.id
+    return copy
   }
 
   /// Opens a transient document tab. The platform host owns the file access grant.

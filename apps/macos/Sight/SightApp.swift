@@ -408,6 +408,8 @@ private struct BrowserCommands: Commands {
         .disabled(!browser.ready)
       Button("New Regular Tab", action: browser.openRegularTab)
         .disabled(!browser.ready || !browser.isPrivateSelection)
+      Button("Duplicate Tab") { browser.duplicateTab(browser.session.selectedID) }
+        .disabled(browserWindow != true || !browser.canDuplicateSelectedTab)
       Divider()
       Button("Open File…", action: chooseDocument)
         .keyboardShortcut("o", modifiers: .command)
