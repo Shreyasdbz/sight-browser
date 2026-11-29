@@ -522,7 +522,7 @@ final class ExtensionManager: NSObject, WKWebExtensionWindow {
       host.items.removeAll { $0.id == id }
       host.developerExtensions[id] = nil
       let pageHost = extensionPageHost(for: id)
-      for window in host.windows { window.browser?.discardUninstalledExtensionPages(host: pageHost) }
+      for window in host.windows { await window.browser?.discardUninstalledExtensionPages(host: pageHost, managedBy: window) }
       await sessions.pendingWrite?.value
       do { try await store.discardUninstalledExtensionPages(host: pageHost) } catch {
         self.error = "The extension was removed. Sight could not clear its pages from every saved window."
@@ -652,6 +652,17 @@ final class ExtensionManager: NSObject, WKWebExtensionWindow {
   }
 
   func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? { activeTab }
+
+  func indexOfTab(_ id: UUID) -> Int? { regularTabs.firstIndex { $0.id == id } }
+
+  func moveTab(_ id: UUID, from index: Int, to destination: ExtensionManager) {
+    guard host === destination.host, let browser = destination.browser,
+      let tab = tabs.removeValue(forKey: id) else { return }
+    tab.move(to: browser, window: destination)
+    destination.tabs[id] = tab
+    if activeTab === tab { closePopup(); activeTab = nil }
+    controller.didMoveTab(tab, from: index, in: self)
+  }
 
   func syncTabs() {
     guard running, let browser else { return }
@@ -862,6 +873,11 @@ private final class ExtensionTab: NSObject, WKWebExtensionTab {
 
   init(id: UUID, browser: BrowserController, window: ExtensionManager) {
     self.id = id
+    self.browser = browser
+    owner = window
+  }
+
+  func move(to browser: BrowserController, window: ExtensionManager) {
     self.browser = browser
     owner = window
   }

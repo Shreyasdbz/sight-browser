@@ -91,6 +91,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   let webView: WKWebView
+  var windowOwner: BrowserController.PageOwner?
   let instanceID: UUID
   private let publish: (NavigationChange) -> Void
   private let isSelected: () -> Bool

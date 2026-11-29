@@ -970,6 +970,7 @@ struct BrowserView: View {
     }
     Button("Duplicate Tab") { browser.duplicateTab(tab.id) }
       .disabled(!browser.ready || !tab.canDuplicate)
+    WindowTabActions(browser: browser, tab: tab)
     if browser.canSplit(with: tab.id) {
       Button("Split With Selected Tab") { browser.splitWithTab(tab.id) }
     }
@@ -1592,6 +1593,37 @@ private struct ExtensionActionButton: NSViewRepresentable {
     var invoke: ((NSButton) -> Void)?
 
     @objc func press(_ button: NSButton) { invoke?(button) }
+  }
+}
+
+/// The row menu and the keyboard-accessible File menu use the same window targets.
+struct WindowTabActions: View {
+  let browser: BrowserController
+  let tab: BrowserTab
+  @Environment(\.openWindow) private var openWindow
+
+  var body: some View {
+    if tab.canMoveToAnotherWindow, let windows = browser.windowRoster, browser.acceptsWindowTransfer {
+      Button("Move to New Window") { move(using: windows, to: nil) }
+      let destinations = windows.destinations(from: browser)
+      if !destinations.isEmpty {
+        Menu("Move to Window") {
+          ForEach(destinations) { target in
+            Button(target.label) { move(using: windows, to: target.id) }
+          }
+        }
+      }
+    }
+  }
+
+  private func move(using windows: BrowserWindows, to destination: UUID?) {
+    Task {
+      if let id = await windows.moveTab(tab.id, from: browser, to: destination) {
+        openWindow(id: "sight-browser", value: id)
+      } else if !windows.quitting, browser.session.tab(tab.id) != nil {
+        browser.reportWindowWarning("The tab could not be moved to that window.")
+      }
+    }
   }
 }
 

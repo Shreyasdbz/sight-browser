@@ -476,6 +476,9 @@ private struct BrowserCommands: Commands {
           .disabled(!browser.ready || !browser.isPrivateSelection)
         Button("Duplicate Tab") { browser.duplicateTab(browser.session.selectedID) }
           .disabled(!browser.canDuplicateSelectedTab)
+        if let tab = browser.session.selectedID.flatMap(browser.session.tab) {
+          WindowTabActions(browser: browser, tab: tab)
+        }
         Divider()
         Button("Open File…") { chooseDocument(in: browser) }
           .keyboardShortcut("o", modifiers: .command)

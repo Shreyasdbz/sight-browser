@@ -73,6 +73,7 @@ enum NavigationChange {
 /// The window owns tab identity. The adapter owns the live view and navigation history.
 @MainActor
 protocol NavigationPage: AnyObject {
+  var windowOwner: BrowserController.PageOwner? { get set }
   var instanceID: UUID { get }
   var contentView: NSView { get }
   /// Live main-frame address for page actions after the engine has settled.
@@ -126,6 +127,7 @@ final class ChromiumPage: NavigationPage, PageAudioMuting {
     outputMuted = native.outputMuteState?.boolValue
   }
 
+  var windowOwner: BrowserController.PageOwner?
   let instanceID: UUID
   private let native: SightCEFPage
   private var restoring = false
