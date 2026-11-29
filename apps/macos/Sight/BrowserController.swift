@@ -337,7 +337,15 @@ final class BrowserController {
     synchronizingProfile = true
     defer { synchronizingProfile = false }
     let input = currentSharedProfile
-    let offered = try await folder.prepare(input)
+    let offered: SharedProfile
+    var providerError: Error?
+    do {
+      offered = try await folder.prepare(input)
+    } catch {
+      guard let cached = try await folder.cachedProfile(for: input) else { throw error }
+      offered = cached
+      providerError = error
+    }
     try Task.checkCancellation()
     guard ready, input == currentSharedProfile, try applySharedProfile(offered) else { return false }
     let sessionWrite = pendingWrite
@@ -363,7 +371,9 @@ final class BrowserController {
     let barrier = Task { _ = await receipt.result }
     pendingWrite = barrier
     pendingLibraryWrite = barrier
-    return try await receipt.value
+    let acknowledged = try await receipt.value
+    if let providerError { throw providerError }
+    return acknowledged
   }
 
   /// Applies a resolved catalog for the active profile. A folder reader retries while a

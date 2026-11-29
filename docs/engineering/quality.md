@@ -271,7 +271,7 @@ On a physical Mac, two Sight controllers used separate temporary session directo
 
 ### Interrupted local application
 
-The physical-Mac folder test recreates the controller and folder worker after offline edits and reads their prior state from disk. A second fixture interrupts a receive after only the library has reached disk, makes another local bookmark edit, and verifies both the previously unseen remote Space and the new local bookmark survive. A third fixture holds the session write while a user immediately undoes a received rename. After restart the undo reaches the other writer. A corrupt device checkpoint preserves both its original bytes and the last published file.
+The physical-Mac folder test recreates the controller and folder worker after offline edits and reads their prior state from disk. A second fixture interrupts a receive after only the library has reached disk, makes another local bookmark edit, disconnects the provider, and verifies that the cached journal restores the unseen remote Space while retaining the new bookmark. Publication resumes after reconnection. A third fixture holds the session write while a user immediately undoes a received rename. After restart the undo reaches the other writer. A corrupt device checkpoint preserves both its original bytes and the last published file.
 
 The receipt is serialized with native session and library writes. It advances only after reading both stores back and verifying their portable profile matches the offer. The checkpoint remains outside the shared root. These tests qualify the Mac sync operation when invoked on a chosen temporary folder. Location discovery, root switching and automatic scheduling are separate gates.
 

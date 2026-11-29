@@ -32,7 +32,7 @@ actor SharedProfileFolder {
   /// both the user's normal session and the prior merge history available for a later retry.
   func prepare(_ local: SharedProfile) throws -> SharedProfile {
     let writer = try DeviceProfileCheckpoint.writer(in: stateDirectory)
-    let file = stateDirectory.appendingPathComponent((local.id?.uuidString ?? "default") + ".json")
+    let file = checkpointFile(local.id)
     var checkpoint = try DeviceProfileCheckpoint.load(file, profileID: local.id)
     if var pending = checkpoint, pending.observed != local {
       try pending.journal.record(local, since: pending.observed, writer: writer)
@@ -46,10 +46,24 @@ actor SharedProfileFolder {
     return try merged.resolved()
   }
 
+  /// Offers the last known good state after a provider failure. Only a successfully staged
+  /// input may be recovered, so a failed local write cannot overwrite newer browsing changes.
+  func cachedProfile(for input: SharedProfile) throws -> SharedProfile? {
+    guard
+      let checkpoint = try DeviceProfileCheckpoint.load(
+        checkpointFile(input.id), profileID: input.id),
+      checkpoint.observed == input
+    else { return nil }
+    return try checkpoint.journal.resolved()
+  }
+
+  private func checkpointFile(_ id: UUID?) -> URL {
+    stateDirectory.appendingPathComponent((id?.uuidString ?? "default") + ".json")
+  }
+
   /// Advance the observed baseline only after both of the normal local stores contain this view.
   func acknowledge(_ durable: SharedProfile) throws -> Bool {
-    let file = stateDirectory.appendingPathComponent(
-      (durable.id?.uuidString ?? "default") + ".json")
+    let file = checkpointFile(durable.id)
     guard var checkpoint = try DeviceProfileCheckpoint.load(file, profileID: durable.id),
       try checkpoint.journal.resolved() == durable
     else { return false }
