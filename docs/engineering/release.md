@@ -11,9 +11,9 @@
 ## Railway
 
 - Verify the intended workspace and billing policy with the maintainer. [Railway pricing](https://docs.railway.com/pricing) limits free usage; no promise of unlimited or perpetually free hosting. Separate staging and production and limit tokens to the necessary project/environment (or workspace for initial provisioning).
-- After iCloud-first continuity, plan the marketing site (`apps/web-site`) and hosted sync (`apps/service-sync`) in a later Railway phase. The first approved site deploy does not require the sync ingress or database; provision sync only after the [sync ADR](../adr/0004-sync.md) gates. Release downloads can remain on GitHub Releases. Use provisioned Railway service variables for runtime secrets, references for private connection strings, and non-secret examples in repo. Keep deployment/signing CI credentials in approved secret stores, not app bundles.
+- Plan the marketing site (`apps/web-site`) independently. The [workspace folder](../adr/0010-workspace-folder.md) uses the user’s file provider. Release downloads can remain on GitHub Releases. Use provisioned Railway service variables for runtime secrets, references for private connection strings, and non-secret examples in repo. Keep deployment/signing CI credentials in approved secret stores, not app bundles.
 - Before production: version builds/config, pin the runtime, validate health/readiness and domain/TLS in staging, establish resource limits, budgets and alert ownership, run smoke and rollback drills. If storing state, validate migration reversibility/forward recovery, backups and restore; collect redacted structured metrics only. Production promotion follows approval and checks, not automatic first deploy.
-- Local app state, export, and optional service shutdown must be tested independently. Website and sync may be fully deployed to Railway; the native app is installed on the user’s Mac, not hosted there.
+- Local app state, export, and optional service shutdown must be tested independently. The website can deploy to Railway. The native app and its folder integration run on the user’s Mac.
 
 **Current state:** The maintainer confirmed the account token works for Railway project listing. There is no Sight infrastructure or approved deployment. Confirm the target workspace and billing policy before creating resources.
 
