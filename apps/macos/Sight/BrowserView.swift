@@ -1008,9 +1008,9 @@ struct BrowserView: View {
 
   @ViewBuilder private var navigationButtons: some View {
     control("Back", image: "chevron.left", id: "go-back", action: browser.goBack)
-      .disabled(browser.selectedPage?.webView.canGoBack != true)
+      .disabled(browser.selectedNavigationPage?.canGoBack != true)
     control("Forward", image: "chevron.right", id: "go-forward", action: browser.goForward)
-      .disabled(browser.selectedPage?.webView.canGoForward != true)
+      .disabled(browser.selectedNavigationPage?.canGoForward != true)
     if browser.status.isLoading {
       control("Stop Loading", image: "xmark", id: "stop-loading", action: browser.stop)
     } else {
@@ -1353,10 +1353,10 @@ private struct ExtensionActionButton: NSViewRepresentable {
 }
 
 private struct PageHost: NSViewRepresentable {
-  let page: WKWebView
+  let page: NSView
   let activate: (() -> Void)?
   let acceptsPage: () -> Bool
-  let onMount: (WKWebView) -> Void
+  let onMount: (NSView) -> Void
 
   func makeNSView(context: Context) -> Container { Container() }
 
@@ -1374,14 +1374,14 @@ private struct PageHost: NSViewRepresentable {
   }
 
   final class Container: NSView {
-    var onMount: ((WKWebView) -> Void)?
+    var onMount: ((NSView) -> Void)?
     var activate: (() -> Void)? { didSet { updateMonitor() } }
     private var monitor: Any?
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       updateMonitor()
-      if window != nil, let page = subviews.first as? WKWebView { onMount?(page) }
+      if window != nil, let page = subviews.first { onMount?(page) }
     }
 
     private func updateMonitor() {

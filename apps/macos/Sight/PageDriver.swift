@@ -23,16 +23,6 @@ enum BrowserUserAgent {
 /// or the history cursor. Retry targets never replace the last committed URL.
 @MainActor
 final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
-  enum Change {
-    case started
-    case committed(URL, String?, restoring: Bool)
-    case finished(URL, String?)
-    case sameDocument(URL, String?)
-    case titleChanged(URL, String?)
-    case failed(String)
-    case loadEnded
-    case terminated
-  }
 
   private enum Direction {
     case back
@@ -102,7 +92,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   let webView: WKWebView
   let instanceID: UUID
-  private let publish: (Change) -> Void
+  private let publish: (NavigationChange) -> Void
   private let isSelected: () -> Bool
   private let awaitTrackerRules: () async -> Void
   private var attachedTrackerRules: WKContentRuleList?
@@ -265,7 +255,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     awaitTrackerRules: @escaping () async -> Void = {},
     isSelected: @escaping () -> Bool = { false },
     onDownload: @escaping (WKDownload, NSWindow?) -> Void = { download, _ in download.cancel(nil) },
-    publish: @escaping (Change) -> Void
+    publish: @escaping (NavigationChange) -> Void
   ) {
     self.publish = publish
     self.instanceID = instanceID

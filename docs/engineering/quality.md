@@ -166,11 +166,13 @@ A separate desktop run restored a 2,436 CSS-pixel scroll position and then navig
 
 ## Optional engine qualification
 
-The [Chromium trial](../research/chromium.md) records arm64 upstream-client results and repeat commands. The loopback check covers link navigation, an explicit renderer failure and reload, and regular/private cookie and local storage isolation. It disposes two successive private contexts and verifies that each context and its targets disappear from Chromium’s live lists. Repeat the same checks against the native Sight host before offering engine switching.
+The [Chromium trial](../research/chromium.md) records arm64 upstream-client results and repeat commands. The loopback check covers link navigation, an explicit renderer failure and reload, and regular/private cookie and local storage isolation. It disposes two successive private contexts and verifies that each context and its targets disappear from Chromium’s live lists.
 
 The [install-time consent trial](../research/chromium.md#withholding-access-during-installation) uses same-key signed fixture versions, an install worker and independently visible page markers. Exercise install on already-open sites, fresh navigation, explicit grant, revocation, replacement and renderer recovery. Keep private and second-profile controls open alongside a granted regular page. Repeat on each proposed engine revision because upstream defaults and installer eligibility can change.
 
 The [Sight-owned CEF host matrix](../research/chromium.md#sight-owned-grant-enforcement) adds same-host HTTP and HTTPS controls, signed replacement under broad user settings, grant revocation, and a CEF-created private context. Its extension-disabled case checks page markers, extension page availability and the running worker. Native policy test results and production policy qualification are tracked separately in #52.
+
+The [embedded tab check](../research/chromium.md#repeat-the-embedded-tab-check) drives the opt-in Sight window on Apple silicon macOS 27.2.1. The fixture reported Chromium and the native browser reported Alloy. The address field, back, forward and reload operated on a single persisted tab ID. Resizing the window changed the page viewport, and typing in the page reached the fixture. Two private tabs saw the same temporary cookie and local storage. After both closed, a new private tab started empty and the original regular tab retained its data. The test checked the workspace JSON for private markers, terminated the study's renderers, recovered the same tab through Sight’s Reload, and observed clean process exit and scratch removal. These checks run separately from notarization, minimum-OS and distribution testing.
 
 ## Side-by-side tabs
 
