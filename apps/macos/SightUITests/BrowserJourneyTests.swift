@@ -605,6 +605,12 @@ final class BrowserJourneyTests: XCTestCase {
     defer { if app.state != .notRunning { app.terminate() } }
     visit(first, in: app)
     assertTab("First Fixture", at: 0, in: app)
+    let matchingPage = "http://127.0.0.1:8765/palette-calculation.html"
+    app.typeKey("t", modifierFlags: .command)
+    visit(matchingPage, in: app)
+    assertTab("2+3*4", at: 1, in: app)
+    app.typeKey("1", modifierFlags: .command)
+    assertAddress(first, in: app)
 
     let query = app.textFields["palette-query"]
     app.typeKey("k", modifierFlags: .command)
@@ -625,6 +631,16 @@ final class BrowserJourneyTests: XCTestCase {
     app.typeKey(.escape, modifierFlags: [])
     XCTAssertTrue(query.waitForNonExistence(timeout: 5))
     assertAddress(first, in: app)
+
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    query.typeText("2+3*4")
+    let results = app.buttons.matching(identifier: "palette-result")
+    XCTAssertTrue(results.element(boundBy: 2).waitForExistence(timeout: 5))
+    app.typeKey(.downArrow, modifierFlags: [])
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(query.waitForNonExistence(timeout: 5))
+    assertAddress(matchingPage, in: app)
   }
 
   func testFocusedPageReceivesCommandKOnlyWhenItsOriginIsExcluded() {

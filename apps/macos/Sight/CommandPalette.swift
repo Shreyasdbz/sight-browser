@@ -169,23 +169,19 @@ final class CommandPalette {
   private func search() {
     filtering?.cancel()
     let term = self.term
-    if let result = PaletteCalculation.result(for: term) {
-      var visible = [
-        Row(id: .calculation(result), title: result, detail: "Copy Result", symbol: "equal")
-      ]
-      if !isExplicitCalculation, let fallback = addressRow(for: term, intent: AddressIntent(text: term)) {
-        visible.append(fallback)
-      }
-      finishSearch(with: visible)
-      return
+    let calculation = PaletteCalculation.result(for: term).map {
+      Row(id: .calculation($0), title: $0, detail: "Copy Result", symbol: "equal")
     }
+    let calculationRows = calculation.map { [$0] } ?? []
     if isExplicitCalculation {
-      finishSearch(with: [])
+      finishSearch(with: calculationRows)
       return
     }
     searching = true
     selection = 0
-    rows = []
+    // Keep a calculation available while the index works. When refreshing a selected
+    // search result, wait for its identity before handling a queued Return.
+    rows = preferredChoice == nil || preferredChoice == calculation?.id ? calculationRows : []
     guard let index else { return }
     filtering = Task { [weak self] in
       let worker = Task.detached(priority: .userInitiated) { index.matches(term) }
@@ -227,7 +223,7 @@ final class CommandPalette {
           else { visible.append(row) }
         }
       }
-      finishSearch(with: visible)
+      finishSearch(with: calculationRows + visible)
     }
   }
 
@@ -270,11 +266,11 @@ final class CommandPalette {
   }
 
   func accept() {
-    if searching {
+    if rows.indices.contains(selection) {
+      activate(rows[selection].id)
+    } else if searching {
       activateWhenReady = true
-      return
     }
-    if rows.indices.contains(selection) { activate(rows[selection].id) }
   }
 
   func activate(_ choice: Choice) {
