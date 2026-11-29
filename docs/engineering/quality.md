@@ -281,6 +281,10 @@ On a physical Apple silicon Mac, two controllers with distinct temporary session
 
 The running app’s Workspace settings opened the native directory picker. A disposable app accepted a verified temporary directory and produced its writer file there. The picker check restricted writes to personal folders after an initial run selected Documents by mistake. The single synthetic writer file from that run was identified and removed.
 
+A synthetic cached Drive with no account rejected selections of its root and a subfolder while preserving the chosen local workspace. A legacy accountless bookmark paused after an account returned. A publication attempt left the folder empty until explicit reselection created a fresh checkpoint and wrote the profile. Moving a local workspace into the synthetic Drive also paused delivery when macOS resolved the bookmark at its new location.
+
+On macOS 27.2.1, a read-only Foundation probe found the Drive root and compared the current iCloud identity with its securely decoded copy. The probe reported only booleans and did not enumerate or write Drive contents. The signed two-Mac delivery test remains open.
+
 The initial location checks qualified local folder delivery for the active profile. [Workspace folder issue](https://github.com/Shreyasdbz/sight-browser/issues/107)
 
 ### Discovery and offline use of inactive profiles
