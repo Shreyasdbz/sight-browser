@@ -174,6 +174,44 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testZenModeFollowsOnlyFullVerticalAutoHide() {
+    let suite = "Sight.ZenTest." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let prefs = BrowserAppearance(defaults: defaults)
+    for layout in BrowserLayout.allCases {
+      prefs.layout = layout
+      for hides in [false, true] {
+        prefs.autoHidesRail = hides
+        XCTAssertEqual(prefs.zenMode, layout == .vertical && hides)
+        XCTAssertEqual(BrowserAppearance(defaults: defaults).zenMode, prefs.zenMode)
+      }
+    }
+  }
+
+  @MainActor
+  func testZenControlsPreserveWindowFrameAndRestoreTitleBar() async throws {
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: BrowserWindowSize.standard),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let host = ZenWindowControls.Host(frame: NSRect(x: 0, y: 0, width: 70, height: 30))
+    try XCTUnwrap(window.contentView).addSubview(host)
+    let frame = window.frame
+    host.setEnabled(true)
+    let entered = await waitUntil { host.subviews.count == 3 && window.styleMask.contains(.fullSizeContentView) }
+    XCTAssertTrue(entered)
+    XCTAssertEqual(window.frame, frame)
+    XCTAssertTrue(window.styleMask.contains(.titled))
+    XCTAssertEqual(host.subviews.compactMap { $0 as? NSButton }.count, 3)
+    host.setEnabled(false)
+    XCTAssertTrue(window.styleMask.contains(.titled))
+    XCTAssertEqual(window.frame, frame)
+    XCTAssertTrue(host.subviews.isEmpty)
+  }
+
+  @MainActor
   func testLayoutPreferencesSurviveRestartAndPreserveWorkspaceState() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

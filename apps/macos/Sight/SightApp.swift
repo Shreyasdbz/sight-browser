@@ -379,7 +379,9 @@ private struct BrowserCommands: Commands {
       Button(browser.appearance.showsBookmarks ? "Hide Bookmarks Bar" : "Show Bookmarks Bar") {
         browser.appearance.showsBookmarks.toggle()
       }.keyboardShortcut("d", modifiers: [.command, .shift])
-      Button(browser.appearance.autoHidesRail ? "Keep Tab Rail Visible" : "Auto-Hide Tab Rail") {
+      Button(browser.appearance.layout == .vertical
+             ? (browser.appearance.zenMode ? "Exit Zen Mode" : "Enter Zen Mode")
+             : (browser.appearance.autoHidesRail ? "Keep Tab Rail Visible" : "Auto-Hide Tab Rail")) {
         browser.appearance.autoHidesRail.toggle()
       }
       .keyboardShortcut("b", modifiers: .command)

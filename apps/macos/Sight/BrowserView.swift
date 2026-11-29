@@ -102,6 +102,8 @@ struct BrowserView: View {
     }
   }
 
+  private var zenMode: Bool { browser.appearance.zenMode }
+
   private var usesIntegratedTitlebar: Bool {
     browser.appearance.layout == .vertical && !browser.appearance.autoHidesRail
   }
@@ -115,7 +117,7 @@ struct BrowserView: View {
     ) {
       sidebar
     } content: {
-      if browser.appearance.layout == .vertical {
+      if usesIntegratedTitlebar {
         browserContent
           .background(.background)
           .clipShape(.rect(cornerRadius: 12))
@@ -139,10 +141,13 @@ struct BrowserView: View {
         }
       }
     }
-    .navigationSubtitle(
-      browser.appearance.layout == .vertical && browser.appearance.autoHidesRail
-        ? selectedDocumentIdentity ?? browser.origin : ""
-    )
+    .toolbarVisibility(zenMode ? .hidden : .automatic, for: .windowToolbar)
+    .ignoresSafeArea(.container, edges: zenMode ? .top : [])
+    .overlay(alignment: .topLeading) {
+      ZenWindowControls(enabled: zenMode)
+        .frame(width: zenMode ? 70 : 0, height: zenMode ? 30 : 0)
+        .accessibilityHidden(!zenMode)
+    }
     .background {
       WindowKeyMonitor { event, _ in
         guard event.charactersIgnoringModifiers?.lowercased() == "k",
@@ -346,14 +351,14 @@ struct BrowserView: View {
           WorkspaceBookmarks(browser: browser, inRail: false)
         }
       }
-      if showFind { findBar }
+      if showFind { findBar.padding(.leading, zenMode ? 70 : 0) }
       if let warning = browser.sessionWarning {
         Text(warning).padding(6).accessibilityIdentifier("session-warning")
       }
       if let message = browser.floatingVideoMessage {
         Text(verbatim: message).padding(6).accessibilityIdentifier("floating-video-unavailable")
       }
-      Divider()
+      if !zenMode { Divider() }
       if let split = browser.session.activeSplit {
         splitContent(split)
       } else if let id = browser.session.selectedID {
@@ -643,6 +648,7 @@ struct BrowserView: View {
       }
     }
     .padding(10)
+    .padding(.top, zenMode ? 24 : 0)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(.regularMaterial)
     .onExitCommand { if railRevealed { dismissRail() } }

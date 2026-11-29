@@ -33,6 +33,8 @@ final class BrowserAppearance {
     }
   }
 
+  var zenMode: Bool { settings.layout == .vertical && settings.autoHidesRail }
+
   var layout: BrowserLayout {
     get { settings.layout }
     set { settings.layout = newValue }
@@ -72,7 +74,7 @@ struct BrowserAppearanceSettings: View {
       }
       .accessibilityIdentifier("layout-picker")
       Toggle("Show bookmarks", isOn: $appearance.showsBookmarks)
-      Toggle("Automatically hide the tab rail", isOn: $appearance.autoHidesRail)
+      Toggle(appearance.layout == .vertical ? "Zen mode (automatically hide the rail)" : "Automatically hide the tab rail", isOn: $appearance.autoHidesRail)
         .disabled(appearance.layout == .horizontal)
       Section("Command Palette") {
         if let origin = browser.paletteOrigin {
