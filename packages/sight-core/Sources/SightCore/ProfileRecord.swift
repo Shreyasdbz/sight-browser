@@ -11,8 +11,17 @@ import Foundation
 /// pin/group membership change and can never duplicate the item across two parents.
 enum ProfileRecord {
   enum Key: Codable, Hashable, Sendable {
-    case name, space(UUID), group(UUID), pin(UUID), bookmark(String), reading(String)
-    case spaces, groups(UUID), pins(UUID), bookmarks, readingList
+    case name
+    case space(UUID)
+    case group(UUID)
+    case pin(UUID)
+    case bookmark(String)
+    case reading(String)
+    case spaces
+    case groups(UUID)
+    case pins(UUID)
+    case bookmarks
+    case readingList
 
     var sortKey: String {
       switch self {
@@ -61,7 +70,8 @@ enum ProfileRecord {
     case group(space: UUID, PinnedGroup)
     case pin(space: UUID, SharedProfile.Pin)
     case page(BrowsingLibrary.Page)
-    case ids([UUID]), pageIDs([String])
+    case ids([UUID])
+    case pageIDs([String])
   }
 
   // Keep bookmark addresses out of tombstones and list-order records after deletion.
