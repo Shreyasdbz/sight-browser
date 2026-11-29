@@ -78,6 +78,9 @@ final class BrowserController {
   private var releasedPages: [UUID: (state: Any, zoom: CGFloat, scroll: CGPoint?, url: URL)] = [:]
   var showsDownloads = false
   private(set) var findRequest = 0
+  private(set) var findDocumentRevision = 0
+  @ObservationIgnored private weak var findOwner: (any PageFinding)?
+  @ObservationIgnored private var findSequence = 0
   private(set) var session = BrowserSession()
   private(set) var ready = false
   private(set) var sessionWarning: String?
@@ -142,7 +145,7 @@ final class BrowserController {
   func document(for id: UUID) -> (any LocalDocument)? { documents[id] }
   func displayedView(for id: UUID) -> NSView? { documents[id]?.webView ?? pages[id]?.contentView }
   var selectedDisplayedView: NSView? { session.selectedID.flatMap(displayedView(for:)) }
-  var canFind: Bool { selectedDisplayedView is WKWebView }
+  var canFind: Bool { selectedDisplayedView is any PageFinding }
   var zoomTarget: (any PageZooming)? { selectedDisplayedView as? any PageZooming }
   func status(for id: UUID) -> PageState { pageState[id] ?? PageState() }
 
@@ -1147,17 +1150,23 @@ final class BrowserController {
     if canFind { findRequest += 1 }
   }
 
-  func find(_ text: String, backwards: Bool) async -> Bool {
-    guard !text.isEmpty, let view = selectedDisplayedView as? WKWebView else { return false }
-    let configuration = WKFindConfiguration()
-    configuration.backwards = backwards
-    configuration.wraps = true
-    let matched = await withCheckedContinuation { continuation in
-      view.find(text, configuration: configuration) { result in
-        continuation.resume(returning: result.matchFound)
-      }
+  func clearPageFind() {
+    findSequence += 1
+    findOwner?.clearPageFind()
+    findOwner = nil
+  }
+
+  func find(_ text: String, backwards: Bool) async -> PageFindResult? {
+    guard !Task.isCancelled, !text.isEmpty, let view = selectedDisplayedView as? (NSView & PageFinding) else {
+      return nil
     }
-    return view === selectedDisplayedView && matched
+    if findOwner !== view { clearPageFind() }
+    findOwner = view
+    findSequence += 1
+    let sequence = findSequence
+    let result = await view.findMatches(text, backwards: backwards)
+    guard !Task.isCancelled, sequence == findSequence, view === selectedDisplayedView else { return nil }
+    return result
   }
 
   func revokePagePermissions() {
@@ -1374,7 +1383,11 @@ final class BrowserController {
       stopFloatingVideo(for: id)
       if id == session.selectedID { floatingVideoMessage = nil }
       page(for: id)?.invalidatePaletteText()
-      if id == session.selectedID { dismissPalette() }
+      if id == session.selectedID {
+        clearPageFind()
+        findDocumentRevision += 1
+        dismissPalette()
+      }
     default: break
     }
     var state = pageState[id, default: PageState()]

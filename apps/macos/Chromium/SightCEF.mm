@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <deque>
 #include <memory>
 
 @interface SightCEFApplication : NSApplication<CefAppProtocol>
@@ -192,11 +193,13 @@ class FixtureRequests final : public CefRequestContextHandler, public CefResourc
 - (void)created:(CefRefPtr<CefBrowser>)browser;
 - (void)creationFailed;
 - (void)finishClosingIfReady;
+- (void)finishFind:(int)identifier count:(int)count active:(int)active;
+@property(nonatomic) BOOL hasFindDocument;
 @property(nonatomic, readonly) BOOL closing;
 @end
 
 namespace {
-class PageClient final : public CefClient, public CefLifeSpanHandler, public CefLoadHandler,
+class PageClient final : public CefClient, public CefLifeSpanHandler, public CefLoadHandler, public CefFindHandler,
                          public CefDisplayHandler, public CefRequestHandler, public CefContextMenuHandler {
  public:
   PageClient(SightCEFPage *page, CefRefPtr<ChromiumDownloads> downloads) : page_(page), downloads_(downloads) {}
@@ -212,6 +215,11 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
   }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
+  void OnFindResult(CefRefPtr<CefBrowser>, int identifier, int count, const CefRect&, int active,
+                    bool finalUpdate) override {
+    if (finalUpdate) [page_ finishFind:identifier count:count active:active];
+  }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
   CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
@@ -227,6 +235,8 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
     return true;
   }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+    page_.hasFindDocument = NO;
+    [page_ clearPageFind];
     downloads_->browserGone();
     page_ = nil;
     --browserCount;
@@ -245,7 +255,17 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
     return page_.closing || !fixtureURL([NSURL URLWithString:nativeString(request->GetURL())]);
   }
   void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool loading, bool, bool) override {
+    if (loading) [page_ clearPageFind];
     notify(loading ? SightCEFEventLoading : SightCEFEventIdle, nil);
+  }
+  void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
+    if (!frame->IsMain()) return;
+    page_.hasFindDocument = NO;
+    [page_ clearPageFind];
+  }
+  void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status) override {
+    if (frame->IsMain())
+      page_.hasFindDocument = status > 0 && fixtureURL([NSURL URLWithString:nativeString(frame->GetURL())]);
   }
   void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) override {
     if (!frame->IsMain()) return;
@@ -260,6 +280,8 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
     if (frame->IsMain() && code != ERR_ABORTED) notify(SightCEFEventFailed, nil);
   }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override {
+    page_.hasFindDocument = NO;
+    [page_ clearPageFind];
     downloads_->cancelAll();
     notify(SightCEFEventTerminated, nil);
   }
@@ -274,6 +296,11 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
 };
 }
 
+struct PageFindStep {
+  BOOL backwards;
+  void (^completion)(NSInteger, NSInteger);
+};
+
 @implementation SightCEFPage {
   SightCEFContext *_context;
   CefRefPtr<CefBrowser> _browser;
@@ -281,10 +308,15 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
   NSURL *_pending;
   BOOL _creating;
   BOOL _closed;
+  NSString *_findText;
+  std::deque<PageFindStep> _findSteps;
+  BOOL _finding;
+  int _lastFindID;
 }
 - (instancetype)initWithContext:(SightCEFContext *)context {
   if ((self = [super initWithFrame:NSMakeRect(0, 0, 640, 420)])) {
     _context = context;
+    _lastFindID = -1;
     __weak SightCEFPage *page = self;
     _downloads = new ChromiumDownloads(self, fixtureURL, ^{ [page finishClosingIfReady]; });
   }
@@ -338,14 +370,76 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
     if (self.changed) self.changed(SightCEFEventFailed, nil);
     return;
   }
+  [self clearPageFind];
   if (_browser) { _browser->GetMainFrame()->LoadURL(url.absoluteString.UTF8String); _pending = nil; }
   else { _pending = url; [self startIfAttached]; }
 }
 - (BOOL)canGoBack { return _browser && _browser->CanGoBack(); }
 - (BOOL)canGoForward { return _browser && _browser->CanGoForward(); }
-- (void)goBack { if (self.canGoBack) _browser->GoBack(); }
-- (void)goForward { if (self.canGoForward) _browser->GoForward(); }
-- (void)reloadPage { if (_browser) _browser->Reload(); }
+- (void)goBack {
+  if (!self.canGoBack) return;
+  [self clearPageFind];
+  _browser->GoBack();
+}
+- (void)goForward {
+  if (!self.canGoForward) return;
+  [self clearPageFind];
+  _browser->GoForward();
+}
+- (void)reloadPage {
+  if (!_browser) return;
+  [self clearPageFind];
+  _browser->Reload();
+}
+- (void)findText:(NSString *)text backwards:(BOOL)backwards completion:(void (^)(NSInteger, NSInteger))completion {
+  // FindTabHelper removes CR before deciding whether to start a new session. A CR-only
+  // query produces no OnFindResult and must complete here.
+  NSString *query = [text stringByReplacingOccurrencesOfString:@"\r" withString:@""];
+  if (!_browser || _closed || !self.hasFindDocument || _browser->IsLoading() || !query.length) {
+    [self clearPageFind];
+    completion(-1, 0);
+    return;
+  }
+  if (![_findText isEqualToString:query]) {
+    [self clearPageFind];
+    _findText = [query copy];
+  }
+  _findSteps.push_back({backwards, [completion copy]});
+  [self startNextFind];
+}
+- (void)startNextFind {
+  if (_finding || _findSteps.empty()) return;
+  _finding = YES;
+  // Use UTF-16 with an explicit length to preserve every NSString code unit.
+  std::u16string query(_findText.length, 0);
+  [_findText getCharacters:reinterpret_cast<unichar *>(query.data()) range:NSMakeRange(0, query.size())];
+  _browser->GetHost()->Find(CefString(query), !_findSteps.front().backwards, false, true);
+}
+- (void)finishFind:(int)identifier count:(int)count active:(int)active {
+  // CEF supplies an ID only with the reply. Submit same-query steps one at a time
+  // so a delayed initial Find cannot coalesce the next step or consume its callback.
+  if (!_finding || identifier <= _lastFindID) return;
+  _lastFindID = identifier;
+  auto reply = _findSteps.front().completion;
+  _findSteps.pop_front();
+  _finding = NO;
+  reply(count, active);
+  [self startNextFind];
+}
+- (void)clearPageFind {
+  if (!_findText) return;
+  _findText = nil;
+  _finding = NO;
+  std::deque<PageFindStep> cancelled;
+  _findSteps.swap(cancelled);
+  if (_browser) _browser->GetHost()->StopFinding(true);
+  // A caller may start another search from its cancellation callback. Finish
+  // installing the replacement session before allowing that reentrant call.
+  for (const auto& step : cancelled) {
+    auto reply = step.completion;
+    dispatch_async(dispatch_get_main_queue(), ^{ reply(-1, 0); });
+  }
+}
 - (void)increasePageZoom { if (_browser) _browser->GetHost()->Zoom(CEF_ZOOM_COMMAND_IN); }
 - (void)decreasePageZoom { if (_browser) _browser->GetHost()->Zoom(CEF_ZOOM_COMMAND_OUT); }
 - (void)resetPageZoom { if (_browser) _browser->GetHost()->Zoom(CEF_ZOOM_COMMAND_RESET); }
@@ -362,6 +456,7 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
 - (BOOL)closing { return _closed; }
 - (void)closePage {
   _closed = YES;
+  [self clearPageFind];
   _pending = nil;
   self.changed = nil;
   self.downloadRequested = nil;

@@ -165,6 +165,18 @@ python3 testing/engine-spike/embedded-tab/check-downloads.py "$study/build/Chrom
 
 A matching URL in the shared LevelDB files requires logical inspection of the owning store. Raw bytes can belong to obsolete entries, and a raw scan can miss compressed values. A zero byte-match count alone cannot establish erasure. The two-transfer trial used a fresh database with one log and no sorted tables, allowing the current values to be reconstructed from its ordered batches.
 
+### Find in the displayed Chromium tab
+
+The experimental host sends Find and StopFinding directly to the displayed CEF browser. Cmd+F opens Sight’s Find bar. Return and Cmd+G advance. Cmd+Shift+G goes back. Navigation, closing the bar and renderer loss retire the active search. The query stays out of page scripts and the macOS Find pasteboard.
+
+On physical arm64 macOS 27.2.1, searching for three separated headings returned ordinals **1 → 2 → 3 → 1 → 3**. The viewport stayed at the first heading throughout. This leaves [#105](https://github.com/Shreyasdbz/sight-browser/issues/105) open. The pinned CEF wrapper passes false to Chromium’s scroll-to-match parameter. Requalify against an upstream fix before enabling this workflow for release. A page-script workaround would have to handle nested scroll containers, frames and hidden content. [CEF issue 4372](https://github.com/chromiumembedded/cef/issues/4372) · [Pinned CEF implementation](https://github.com/chromiumembedded/cef/blob/23f1736/libcef/browser/browser_host_base.cc#L639-L658)
+
+Run the strict check on the study app with the Mac desktop available. It verifies ordinals, no-match and clear, same-address reload, split-pane targeting, tab closure, renderer recovery, private storage and the native pasteboard before asserting viewport movement.
+
+```sh
+python3 testing/engine-spike/embedded-tab/check-find.py "$study/build/ChromiumStudy.app"
+```
+
 ### Page zoom and private profiles
 
 Zoom In, Zoom Out and Actual Size use CEF’s native page zoom in the embedded study. Chromium sets the zoom for the site in its own request context. The regular default workspace uses the `Sight Default` directory. Named regular profiles keep their UUID directories. Chromium’s internal `Default` profile stays free of Sight browsing data because CEF creates off-the-record contexts from it. At initialization, Chromium copies the parent’s site zoom levels and subscribes to later changes. [CEF context creation](https://github.com/chromiumembedded/cef/blob/23f1736/libcef/browser/chrome/chrome_browser_context.cc#L149-L166) · [Chromium zoom inheritance](https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/chrome/browser/profiles/off_the_record_profile_impl.cc#326)

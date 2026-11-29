@@ -15,6 +15,42 @@ extension WKWebView: PageZooming {
   func resetPageZoom() { pageZoom = 1 }
 }
 
+enum PageFindResult: Equatable {
+  case match, noMatches
+  case position(Int, of: Int)
+
+  var label: String {
+    switch self {
+    case .match: "Match found"
+    case .noMatches: "No matches"
+    case .position(let index, let count): "\(index) of \(count)"
+    }
+  }
+}
+
+/// Operates on the displayed document, including Reader and local document views.
+/// A nil result means the document or request was retired.
+@MainActor
+protocol PageFinding: AnyObject {
+  func findMatches(_ text: String, backwards: Bool) async -> PageFindResult?
+  func clearPageFind()
+}
+
+extension WKWebView: PageFinding {
+  func findMatches(_ text: String, backwards: Bool) async -> PageFindResult? {
+    let configuration = WKFindConfiguration()
+    configuration.backwards = backwards
+    configuration.wraps = true
+    return await withCheckedContinuation { reply in
+      find(text, configuration: configuration) { result in
+        reply.resume(returning: result.matchFound ? .match : .noMatches)
+      }
+    }
+  }
+
+  func clearPageFind() { find("", configuration: WKFindConfiguration()) { _ in } }
+}
+
 enum NavigationChange {
   case started
   case committed(URL, String?, restoring: Bool)
@@ -51,7 +87,18 @@ extension PageDriver: NavigationPage {
 #if DEBUG && SIGHT_CHROMIUM_STUDY
 import SightCEF
 
-extension SightCEFPage: PageZooming {}
+extension SightCEFPage: PageZooming, PageFinding {
+  func findMatches(_ text: String, backwards: Bool) async -> PageFindResult? {
+    await withCheckedContinuation { reply in
+      findText(text, backwards: backwards) { count, ordinal in
+        if count < 0 { reply.resume(returning: nil) }
+        else if count == 0 { reply.resume(returning: .noMatches) }
+        else if (1...count).contains(ordinal) { reply.resume(returning: .position(ordinal, of: count)) }
+        else { reply.resume(returning: .match) }
+      }
+    }
+  }
+}
 
 @MainActor
 final class ChromiumPage: NavigationPage {
