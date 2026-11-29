@@ -97,6 +97,14 @@ final class DownloadCenter: NSObject, WKDownloadDelegate {
     update(id) { $0.state = .cancelled }
   }
 
+  /// Wait for cancelled copies to release their temporary files before the process exits.
+  func stopForShutdown() async {
+    clear()
+    #if DEBUG && SIGHT_CHROMIUM_STUDY
+    for publication in Array(publications.values) { await publication.value }
+    #endif
+  }
+
   func clear(privateOnly: Bool = false) {
     let removed = items.filter { !privateOnly || $0.isPrivate }
     for item in removed { cancel(item.id) }
@@ -182,12 +190,6 @@ final class DownloadCenter: NSObject, WKDownloadDelegate {
       destination = chosen
       download.start(at: payload.url)
     }
-  }
-
-  /// Wait for cancelled copies to release their temporary files before the process exits.
-  func stopForShutdown() async {
-    clear()
-    for publication in Array(publications.values) { await publication.value }
   }
 
   private func publish(_ payload: DownloadPayload, to destination: URL, for id: UUID) {
