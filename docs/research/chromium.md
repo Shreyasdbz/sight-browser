@@ -131,6 +131,29 @@ The harness starts a server on a random loopback port and launches the extension
 
 The ordinary Sight build has no CEF SDK or CMake dependency. The resulting study bundle uses local ad hoc signing, includes the upstream notices, and registers no file or URL handlers. Durable encrypted profiles have a [separate Keychain identity gate](https://github.com/Shreyasdbz/sight-browser/issues/97). The production engine selector, general web permissions, downloads, spoken VoiceOver, signing and update drills remain under [engine choice #41](https://github.com/Shreyasdbz/sight-browser/issues/41). WebKit remains the release engine.
 
+### Safe Storage identity and restart qualification
+
+Sight configures both OSCrypt fields before initializing CEF. Keep the service and account names stable across releases. They select the Keychain item that protects the cookie encryption key. A different cache directory alone does not give a browser its own Keychain identity. [Pinned CEF settings](https://github.com/chromiumembedded/cef/blob/23f1736/include/internal/cef_types.h#L516-L532) · [CEF startup](https://github.com/chromiumembedded/cef/blob/23f1736/libcef/common/chrome/chrome_main_delegate_cef.cc#L335-L347)
+
+| Build | Service and account | Storage |
+| --- | --- | --- |
+| Chromium development study | `Sight Development Safe Storage` / `Sight Development` | Chromium’s mock keychain. The default tab check removes its temporary directory on Quit. The storage harness owns one temporary profile across successive launches. |
+| Developer ID qualification | `Sight Safe Storage` / `Sight` | The system Keychain in a dedicated macOS test account or clean host. The executable requires the shipping identifier, the Developer ID Application certificate for the team pinned at assembly, a fixture port and an explicit qualification run. |
+| Ordinary Sight | System WebKit | This build does not initialize CEF. |
+
+Run the development restart check after building the study. It sets a synthetic persistent HttpOnly cookie at the loopback server and writes a separate DOM storage marker. After Quit, it checks the cookie database for an encrypted regular row and the workspace for private markers. Relaunch must send the original cookie back to the server and recover the regular DOM storage. Supply two differently sealed builds to run the replacement and rollback checks at a single installation path.
+
+```sh
+python3 testing/engine-spike/embedded-tab/check-storage.py "$study/build/ChromiumStudy.app"
+# With a second reviewed build:
+python3 testing/engine-spike/embedded-tab/check-storage.py "$study/build/ChromiumStudy.app" \
+  --replacement "$replacement/build/ChromiumStudy.app"
+```
+
+Chromium’s fake provider supplies the same synthetic password across processes. The mock run exercises cookie encryption, persistence and private teardown. The real-store gate requires an independently observed item and actual access by both signed binaries. Follow the [signing and isolated-host procedure](../../testing/engine-spike/embedded-tab/storage-signing.md). Record whether macOS displayed an access prompt at first launch, relaunch, replacement and rollback. An attributes-only lookup cannot establish the prompt result. [Chromium mock keychain](https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/crypto/apple/fake_keychain_v2.mm#379) · [Apple on Keychain access and code identity](https://developer.apple.com/library/archive/technotes/tn2206/_index.html#//apple_ref/doc/uid/DTS40007919-CH1-TNTAG211)
+
+**Failure and rollback.** A candidate whose team or identifier fails the qualification requirement exits before loading CEF. Before opening a reusable profile, Sight checks its stored provider, service and account against the running build. The system provider also identifies the signing team. Sight refuses a mismatch or a nonempty directory with no identity marker. This check cannot detect deletion or replacement of the Keychain item itself. Preserve the protected item and an offline profile backup when testing an update. An unavailable encryption key can prevent new cookie writes. If decryption fails on load, this Chromium version can delete rows for the affected domain. Test a suspected wrong key, incompatible build or migration only against a disposable copy. For rollback, close Sight and use the previous signed application with the same service, account and compatible profile format. Do not rename or delete a shared Chrome or Chromium item. [Pinned cookie load failure](https://github.com/chromium/chromium/blob/158.0.8127.89/net/extras/sqlite/sqlite_persistent_cookie_store.cc#L930-L964) · [Cookie write failure](https://github.com/chromium/chromium/blob/158.0.8127.89/net/extras/sqlite/sqlite_persistent_cookie_store.cc#L1360-L1372)
+
 ## One-page cost
 
 | Build | Launch median (range), ms | Idle aggregate RSS, MiB | Processes counted | App on disk, MiB |

@@ -12,7 +12,10 @@ import SightCEF
 private enum SightMain {
   @MainActor static func main() {
     #if DEBUG && SIGHT_CHROMIUM_STUDY
-    guard SightCEFStart() else { fatalError("The Chromium fixture could not start.") }
+    guard SightCEFStart() else {
+      fputs("Sight could not initialize the Chromium study. Check the fixture, profile and signing configuration.\n", stderr)
+      exit(EX_CONFIG)
+    }
     #endif
     SightApp.main()
   }
