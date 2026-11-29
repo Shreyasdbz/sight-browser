@@ -25,8 +25,8 @@ final class SplitPaneTests: XCTestCase {
     XCTAssertEqual(browser.addressText, leftURL.absoluteString)
     let firstMatch = await browser.find("First fixture page", backwards: false)
     let wrongPane = await browser.find("Second fixture page", backwards: false)
-    XCTAssertTrue(firstMatch)
-    XCTAssertFalse(wrongPane)
+    XCTAssertEqual(firstMatch, .match)
+    XCTAssertEqual(wrongPane, .noMatches)
 
     let origin = try XCTUnwrap(WebOrigin(leftURL))
     let backgroundPermission = await rightPage.authorizeMedia(origin, mainFrame: true) {
@@ -41,7 +41,7 @@ final class SplitPaneTests: XCTestCase {
     XCTAssertTrue(browser.selectedPage === rightPage)
     XCTAssertEqual(browser.addressText, rightURL.absoluteString)
     let secondMatch = await browser.find("Second fixture page", backwards: false)
-    XCTAssertTrue(secondMatch)
+    XCTAssertEqual(secondMatch, .match)
     let (_, newURL) = try await navigate("article.html", in: browser)
     XCTAssertEqual(browser.status(for: right).committedURL, newURL)
     XCTAssertEqual(browser.status(for: left).committedURL, leftURL)
@@ -258,9 +258,9 @@ final class SplitPaneTests: XCTestCase {
     }
     try await typeOnSecond("q", keyCode: 12, expected: "q")
     let secondMatch = await browser.find("Second fixture page", backwards: false)
-    XCTAssertTrue(secondMatch)
+    XCTAssertEqual(secondMatch, .match)
     let foreignMatch = await browser.find("Restoring the orchard", backwards: false)
-    XCTAssertFalse(foreignMatch)
+    XCTAssertEqual(foreignMatch, .noMatches)
     XCTAssertTrue(browser.placeSplitTab(fourth, beside: first, before: true))
     try await checkOrder([fourth, first, third, second])
     XCTAssertEqual(browser.session.selectedID, second)
@@ -273,7 +273,7 @@ final class SplitPaneTests: XCTestCase {
     XCTAssertEqual(browser.session.selectedID, second)
     try await waitFor { (window.firstResponder as? NSView)?.isDescendant(of: secondPage.webView) == true }
     let survivingMatch = await browser.find("Second fixture page", backwards: false)
-    XCTAssertTrue(survivingMatch)
+    XCTAssertEqual(survivingMatch, .match)
     _ = try await secondPage.webView.evaluateJavaScript(
       "groupFixture.focus(); groupFixture.setSelectionRange(1, 1); true")
     try await typeOnSecond("x", keyCode: 7, expected: "qx")
@@ -295,7 +295,7 @@ final class SplitPaneTests: XCTestCase {
     XCTAssertNil(browser.session.activeSplit)
     XCTAssertEqual(browser.addressText, thirdURL.absoluteString)
     let detachedMatch = await browser.find("Restoring the orchard", backwards: false)
-    XCTAssertTrue(detachedMatch)
+    XCTAssertEqual(detachedMatch, .match)
     browser.selectTab(second, focusPane: true)
     try await waitFor { (window.firstResponder as? NSView)?.isDescendant(of: secondPage.webView) == true }
     browser.separateSplit()

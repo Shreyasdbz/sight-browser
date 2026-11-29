@@ -46,6 +46,12 @@ typedef NS_ENUM(NSInteger, SightCEFDownloadState) {
 - (void)goBack;
 - (void)goForward;
 - (void)reloadPage;
+/// Search the displayed document without reading its contents into Sight. On the AppKit thread,
+/// deliver the match count and one-based active ordinal exactly once (-1, 0 when invalidated).
+- (void)findText:(NSString *)text backwards:(BOOL)backwards completion:(void (^)(NSInteger, NSInteger))completion
+    NS_SWIFT_NAME(findText(_:backwards:completion:));
+/// Invalidate outstanding requests and remove the renderer's selection and highlights.
+- (void)clearPageFind NS_SWIFT_NAME(clearPageFind());
 /// Apply Chromium's native zoom commands to the displayed page on the AppKit thread.
 - (void)increasePageZoom NS_SWIFT_NAME(increasePageZoom());
 - (void)decreasePageZoom;

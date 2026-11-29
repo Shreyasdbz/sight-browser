@@ -229,7 +229,8 @@ struct BrowserView: View {
         showFind = true
         findFocused = true
       }
-      .onChange(of: browser.selectedPage?.reader.view) { closeFind() }
+      .onChange(of: browser.selectedDisplayedView) { closeFind() }
+      .onChange(of: browser.findDocumentRevision) { closeFind() }
       .onChange(of: browser.session.selectedID) {
         showWorkspace = false
         railRevealed = false
@@ -473,15 +474,18 @@ struct BrowserView: View {
         .onSubmit { searchPage(backwards: false) }
         .onChange(of: findText) {
           findTask?.cancel()
+          browser.clearPageFind()
           findFeedback = nil
         }
         .onExitCommand(perform: closeFind)
       control("Previous Match", image: "chevron.up", id: "find-previous") {
         searchPage(backwards: true)
       }
+      .keyboardShortcut("g", modifiers: [.command, .shift])
       control("Next Match", image: "chevron.down", id: "find-next") {
         searchPage(backwards: false)
       }
+      .keyboardShortcut("g", modifiers: .command)
       control("Close Find", image: "xmark", id: "close-find", action: closeFind)
       if let findFeedback { Text(findFeedback).accessibilityIdentifier("find-result") }
     }
@@ -492,15 +496,20 @@ struct BrowserView: View {
     findTask?.cancel()
     guard !findText.isEmpty else { return }
     let text = findText
+    let document = browser.findDocumentRevision
+    weak var view = browser.selectedDisplayedView
     findTask = Task {
+      guard !Task.isCancelled, document == browser.findDocumentRevision, view === browser.selectedDisplayedView else { return }
       let found = await browser.find(text, backwards: backwards)
       guard !Task.isCancelled else { return }
-      findFeedback = found ? "Match found" : "No matches"
+      findFeedback = found?.label
     }
   }
 
   private func closeFind() {
+    guard showFind else { return }
     findTask?.cancel()
+    browser.clearPageFind()
     showFind = false
     findText = ""
     findFeedback = nil

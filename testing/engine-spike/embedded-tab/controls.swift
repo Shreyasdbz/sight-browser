@@ -191,6 +191,30 @@ case "address":
 case "zoom-in": key(24, .maskCommand)
 case "zoom-out": key(27, .maskCommand)
 case "actual-size": key(29, .maskCommand)
+case "find-open": key(3, .maskCommand)
+case "find-type":
+  guard let field = find("find-in-page"), attr(field, "AXFocused") as? Bool == true else { exit(4) }
+  key(0, .maskCommand)
+  if value.isEmpty { key(51) } else { key(0, text: value) }
+case "find-submit": key(36)
+case "find-escape": key(53)
+case "find-result":
+  guard let result = find("find-result"), hasText(result, value) else { exit(4) }
+case "find-empty":
+  guard let field = find("find-in-page"), attr(field, "AXValue") as? String == "" else { exit(4) }
+case "find-focused":
+  guard let field = find(value), attr(field, "AXFocused") as? Bool == true else { exit(4) }
+case "find-next": key(5, .maskCommand)
+case "find-previous": key(5, [.maskCommand, .maskShift])
+case "find-pasteboard-generation": print(NSPasteboard(name: .find).changeCount)
+case "find-split":
+  guard let bar = attr(root, "AXMenuBar"), let menu = descendants(bar as! AXUIElement).first(where: {
+    attr($0, "AXRole") as? String == "AXMenuItem" && attr($0, "AXTitle") as? String == "Split Tab With"
+  }), let tab = descendants(menu).first(where: {
+    attr($0, "AXRole") as? String == "AXMenuItem" && attr($0, "AXTitle") as? String == value
+  }), AXUIElementPerformAction(tab, kAXPressAction as CFString) == .success else { exit(4) }
+case "find-left-pane": key(123, [.maskControl, .maskCommand])
+case "find-right-pane": key(124, [.maskControl, .maskCommand])
 case "private": key(45, [.maskCommand, .maskShift])
 case "new-tab": key(17, .maskCommand)
 case "download-tab": key(48)
