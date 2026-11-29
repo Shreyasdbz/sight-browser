@@ -585,10 +585,7 @@ final class BrowserController {
     trackerRules = await deviceStorage.trackerProtection.prepare()
     await sitePreferences.prepareRules()
     if enableExtensions {
-      let root = deviceStorage.directory(for: profile.id)
-      let manager = ExtensionManager(
-        directory: root.appendingPathComponent("Extensions", isDirectory: true),
-        profileID: profile.id, dataStore: regularDataStore, browser: self)
+      let manager = await deviceStorage.openExtensions(for: self, dataStore: regularDataStore)
       extensions = manager
       await manager.restore()
     }

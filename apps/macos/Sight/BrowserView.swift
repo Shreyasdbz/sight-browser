@@ -1411,6 +1411,9 @@ private struct ExtensionManagementView: View {
       if let review = extensions.review {
         reviewView(review)
       } else {
+        if extensions.host.hasPendingReview && !extensions.isCheckingUpdate {
+          Text("An extension review or update check is open in another window.")
+        }
         HStack {
           TextField("Chrome Web Store listing URL", text: $listing)
           Button("Fetch for Review") {
@@ -1418,7 +1421,7 @@ private struct ExtensionManagementView: View {
           }
           .disabled(listing.isEmpty)
         }
-        .disabled(extensions.busy || extensions.isCheckingUpdate)
+        .disabled(extensions.busy || extensions.host.hasPendingReview)
         Text(
           "Fetching sends the extension ID to Google. The extension will not run until approved."
         )
@@ -1427,7 +1430,7 @@ private struct ExtensionManagementView: View {
           Button("Load Unpacked Folder…") {
             task = Task { await extensions.prepareDeveloperInstall() }
           }
-          .disabled(extensions.busy || extensions.isCheckingUpdate)
+          .disabled(extensions.busy || extensions.host.hasPendingReview)
         #endif
         List(extensions.items) { item in installed(item) }
           .disabled(extensions.busy)
@@ -1522,12 +1525,12 @@ private struct ExtensionManagementView: View {
           Button(item.keyHash == nil ? "Review Reinstall…" : "Check for Update") {
             task = Task { await extensions.checkForUpdate(item.id) }
           }
-          .disabled(extensions.isCheckingUpdate)
+          .disabled(extensions.host.hasPendingReview)
           if let previous = item.previous {
             Button(previous.packageVersion.map { "Roll Back to \($0)" } ?? "Roll Back") {
               Task { await extensions.rollBack(item.id) }
             }
-            .disabled(extensions.isCheckingUpdate)
+            .disabled(extensions.host.hasPendingReview)
           }
         }
         if item.enabled && extensions.hasAction(item.id) {
