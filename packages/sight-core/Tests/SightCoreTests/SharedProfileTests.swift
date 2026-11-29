@@ -268,3 +268,51 @@ import Testing
   local.undoBookmarkImport()
   #expect(local.bookmarks == [origin.bookmarks[0]])
 }
+
+@Test func unopenedPinSnapshotsProtectSelectionAndRejectPrematureActivation() throws {
+  var origin = BrowserSession()
+  let home = URL(string: "https://home.example/")!
+  let pin = origin.open(url: home)
+  origin.pinTab(pin)
+  var local = BrowserSession()
+  var library = BrowsingLibrary()
+  let shared = SharedProfile(id: nil, name: "Default", session: origin, library: library)
+  try shared.apply(to: nil, session: &local, library: &library)
+  let raw = String(decoding: try WorkspaceArchive.encode(local), as: UTF8.self)
+  #expect(local.selectedID == nil)
+  for (old, new) in [
+    (#""version":5"#, #""version":4"#),
+    (#""unopened":true"#, #""unopened":false"#),
+    (#""groups":[]"#, #""selectedID":""# + pin.uuidString + #"","groups":[]"#),
+    (#""home":"#, #""other":"#),
+  ] {
+    #expect(raw.contains(old))
+    #expect(throws: SessionStoreError.corruptSnapshot) {
+      try WorkspaceArchive.decode(Data(raw.replacingOccurrences(of: old, with: new).utf8))
+    }
+  }
+  let ordinary = local.open(url: home)
+  local.close(ordinary)
+  #expect(local.selectedID == pin && local.tab(pin)?.isUnopenedPin == false)
+  #expect(try WorkspaceArchive.decode(WorkspaceArchive.encode(local)) == local)
+}
+
+@Test func sharedPinWithPrivateTabIdentityRemainsIndependentAcrossReceipts() throws {
+  var local = BrowserSession()
+  let privateID = local.open(url: URL(string: "https://private.example/"), isPrivate: true)
+  var origin = BrowserSession()
+  let pin = origin.open(url: URL(string: "https://public.example/"))
+  origin.pinTab(pin)
+  var library = BrowsingLibrary()
+  let bytes = try SharedProfile(id: nil, name: "Default", session: origin, library: library)
+    .encode()
+  let collision = String(decoding: bytes, as: UTF8.self)
+    .replacingOccurrences(of: pin.uuidString, with: privateID.uuidString)
+  let shared = try SharedProfile.decode(Data(collision.utf8))
+  try shared.apply(to: nil, session: &local, library: &library)
+  #expect(local.selectedID == privateID && local.tab(privateID)?.pin == nil)
+  #expect(local.tabs.filter(\.isUnopenedPin).count == 1)
+  let reply = try SharedProfile(id: nil, name: "Default", session: local, library: library).encode()
+  #expect(try SharedProfile.decode(reply) == shared)
+  #expect(!String(decoding: reply, as: UTF8.self).contains("private.example"))
+}
