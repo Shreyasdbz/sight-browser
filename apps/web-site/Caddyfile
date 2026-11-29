@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: MPL-2.0
+{
+	admin off
+	persist_config off
+	storage file_system /tmp/caddy-storage
+	servers {
+		protocols h1
+	}
+}
+
+:{$PORT:8080} {
+	header {
+		Content-Security-Policy "default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+
+	handle /health {
+		header Cache-Control "no-store"
+		respond "ok" 200
+	}
+
+	handle {
+		root * /srv
+		file_server
+	}
+}
