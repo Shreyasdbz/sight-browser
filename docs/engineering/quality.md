@@ -442,3 +442,9 @@ The SightCore session tests cover an unmodified version-1 profile, creation from
 On Apple silicon macOS 27.2.1 a qualification build opened two 1280 × 840 browser windows in one disposable regular profile. A native driver selected different loopback pages with two tabs in one window and three in the other, then quit after closing a newly added tab. On relaunch both selected pages and both tab counts returned. Closing a restored tab kept the other window’s selection. The qualification launcher created and reopened the extra scene and drained both controllers on quit. The product File menu will gain Cmd+N when edits to shared profile data are coordinated.
 
 The app integration test `testWindowsShareProfileStorageAndRestoreTheirOwnTabsAcrossProfileSwitches` exercises named and default profiles, independent local selections, and the profile journal written to a temporary provider folder. [Window storage contract](../adr/0010-workspace-folder.md) · [Remaining multiwindow gates](https://github.com/Shreyasdbz/sight-browser/issues/169)
+
+## Shared profile library across windows
+
+A two-window run of the local session qualification exposed a lost history entry. Both windows restored their selected pages, but the previous profile library contained only the last window’s visit. With the shared live library, both loopback visits survived the same quit and relaunch on macOS 27.2.1.
+
+`testTwoWindowsRetainBothVisitsAndCoordinateBookmarkImportAndReadingListEdits` checks edits from two Mac controllers against the actual library file. It holds the write queue during a bookmark import, changes the Reading List and history from the sibling, then drains the queue and undoes the import from that sibling. A private visit stays out of history and bookmarks after reopening. `testFolderExchangeUsesTheWindowStillBrowsingTheOtherProfile` checks that a bookmark from the folder reaches the live Default window while the primary window is in a named profile.
