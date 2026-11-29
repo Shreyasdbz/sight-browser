@@ -2,6 +2,14 @@
 import Foundation
 import SightCore
 
+/// All windows currently presenting a profile publish catalog edits and queue disk writes here.
+@MainActor
+final class ProfileWindowSessions {
+  var catalog: SpaceCatalog?
+  var durableCatalog: SpaceCatalog?
+  var pendingWrite: Task<Void, Never>?
+}
+
 /// Owns one session writer and one library writer per profile for all windows on this Mac.
 @MainActor
 final class DeviceProfileStorage {
@@ -20,6 +28,10 @@ final class DeviceProfileStorage {
     windows.allObjects.filter { $0 !== current && $0.profile.id == profile }.min {
       ($0.windowID?.uuidString ?? "") < ($1.windowID?.uuidString ?? "")
     }
+  }
+
+  func openSessions(for profile: UUID?, excluding current: BrowserController? = nil) -> ProfileWindowSessions {
+    window(in: profile, excluding: current)?.profileSessions ?? ProfileWindowSessions()
   }
 
   func openLibrary(for profile: UUID?, excluding current: BrowserController? = nil) -> ProfileLibrary {

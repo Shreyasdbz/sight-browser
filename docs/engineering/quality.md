@@ -448,3 +448,9 @@ The app integration test `testWindowsShareProfileStorageAndRestoreTheirOwnTabsAc
 A two-window run of the local session qualification exposed a lost history entry. Both windows restored their selected pages, but the previous profile library contained only the last window’s visit. With the shared live library, both loopback visits survived the same quit and relaunch on macOS 27.2.1.
 
 `testTwoWindowsRetainBothVisitsAndCoordinateBookmarkImportAndReadingListEdits` checks edits from two Mac controllers against the actual library file. It holds the write queue during a bookmark import, changes the Reading List and history from the sibling, then drains the queue and undoes the import from that sibling. A private visit stays out of history and bookmarks after reopening. `testFolderExchangeUsesTheWindowStillBrowsingTheOtherProfile` checks that a bookmark from the folder reaches the live Default window while the primary window is in a named profile.
+
+## Spaces and pins across windows
+
+In the two-window qualification build on Apple silicon macOS 27.2.1, Cmd+Shift+P pinned a loopback page. Its tile appeared in the other 1280 × 840 window while that window kept its selection. Opening the pin there and navigating to a second URL left the first window at home. Unpinning in the first window and quitting immediately preserved both pages. Relaunch restored two tabs in the first window and four in the second.
+
+The app-hosted tests also move an active pin to a new Space, group it, rename the Space from the other window and unpin it. They check the retained WebKit view, unsubmitted address, cold restore of a third window and the decoded folder journal. The journal excludes the ordinary tab identities, navigated URL and address draft. Import tests cover a closed original window, a damaged original and overlapping edits from a sibling. [Multiwindow gate](https://github.com/Shreyasdbz/sight-browser/issues/169)

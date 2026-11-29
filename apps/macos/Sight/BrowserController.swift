@@ -101,7 +101,11 @@ final class BrowserController {
     didSet { if addressIsFocused { pendingPaneFocus = nil } }
   }
   private var allowsWrites = true
-  private var pendingWrite: Task<Void, Never>?
+  private(set) var profileSessions: ProfileWindowSessions
+  private var pendingWrite: Task<Void, Never>? {
+    get { profileSessions.pendingWrite }
+    set { profileSessions.pendingWrite = newValue }
+  }
   private var pendingDataRemoval: Task<Void, Never>?
   var savingBookmarkImport: Bool { profileLibrary.importing }
   private var pages: [UUID: any NavigationPage] = [:]
@@ -149,6 +153,7 @@ final class BrowserController {
     let local = deviceStorage.stores(for: profile.id)
     self.store = local.session
     self.downloads = downloads ?? DownloadCenter()
+    self.profileSessions = deviceStorage.openSessions(for: profile.id)
     self.profileLibrary = deviceStorage.openLibrary(for: profile.id)
     saveOverride = saveSession
     self.extensionControllerForProfile = extensionControllerForProfile
@@ -424,6 +429,10 @@ final class BrowserController {
       }
       let durable = SharedProfile(id: target.id, name: target.name, session: saved, library: try await pages.load())
       guard durable == offered else { return false }
+      if window != nil {
+        let original = try await sessionStore.primarySpaces() ?? SpaceCatalog(BrowserSession())
+        guard original == SpaceCatalog(saved) else { return false }
+      }
       return try await folder.acknowledge(durable)
     }
     // A user may immediately undo a received edit. Save that action after the receipt so a
@@ -449,13 +458,7 @@ final class BrowserController {
       profile = Profile(id: id, name: shared.name)
     }
     if workspace != session {
-      let previousSelection = session.selectedID
-      cancelRecentTabSwitch()
-      let live = Set(workspace.spaces.flatMap { $0.tabs.map(\.id) })
-      recentTabIDs.removeAll { !live.contains($0) }
-      session = workspace
-      if session.selectedID != previousSelection { revealSelection() }
-      else { extensions?.syncTabs() }
+      adoptWorkspace(workspace)
       save()
     }
     if library != savedPages {
@@ -464,6 +467,17 @@ final class BrowserController {
     }
     refreshPalette()
     return true
+  }
+
+  private func adoptWorkspace(_ workspace: BrowserSession) {
+    let previousSelection = session.selectedID
+    cancelRecentTabSwitch()
+    let live = Set(workspace.spaces.flatMap { $0.tabs.map(\.id) })
+    recentTabIDs.removeAll { !live.contains($0) }
+    session = workspace
+    if session.selectedID != previousSelection { revealSelection() }
+    else { extensions?.syncTabs() }
+    refreshPalette()
   }
 
   /// Exchange an inactive profile without switching the running browser. A switch can
@@ -552,7 +566,6 @@ final class BrowserController {
     extensions?.stop()
     extensions = nil
     await flush()
-    pendingWrite = nil
     clearDocuments()
     closePages()
     releasedPages.removeAll()
@@ -572,6 +585,7 @@ final class BrowserController {
     regularDataStore = id.map { WKWebsiteDataStore(forIdentifier: $0) } ?? .default()
     let local = deviceStorage.stores(for: id)
     store = local.session
+    profileSessions = deviceStorage.openSessions(for: id, excluding: self)
     profileLibrary = deviceStorage.openLibrary(for: id, excluding: self)
     await start(enteringProfile: true)
   }
@@ -584,6 +598,8 @@ final class BrowserController {
     _ = await deviceStorage.inactiveWrite?.result
     let interval = Self.signposter.beginInterval("RestoreWindow")
     defer { Self.signposter.endInterval("RestoreWindow", interval) }
+    await pendingWrite?.value
+    var originalCatalog: SpaceCatalog?
     do {
       switch try await restoreSession(enteringProfile: enteringProfile) {
       case .empty: break
@@ -593,6 +609,9 @@ final class BrowserController {
         allowsWrites = false
         sessionWarning =
           "Restored the previous session. Changes are not saved to protect the original files."
+      }
+      if allowsWrites, windowID != nil {
+        originalCatalog = try await store.primarySpaces()
       }
     } catch {
       allowsWrites = false
@@ -611,6 +630,15 @@ final class BrowserController {
         profileID: profile.id, dataStore: regularDataStore, browser: self)
       extensions = manager
       await manager.restore()
+    }
+    if allowsWrites {
+      let restored = SpaceCatalog(session)
+      let current = profileSessions.catalog ?? originalCatalog ?? restored
+      profileSessions.catalog = current
+      if current != restored {
+        current.apply(to: &session)
+        enqueueSessionWrite()
+      }
     }
     finishWorkspaceTransition(revealRestoredSelection: true)
     workspaceDidChange?(true)
@@ -1183,34 +1211,50 @@ final class BrowserController {
   func importWorkspace(_ imported: BrowserSession) async -> Bool {
     guard ready, allowsWrites else { return false }
     let candidate = imported.portableWorkspace()
+    let initialCatalog = profileSessions.catalog
     endFloatingVideo()
     dismissPalette()
     closeDiskCleanup()
     closeMemoryCleanup()
     cancelRecentTabSwitch()
     ready = false
-    var replaced = false
-    defer { finishWorkspaceTransition(revealRestoredSelection: replaced) }
     await flush()
-    let write = Task { try await writeSession(candidate) }
-    pendingWrite = Task { _ = await write.result }
-    do {
-      try await write.value
-    } catch {
-      return false
+    let preceding = pendingWrite
+    let replacement = Task {
+      await preceding?.value
+      do {
+        try await persist(candidate, uninstallingExtensionHost: nil)
+      } catch {
+        // This window paused live updates during import. Catch up even if the import failed.
+        if let current = profileSessions.catalog, current != initialCatalog {
+          var retained = session
+          current.apply(to: &retained)
+          adoptWorkspace(retained)
+          enqueueSessionWrite()
+        }
+        finishWorkspaceTransition()
+        return false
+      }
+      clearDocuments()
+      closePages()
+      releasedPages.removeAll()
+      pageState.removeAll()
+      privateDataStore = nil
+      downloads.clear(privateOnly: true)
+      trackerPreferences.clearPrivate()
+      paletteShortcuts.clearPrivate()
+      recentTabIDs.removeAll()
+      session = candidate
+      publishSpaces()
+      // An explicit replacement takes effect at commit. A sibling may already have
+      // queued a pre-commit snapshot while the import was writing.
+      if deviceStorage.window(in: profile.id, excluding: self) != nil { enqueueSessionWrite() }
+      finishWorkspaceTransition(revealRestoredSelection: true)
+      workspaceDidChange?(false)
+      return true
     }
-    clearDocuments()
-    closePages()
-    releasedPages.removeAll()
-    pageState.removeAll()
-    privateDataStore = nil
-    downloads.clear(privateOnly: true)
-    trackerPreferences.clearPrivate()
-    paletteShortcuts.clearPrivate()
-    recentTabIDs.removeAll()
-    session = candidate
-    replaced = true
-    return true
+    pendingWrite = Task { _ = await replacement.value }
+    return await replacement.value
   }
 
   var addressForCopy: URL? {
@@ -1811,21 +1855,34 @@ final class BrowserController {
   private func save(uninstallingExtensionHost host: String? = nil) {
     workspaceDidChange?(false)
     guard allowsWrites else { return }
+    publishSpaces()
+    enqueueSessionWrite(uninstallingExtensionHost: host)
+  }
+
+  private func publishSpaces() {
+    let catalog = SpaceCatalog(session)
+    guard profileSessions.catalog != catalog else { return }
+    profileSessions.catalog = catalog
+    for peer in deviceStorage.windows.allObjects where peer !== self {
+      if peer.profileSessions === profileSessions, peer.ready, peer.allowsWrites {
+        var updated = peer.session
+        catalog.apply(to: &updated)
+        peer.adoptWorkspace(updated)
+        peer.enqueueSessionWrite()
+      }
+      peer.workspaceDidChange?(peer.profile.id != profile.id)
+    }
+  }
+
+  private func enqueueSessionWrite(uninstallingExtensionHost host: String? = nil) {
     let snapshot = session
     let previous = pendingWrite
-    let store = store
-    let saveOverride = saveOverride
-    let window = windowID
-    pendingWrite = Task { [weak self] in
+    pendingWrite = Task {
       await previous?.value
       do {
-        if let saveOverride {
-          try await saveOverride(snapshot)
-        } else {
-          try await store.save(snapshot, window: window, uninstallingExtensionHost: host)
-        }
+        try await persist(snapshot, uninstallingExtensionHost: host)
       } catch {
-        self?.sessionWarning =
+        sessionWarning =
           "Sight could not save this session. Your previous snapshot was preserved."
       }
     }
@@ -1850,11 +1907,14 @@ final class BrowserController {
     if library != previous { saveLibrary(shared: false) }
   }
 
-  private func writeSession(_ snapshot: BrowserSession) async throws {
+  private func persist(_ snapshot: BrowserSession, uninstallingExtensionHost host: String?) async throws {
     if let saveOverride {
       try await saveOverride(snapshot)
     } else {
-      try await store.save(snapshot, window: windowID)
+      let catalog = SpaceCatalog(snapshot)
+      try await store.save(snapshot, window: windowID, uninstallingExtensionHost: host,
+                           updatingPrimarySpaces: profileSessions.durableCatalog != catalog)
+      profileSessions.durableCatalog = catalog
     }
   }
 
