@@ -2490,11 +2490,11 @@ final class BrowserControllerTests: XCTestCase {
     let suite = "Sight.WindowLibrary." + UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    let device = DeviceProfileStorage(directory: directory.appendingPathComponent("Device"))
-    let primary = BrowserController(deviceStorage: device, windowID: nil, profileDefaults: defaults)
+    let device = DeviceProfileStorage(directory: directory.appendingPathComponent("Device"), defaults: defaults)
+    let primary = BrowserController(deviceStorage: device, windowID: nil)
     await primary.start()
     let id = try await device.stores(for: nil).session.createWindow(from: primary.session)
-    let other = BrowserController(deviceStorage: device, windowID: id, profileDefaults: defaults)
+    let other = BrowserController(deviceStorage: device, windowID: id)
     await other.start()
     await primary.createProfile("Work")
     let named = try XCTUnwrap(primary.profile.id)
@@ -2533,8 +2533,8 @@ final class BrowserControllerTests: XCTestCase {
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let root = directory.appendingPathComponent("Device")
-    let device = DeviceProfileStorage(directory: root)
-    let first = BrowserController(deviceStorage: device, windowID: nil, profileDefaults: defaults)
+    let device = DeviceProfileStorage(directory: root, defaults: defaults)
+    let first = BrowserController(deviceStorage: device, windowID: nil)
     await first.start()
     first.openRegularTab()
     let defaultSelection = try XCTUnwrap(first.session.selectedID)
@@ -2547,7 +2547,7 @@ final class BrowserControllerTests: XCTestCase {
     let firstSelection = try XCTUnwrap(first.session.selectedID)
     let store = device.stores(for: workID).session
     let id = try await store.createWindow(from: first.session)
-    let second = BrowserController(deviceStorage: device, windowID: id, profile: work, profileDefaults: defaults)
+    let second = BrowserController(deviceStorage: device, windowID: id, profile: work)
     await second.start()
     XCTAssertEqual(second.session.selectedSpaceID, workSpace)
     XCTAssertEqual(second.session.tabs.count, 1)
@@ -2589,9 +2589,9 @@ final class BrowserControllerTests: XCTestCase {
     await second.flush()
     XCTAssertEqual(try Data(contentsOf: device.directory(for: workID).appendingPathComponent("session.json")), firstBytes)
 
-    let reopened = DeviceProfileStorage(directory: root)
-    let a = BrowserController(deviceStorage: reopened, windowID: nil, profile: work, profileDefaults: defaults)
-    let b = BrowserController(deviceStorage: reopened, windowID: id, profile: work, profileDefaults: defaults)
+    let reopened = DeviceProfileStorage(directory: root, defaults: defaults)
+    let a = BrowserController(deviceStorage: reopened, windowID: nil, profile: work)
+    let b = BrowserController(deviceStorage: reopened, windowID: id, profile: work)
     await a.start()
     await b.start()
     XCTAssertEqual(a.session, first.session)

@@ -551,6 +551,64 @@ final class WorkspaceLocationTests: XCTestCase {
   }
 
   @MainActor
+  func testSecondaryWindowProfileAndAppearanceEditsReachTheFolderThroughThePrimary() async throws {
+    let local = try directory()
+    let root = try directory()
+    let defaults = preferences()
+    let storage = DeviceProfileStorage(directory: local, defaults: defaults)
+    let primary = BrowserController(deviceStorage: storage, windowID: nil)
+    await primary.start()
+    let page = URL(string: "http://127.0.0.1:8765/index.html")!
+    primary.addressText = page.absoluteString
+    XCTAssertTrue(primary.submitAddress())
+    try await waitFor { primary.status.committedURL == page && !primary.status.isLoading }
+    let originalTab = primary.session.selectedID
+    let window = try await storage.stores(for: nil).session.createWindow(from: primary.session)
+    let second = BrowserController(deviceStorage: storage, windowID: window)
+    await second.start()
+    let sync = WorkspaceSync(browser: primary, locations: WorkspaceLocation(local: local, cloud: { nil }))
+    sync.start()
+    defer { sync.stop() }
+    await sync.select(root)
+    try await waitFor { sync.status == "Saved to the workspace folder." }
+    await second.createProfile("Research")
+    let named = try XCTUnwrap(second.profile.id)
+    XCTAssertNil(primary.profile.id)
+    XCTAssertEqual(primary.session.selectedID, originalTab)
+    XCTAssertEqual(primary.profiles.map(\.name), ["Default", "Research"])
+    try second.renameProfile(named, to: "Fieldwork")
+    try second.moveCurrentProfile(earlier: true)
+    second.appearance.layout = .vertical
+    second.appearance.autoHidesRail = true
+    XCTAssertTrue(primary.appearance.zenMode)
+    XCTAssertEqual(primary.profiles.map(\.name), ["Fieldwork", "Default"])
+    XCTAssertNil(primary.availableProfileName("Fieldwork"))
+
+    let expected = try second.workspaceIndex()
+    try await waitFor {
+      let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+      guard let index = files.first(where: { $0.lastPathComponent.hasPrefix("sight-index-") }),
+        let profile = files.first(where: { $0.lastPathComponent.hasPrefix("sight-profile-" + named.uuidString) })
+      else { return false }
+      return try WorkspaceIndexJournal.decode(Data(contentsOf: index)).resolved() == expected
+        && ProfileJournal.decode(Data(contentsOf: profile), for: named).resolved().name == "Fieldwork"
+    }
+    let secondTab = second.session.selectedID
+    await primary.selectProfile(named)
+    try primary.renameProfile(named, to: "Sources")
+    XCTAssertEqual(second.profile.name, "Sources")
+    XCTAssertEqual(second.session.selectedID, secondTab)
+    await primary.selectProfile(nil)
+    XCTAssertEqual(primary.session.selectedID, originalTab)
+    XCTAssertEqual(second.profile.id, named)
+    sync.stop()
+    await sync.flushLocalReceipt()
+    let restored = BrowserController(sessionDirectory: local, profileDefaults: defaults)
+    XCTAssertEqual(restored.profiles.map(\.name), ["Sources", "Default"])
+    XCTAssertTrue(restored.appearance.zenMode)
+  }
+
+  @MainActor
   func testProfileSwitcherEditsConvergeAfterOfflineRenameAndReorder() async throws {
     let root = try directory()
     let aDir = try directory()
