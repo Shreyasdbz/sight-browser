@@ -91,8 +91,8 @@ final class BrowserController {
   private(set) var savingBookmarkImport = false
   private var deferredLibrarySave = false
   private var pages: [UUID: PageDriver] = [:]
-  private var documents: [UUID: LocalMarkdownDocument] = [:]
-  private var documentReads: [UUID: Task<String, Error>] = [:]
+  private var documents: [UUID: any LocalDocument] = [:]
+  private var documentReads: [UUID: Task<LocalDocumentFile.Contents, Error>] = [:]
   var documentOpenError: String?
   private var pageState: [UUID: PageState] = [:]
   private var privateDataStore: WKWebsiteDataStore?
@@ -131,7 +131,7 @@ final class BrowserController {
   }
 
   func page(for id: UUID) -> PageDriver? { pages[id] }
-  func document(for id: UUID) -> LocalMarkdownDocument? { documents[id] }
+  func document(for id: UUID) -> (any LocalDocument)? { documents[id] }
   func displayedView(for id: UUID) -> WKWebView? { documents[id]?.webView ?? pages[id]?.displayedView }
   var selectedDisplayedView: WKWebView? { session.selectedID.flatMap(displayedView(for:)) }
   func status(for id: UUID) -> PageState { pageState[id] ?? PageState() }
@@ -406,8 +406,8 @@ final class BrowserController {
     let restoredPrivate = isPrivateSelection
     for link in links {
       let isPrivate = link.isPrivate || restoredPrivate
-      if link.url.isFileURL {
-        showMarkdownFile(link.url, isPrivate: isPrivate)
+      if let file = LocalDocumentFile(link.url) {
+        showLocalDocument(file, isPrivate: isPrivate)
       } else {
         showExternalLink(link.url, isPrivate: isPrivate)
       }
@@ -426,24 +426,21 @@ final class BrowserController {
 
   /// Native open events may carry either a chosen document or a web URL.
   func openDocumentOrLink(_ url: URL) {
-    if url.isFileURL { openMarkdownFile(url) } else { openExternalLink(url) }
-  }
-
-  func openMarkdownFile(_ url: URL) {
-    guard MarkdownFile.accepts(url) else { return }
+    guard url.isFileURL else { openExternalLink(url); return }
+    guard let file = LocalDocumentFile(url) else { return }
     guard ready else {
       pendingExternalLinks.append((url, isPrivateSelection))
       return
     }
-    showMarkdownFile(url, isPrivate: isPrivateSelection)
+    showLocalDocument(file, isPrivate: isPrivateSelection)
   }
 
-  private func showMarkdownFile(
-    _ url: URL, isPrivate: Bool, referencedByDocument: Bool = false, fragment: String? = nil
+  private func showLocalDocument(
+    _ file: LocalDocumentFile, isPrivate: Bool, referencedByDocument: Bool = false, fragment: String? = nil
   ) {
     let reuseBlank = selectedPage == nil && addressText.isEmpty && session.activeSplit == nil
     let id = session.openLocalDocument(
-      named: LocalFileDisplay.literal(url.lastPathComponent), isPrivate: isPrivate, reusingEmptyTab: reuseBlank)
+      named: LocalFileDisplay.literal(file.url.lastPathComponent), isPrivate: isPrivate, reusingEmptyTab: reuseBlank)
     documentOpenError = nil
     addressIsFocused = false
     addressSubmission += 1
@@ -451,37 +448,16 @@ final class BrowserController {
     if !isPrivate { save() }
     let focusAtOpen = focusRequest
     let read = Task.detached(priority: .userInitiated) {
-      try MarkdownFile.read(url, referencedByDocument: referencedByDocument)
+      try file.read(referencedByDocument: referencedByDocument)
     }
     documentReads[id] = read
     Task { [weak self] in
       let result = await read.result
-      guard let self, documentReads.removeValue(forKey: id) != nil, session.tab(id)?.isLocalDocument == true
-      else { return }
+      guard let self, documentReads[id] == read, session.tab(id)?.isLocalDocument == true else { return }
+      documentReads[id] = nil
       switch result {
-      case .success(let text):
-        let document = LocalMarkdownDocument(
-          fileURL: url, source: text,
-          openLink: { [weak self] link in
-            guard let self, ready, session.selectedID == id, documents[id] != nil,
-              AddressIntent.allowsNavigation(to: link) else { return }
-            showExternalLink(link, isPrivate: isPrivate)
-          },
-          approveImage: { [weak self] imageURL in
-            await self?.approveReferencedFile(imageURL, from: id, using: MarkdownFileApproval.approveImage) == true
-          },
-          openDocumentLink: { [weak self] link in
-            guard var parts = URLComponents(url: link, resolvingAgainstBaseURL: false) else { return }
-            let heading = parts.fragment
-            parts.fragment = nil
-            guard let file = parts.url, MarkdownFile.accepts(file) else { return }
-            Task { [weak self] in
-              guard let self, await approveReferencedFile(file, from: id, using: MarkdownFileApproval.approveDocument)
-              else { return }
-              showMarkdownFile(file, isPrivate: isPrivate, referencedByDocument: true, fragment: heading)
-            }
-          })
-        if let fragment { document.scrollToFragment(fragment) }
+      case .success(let contents):
+        let document = makeDocument(contents, file: file, tab: id, isPrivate: isPrivate, fragment: fragment)
         documents[id] = document
         if session.selectedID == id && focusRequest == focusAtOpen && !addressIsFocused && palette == nil {
           pendingPaneFocus = document.webView
@@ -491,11 +467,46 @@ final class BrowserController {
         if ready { closeTab(id) } else { session.close(id) }
         guard showError else { return }
         documentOpenError = switch error {
-        case MarkdownFile.ReadError.tooLarge: "Sight can open Markdown documents up to 4 MB."
-        case MarkdownFile.ReadError.invalidText: "This document needs to be saved as UTF-8 text."
+        case LocalDocumentFile.ReadError.tooLarge:
+          file.kind == .webArchive ? "Sight can open web archives up to 64 MiB." : "Sight can open Markdown documents up to 4 MiB."
+        case let failure as WebArchiveContents.Failure: failure.localizedDescription
+        case LocalDocumentFile.ReadError.invalidText: "This document needs to be saved as UTF-8 text."
         default: "Sight couldn’t read this document. Check its availability and open it again."
         }
       }
+    }
+  }
+
+  private func makeDocument(
+    _ contents: LocalDocumentFile.Contents, file: LocalDocumentFile, tab id: UUID, isPrivate: Bool, fragment: String?
+  ) -> any LocalDocument {
+    let openLink: (URL) -> Void = { [weak self] link in
+      guard let self, ready, session.selectedID == id, documents[id] != nil,
+        AddressIntent.allowsNavigation(to: link) else { return }
+      showExternalLink(link, isPrivate: isPrivate)
+    }
+    switch contents {
+    case .webArchive(let archive):
+      return LocalWebArchiveDocument(fileURL: file.url, archive: archive, openLink: openLink)
+    case .markdown(let text):
+      let document = LocalMarkdownDocument(
+        fileURL: file.url, source: text, openLink: openLink,
+        approveImage: { [weak self] imageURL in
+          await self?.approveReferencedFile(imageURL, from: id, using: MarkdownFileApproval.approveImage) == true
+        },
+        openDocumentLink: { [weak self] link in
+          guard var parts = URLComponents(url: link, resolvingAgainstBaseURL: false) else { return }
+          let heading = parts.fragment
+          parts.fragment = nil
+          guard let url = parts.url, let file = LocalDocumentFile(url), file.kind == .markdown else { return }
+          Task { [weak self] in
+            guard let self, await approveReferencedFile(url, from: id, using: MarkdownFileApproval.approveDocument)
+            else { return }
+            showLocalDocument(file, isPrivate: isPrivate, referencedByDocument: true, fragment: heading)
+          }
+        })
+      if let fragment { document.scrollToFragment(fragment) }
+      return document
     }
   }
 

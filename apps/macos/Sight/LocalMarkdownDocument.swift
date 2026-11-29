@@ -10,7 +10,7 @@ import WebKit
 /// Only trusted, bundled code runs, in an isolated content world. Mermaid uses a separate view
 /// and returns a raster image; its generated DOM is never installed in the reading view.
 @MainActor
-final class LocalMarkdownDocument: NSObject, WKNavigationDelegate {
+final class LocalMarkdownDocument: NSObject, LocalDocument, WKNavigationDelegate {
   let name: String
   let webView: WKWebView
   private(set) var isReady = false
@@ -348,7 +348,7 @@ final class LocalMarkdownDocument: NSObject, WKNavigationDelegate {
   /// Walk directory descriptors with no-follow, then inspect and read the very same regular-file FD.
   /// Decoding and re-encoding one bounded raster frame removes embedded metadata and animation.
   nonisolated static func readImage(at url: URL) -> Data? {
-    guard let handle = MarkdownFile.openWithoutFollowingLinks(url) else { return nil }
+    guard let handle = LocalDocumentFile.openWithoutFollowingLinks(url) else { return nil }
     defer { try? handle.close() }
     let limit = 8 * 1024 * 1024
     var status = stat()
