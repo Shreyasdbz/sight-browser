@@ -8,6 +8,32 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testModifiedLinksPreserveSourceSelectionAndPrivateMode() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+    visit(first, in: app)
+    let link = app.webViews.links["Second page"]
+    XCTAssertTrue(link.waitForExistence(timeout: 8))
+    XCUIElement.perform(withKeyModifiers: .command) { link.click() }
+    assertTab("Second Fixture", at: 1, in: app)
+    assertAddress(first, in: app)
+    app.buttons["tab-1"].click()
+    assertAddress(second, in: app)
+    app.typeKey("n", modifierFlags: [.command, .shift])
+    visit(first, in: app)
+    let newWindowLink = app.webViews.links["Second page in a new window"]
+    XCTAssertTrue(newWindowLink.waitForExistence(timeout: 8))
+    XCUIElement.perform(withKeyModifiers: [.command, .shift]) { newWindowLink.click() }
+    assertTab("Private tab: Second Fixture", at: 3, in: app)
+    assertAddress(second, in: app)
+    app.typeKey("w", modifierFlags: .command)
+    assertAddress(first, in: app)
+  }
+
   func testOpenWebArchiveShowsTrustedOfflineIdentityAndKeepsMarkdownCommandsScoped() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

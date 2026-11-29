@@ -250,6 +250,15 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
                            CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel> menu) override {
     menu->Clear();
   }
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& target,
+                        WindowOpenDisposition disposition, bool gesture) override {
+    if (disposition != CEF_WOD_NEW_FOREGROUND_TAB && disposition != CEF_WOD_NEW_BACKGROUND_TAB)
+      return false;
+    NSURL *url = [NSURL URLWithString:nativeString(target)];
+    if (gesture && !page_.closing && fixtureURL(url) && page_.linkTabRequested)
+      page_.linkTabRequested(url, disposition == CEF_WOD_NEW_FOREGROUND_TAB);
+    return true;
+  }
   bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
                       bool, bool) override {
     return page_.closing || !fixtureURL([NSURL URLWithString:nativeString(request->GetURL())]);

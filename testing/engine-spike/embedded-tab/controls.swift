@@ -83,7 +83,7 @@ func fixtureField(in page: AXUIElement) -> AXUIElement? {
   }
 }
 
-func click(_ element: AXUIElement, in page: AXUIElement) -> Bool {
+func click(_ element: AXUIElement, in page: AXUIElement, flags: CGEventFlags = []) -> Bool {
   guard let bounds = frame(of: page), let target = frame(of: element), !target.isEmpty else { return false }
   let point = CGPoint(x: target.midX, y: target.midY)
   guard bounds.contains(point), CGPreflightPostEventAccess(), let original = CGEvent(source: nil)?.location else { return false }
@@ -100,6 +100,7 @@ func click(_ element: AXUIElement, in page: AXUIElement) -> Bool {
   for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
       let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point, mouseButton: .left) else { return false }
+    event.flags = flags
     event.setIntegerValueField(.mouseEventClickState, value: 1)
     event.post(tap: .cghidEventTap)
     usleep(50_000)
@@ -230,10 +231,13 @@ case "download-handler":
     NSWorkspace.shared.urlForApplication(toOpen: target)?.resolvingSymlinksInPath().path == observer.path
   else { exit(4) }
 case "downloads": key(37, [.maskCommand, .maskAlternate])
-case "download-link":
+case "download-link", "background-link", "foreground-link":
+  var flags: CGEventFlags = []
+  if action != "download-link" { flags.insert(.maskCommand) }
+  if action == "foreground-link" { flags.insert(.maskShift) }
   guard let page = find("chromium-page-alloy"), let link = descendants(page).first(where: {
     attr($0, "AXRole") as? String == "AXLink" && hasText($0, value)
-  }), click(link, in: page) else { exit(4) }
+  }), click(link, in: page, flags: flags) else { exit(4) }
 case "download-panel":
   guard savePanel() != nil else { exit(4) }
 case "download-panel-button":
@@ -286,6 +290,12 @@ case "accessible-document":
   guard let page = find("chromium-page-alloy"), fixtureField(in: page) != nil else { exit(4) }
 case "press":
   guard let element = find(value), AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+  else { exit(4) }
+case "standard-window":
+  var position = CGPoint(x: 12, y: 32)
+  var size = CGSize(width: 1280, height: 840)
+  guard AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &position)!) == .success,
+    AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!) == .success
   else { exit(4) }
 case "window-width":
   guard let bounds = frame(of: window) else { exit(4) }

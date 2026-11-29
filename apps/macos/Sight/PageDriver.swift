@@ -96,6 +96,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private let isSelected: () -> Bool
   private let awaitTrackerRules: () async -> Void
   private var attachedTrackerRules: WKContentRuleList?
+  private let onLinkTab: (URL, Bool) -> Void
   private let onDownload: (WKDownload, NSWindow?) -> Void
   private weak var extensionContext: WKWebExtensionContext?
   let isExtensionPage: Bool
@@ -254,11 +255,13 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     trackerRules: WKContentRuleList? = nil,
     awaitTrackerRules: @escaping () async -> Void = {},
     isSelected: @escaping () -> Bool = { false },
+    onLinkTab: @escaping (URL, Bool) -> Void = { _, _ in },
     onDownload: @escaping (WKDownload, NSWindow?) -> Void = { download, _ in download.cancel(nil) },
     publish: @escaping (NavigationChange) -> Void
   ) {
     self.publish = publish
     self.instanceID = instanceID
+    self.onLinkTab = onLinkTab
     self.isSelected = isSelected
     self.onDownload = onDownload
     self.extensionContext = extensionContext
@@ -397,6 +400,14 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     guard let url = navigationAction.request.url else { return .cancel }
     let isWebAddress = AddressIntent.allowsNavigation(to: url)
     let scheme = url.scheme?.lowercased()
+    let modifiers = navigationAction.modifierFlags.intersection([.command, .shift, .control, .option])
+    if navigationAction.navigationType == .linkActivated, modifiers == .command || modifiers == [.command, .shift],
+      !navigationAction.shouldPerformDownload, !isExtensionPage {
+      if isSelected(), isWebAddress, navigationAction.request.httpMethod == "GET" {
+        onLinkTab(url, navigationAction.modifierFlags.contains(.shift))
+      }
+      return .cancel
+    }
     if navigationAction.targetFrame?.isMainFrame == true {
       pendingNonGet = navigationAction.request.httpMethod?.uppercased() != "GET"
     }

@@ -1428,6 +1428,21 @@ final class BrowserController {
     }
   }
 
+  private func openLinkTab(_ url: URL, foreground: Bool, source: UUID, instance: UUID) {
+    guard ready, pages[source]?.instanceID == instance, session.selectedID == source,
+      let tab = session.tab(source), AddressIntent.allowsNavigation(to: url) else { return }
+    // Keep the user's destination available even if the background renderer has yet to mount.
+    let opened = session.open(url: foreground ? nil : url, isPrivate: tab.isPrivate)
+    if foreground {
+      revealSelection(navigatingTo: url)
+    } else {
+      session.select(source)
+      navigationPage(for: opened).open(url, restoring: false)
+      extensions?.syncTabs()
+    }
+    if !tab.isPrivate { save() }
+  }
+
   private func navigationPage(for id: UUID) -> any NavigationPage {
     if let existing = pages[id] { return existing }
     #if DEBUG && SIGHT_CHROMIUM_STUDY
@@ -1435,7 +1450,9 @@ final class BrowserController {
     let stillSelected = { [weak self] in
       self?.ready == true && self?.session.selectedID == id && self?.pages[id]?.instanceID == instance
     }
-    let page = ChromiumPage(instanceID: instance, context: chromiumContext(for: id), onDownload: { [weak self] download, name in
+    let page = ChromiumPage(instanceID: instance, context: chromiumContext(for: id), onLinkTab: { [weak self] url, foreground in
+      self?.openLinkTab(url, foreground: foreground, source: id, instance: instance)
+    }, onDownload: { [weak self] download, name in
       guard let self, stillSelected(), let window = pages[id]?.contentView.window,
         let tab = session.tab(id) else { download.cancel(); return }
       downloads.accept(download, suggestedName: name, in: window, isPrivate: tab.isPrivate,
@@ -1518,6 +1535,9 @@ final class BrowserController {
       isSelected: { [weak self] in
         self?.ready == true && self?.session.selectedID == id
           && self?.pages[id]?.instanceID == instance
+      },
+      onLinkTab: { [weak self] url, foreground in
+        self?.openLinkTab(url, foreground: foreground, source: id, instance: instance)
       },
       onDownload: { [weak self] download, window in
         guard let self, self.pages[id]?.instanceID == instance,

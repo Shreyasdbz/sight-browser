@@ -117,6 +117,8 @@ On Apple silicon macOS 27.2.1, the regular and private browsers both returned **
 
 Closing an embedded Alloy browser with the default close handler asked AppKit to close the entire Sight window. The adapter now handles CEF’s close by detaching only its child view. The application waits for the last browser to close before shutting down CEF. The AppKit event pump also needs a bounded idle timer to service Chromium IPC between scheduling callbacks. [CEF close handling](https://github.com/chromiumembedded/cef/blob/23f1736/libcef/browser/native/browser_platform_delegate_native_mac.mm#L339-L346) · [Upstream event pump](https://github.com/chromiumembedded/cef/blob/23f1736/tests/shared/browser/main_message_loop_external_pump.cc)
 
+The embedded host maps CEF’s foreground and background tab dispositions for user-initiated links to Sight tabs. Sight verifies the originating tab and page instance, inherits its privacy mode and keeps the study’s loopback URL restriction. The independent popup handler continues to reject new CEF windows. [CEF request handler](https://github.com/chromiumembedded/cef/blob/23f1736/include/cef_request_handler.h)
+
 ### Repeat the embedded tab check
 
 Use Xcode, CMake and the pinned arm64 minimal SDK and client described above. Run on the physical Mac with synthetic fixture data. The native input check needs Accessibility access for its driver and a visible test window. The build directory must be new.

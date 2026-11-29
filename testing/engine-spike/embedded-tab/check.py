@@ -17,8 +17,10 @@ from urllib.parse import parse_qsl, urlsplit
 from urllib.request import urlopen
 
 PAGE = b"""<!doctype html><meta charset=utf-8><title>Field notes</title>
-<style>body{margin:32px;font:18px system-ui;color:#22392d}input{font:inherit}</style>
+<style>body{margin:32px;font:18px system-ui;color:#22392d}input{font:inherit}a{display:block;width:max-content}</style>
 <h1>Chromium field notes</h1><label>Field entry <input aria-label="Field entry"></label>
+<a href="/sibling">Related notes</a> <a href="/private-sibling" target="_blank">Private notes</a>
+<a href="http://127.0.0.1:OBSERVER_PORT/outside-link">Outside fixture</a>
 <script>
 const page=location.pathname.slice(1);
 const previous=[document.cookie || 'empty',localStorage.getItem('marker') || 'empty'].join(',');
@@ -107,6 +109,9 @@ def verify(app, controls, server, events, observer_port, observed):
             first = step('address', base + '/regular', 'regular', 'empty,empty')
             until(lambda: present('chromium-page-alloy'), 'effective embedded Alloy runtime')
             accessible_document()
+            subprocess.run(['open', '-a', str(app)], check=True)
+            control('standard-window')
+            until(lambda: int(control('window-width').stdout) == 1280, 'standard test window')
             root_arg = next(arg for _, args in engine_helpers(app, sight.pid) for arg in args.split()
                             if arg.startswith('--user-data-dir='))
             scratch = Path(root_arg.partition('=')[2])
@@ -122,6 +127,15 @@ def verify(app, controls, server, events, observer_port, observed):
 
             identity = tab_id('regular')
             marker = 'mode=regular,regular'
+            control('background-link', 'Outside fixture')
+            step('edit', 'outside-blocked', 'regular', 'empty,empty', what='outside-blocked')
+            assert not present('tab-1') and observed == ['/control']
+            control('background-link', 'Related notes')
+            until(lambda: present('tab-1'), 'background link added a tab')
+            step('edit', 'source-kept', 'regular', 'empty,empty', what='source-kept')
+            step('press', 'tab-1', 'sibling', marker)
+            close(1)
+            accessible_document()
             step('address', base + '/second', 'second', marker)
             assert tab_id('second') == identity
             step('press', 'go-back', 'regular', marker)
@@ -157,6 +171,13 @@ def verify(app, controls, server, events, observer_port, observed):
             private()
             private_load = step('address', base + '/private', 'private', 'empty,empty')
             assert math.isclose(float(private_load['ratio']), default_ratio)
+            step('foreground-link', 'Private notes', 'private-sibling', 'mode=private,private')
+            until(lambda: present('tab-2'), 'foreground link added a private tab')
+            step('edit', 'private-focus', 'private-sibling', 'mode=private,private', what='private-focus')
+            close(2)
+            accessible_document()
+            print('PASS background link kept its source, private foreground link shared its source context, '
+                  'and off-fixture click opened no tab', flush=True)
             private_ratio = float(zoom('zoom-out', 'private', lambda r: r < default_ratio)['ratio'])
             control('press', 'tab-0')
             zoom('actual-size', 'zoomed', lambda r: math.isclose(r, default_ratio))
