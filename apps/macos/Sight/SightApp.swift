@@ -182,7 +182,8 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
   }
 }
 
-private extension FocusedValues {
+extension FocusedValues {
+  @Entry var revealSightRail: (() -> Void)?
   @Entry var sightBrowserWindow: Bool?
 }
 
@@ -191,6 +192,7 @@ private struct BrowserCommands: Commands {
   let browser: BrowserController
   @Binding var settingsPage: SettingsPage
   @Environment(\.openSettings) private var openSettings
+  @FocusedValue(\.revealSightRail) private var revealRail
   @FocusedValue(\.sightBrowserWindow) private var browserWindow
   @State private var requestingDefault = false
   @State private var defaultBrowserResult: String?
@@ -386,6 +388,9 @@ private struct BrowserCommands: Commands {
       }
       .keyboardShortcut("b", modifiers: .command)
       .disabled(browser.appearance.layout == .horizontal)
+      Button("Reveal Tab Rail") { revealRail?() }
+        .keyboardShortcut("b", modifiers: [.command, .option])
+        .disabled(revealRail == nil)
     }
     CommandMenu("Library") {
       Button("History") { browser.showLibrary(.history) }

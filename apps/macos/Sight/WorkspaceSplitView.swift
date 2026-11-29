@@ -185,3 +185,48 @@ struct ResizeHandle: NSViewRepresentable {
     }
   }
 }
+
+
+/// A keyboard reveal needs a real first responder even when Full Keyboard Access is off.
+struct RailDismissButton: NSViewRepresentable {
+  let takesFocus: Bool
+  let action: () -> Void
+
+  final class Button: NSButton {
+    var dismiss: (() -> Void)?
+    var takesFocus = false
+    override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      requestFocus()
+    }
+
+    func requestFocus() {
+      guard takesFocus else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.takesFocus, let window = self.window,
+          window.makeFirstResponder(self) else { return }
+        NSAccessibility.post(element: self, notification: .focusedUIElementChanged)
+      }
+    }
+
+    @objc func activate() { dismiss?() }
+  }
+
+  func makeNSView(context: Context) -> Button {
+    let button = Button(title: "Hide Tab Rail", target: nil, action: #selector(Button.activate))
+    button.target = button
+    button.bezelStyle = .rounded
+    button.setAccessibilityIdentifier("hide-rail")
+    return button
+  }
+
+  func updateNSView(_ button: Button, context: Context) {
+    button.dismiss = action
+    if button.takesFocus != takesFocus {
+      button.takesFocus = takesFocus
+      button.requestFocus()
+    }
+  }
+}

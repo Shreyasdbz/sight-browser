@@ -45,8 +45,7 @@ struct ZenWindowControls: NSViewRepresentable {
       originalTransparency = window.titlebarAppearsTransparent
       window.titlebarAppearsTransparent = true
       if addedFullSize { window.styleMask.insert(.fullSizeContentView) }
-      hideTitlebar()
-      let style = window.styleMask.union([.titled, .closable, .miniaturizable, .resizable])
+      let style = window.styleMask
       controls = types.compactMap { type in
         guard let button = NSWindow.standardWindowButton(type, for: style) else { return nil }
         button.target = self
@@ -55,13 +54,15 @@ struct ZenWindowControls: NSViewRepresentable {
         case .miniaturizeButton: button.action = #selector(minimizeWindow)
         default: button.action = #selector(zoomWindow)
         }
+        button.isEnabled = window.standardWindowButton(type)?.isEnabled ?? false
         addSubview(button)
         return button
       }
+      updateChrome()
       let center = NotificationCenter.default
       for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
-                   NSWindow.didDeminiaturizeNotification] {
-        center.addObserver(self, selector: #selector(hideTitlebar), name: name, object: window)
+                   NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeKeyNotification] {
+        center.addObserver(self, selector: #selector(updateChrome), name: name, object: window)
       }
       needsLayout = true
     }
@@ -72,31 +73,49 @@ struct ZenWindowControls: NSViewRepresentable {
       NotificationCenter.default.removeObserver(self, name: nil, object: window)
       controls.forEach { $0.removeFromSuperview() }
       controls.removeAll()
-      hiddenChrome?.isHidden = chromeWasHidden
-      hiddenChrome = nil
+      restoreTitlebar()
       window.titlebarAppearsTransparent = originalTransparency
       if addedFullSize { window.styleMask.remove(.fullSizeContentView) }
     }
 
     /// Keep the titled window and its responder chain. Only the native title-bar container
     /// above the content is hidden; otherwise its transparent drag region consumes page clicks.
-    @objc private func hideTitlebar() {
-      guard let window = decoratedWindow, let content = window.contentView,
-        let frameView = content.superview,
+    private func titlebarContainer(for window: NSWindow) -> NSView? {
+      guard let content = window.contentView, let frameView = content.superview,
         var chrome = window.standardWindowButton(.closeButton)?.superview
-      else { return }
+      else { return nil }
       while let parent = chrome.superview, parent !== frameView { chrome = parent }
-      guard chrome.superview === frameView, chrome !== content else { return }
+      return chrome.superview === frameView && chrome !== content ? chrome : nil
+    }
+
+    private func restoreTitlebar() {
+      hiddenChrome?.isHidden = chromeWasHidden
+      hiddenChrome = nil
+    }
+
+    @objc private func updateChrome() {
+      guard let window = decoratedWindow, controls.count == types.count,
+        let chrome = titlebarContainer(for: window)
+      else {
+        restoreTitlebar()
+        controls.forEach { $0.isHidden = true }
+        return
+      }
       if hiddenChrome !== chrome {
-        hiddenChrome?.isHidden = chromeWasHidden
+        restoreTitlebar()
         hiddenChrome = chrome
         chromeWasHidden = chrome.isHidden
       }
-      chrome.isHidden = true
+      if !chrome.isHidden { chrome.isHidden = true }
+      for (button, type) in zip(controls, types) {
+        button.isHidden = false
+        button.isEnabled = window.standardWindowButton(type)?.isEnabled ?? false
+      }
     }
 
     override func layout() {
       super.layout()
+      updateChrome()
       for (index, button) in controls.enumerated() {
         let size = button.fittingSize
         button.frame = NSRect(x: 8 + CGFloat(index) * 20, y: 8,
@@ -110,7 +129,7 @@ struct ZenWindowControls: NSViewRepresentable {
     }
 
     @objc private func closeWindow() { window?.performClose(nil) }
-    @objc private func minimizeWindow() { window?.miniaturize(nil) }
+    @objc private func minimizeWindow() { window?.performMiniaturize(nil) }
     @objc private func zoomWindow() {
       guard let window else { return }
       if NSEvent.modifierFlags.contains(.option) {
