@@ -50,6 +50,7 @@ struct SightApp: App {
     .commands { BrowserCommands(primaryBrowser: delegate.browser, settingsPage: $settingsPage) }
 
     Settings {
+      let browser = delegate.browser.deviceStorage.lastKeyBrowser ?? delegate.browser
       VStack(spacing: 0) {
         Picker("Settings section", selection: $settingsPage) {
           Text("General").tag(SettingsPage.general)
@@ -69,8 +70,8 @@ struct SightApp: App {
         .padding(.vertical, 12)
         Divider()
         switch settingsPage {
-        case .general: BrowserAppearanceSettings(appearance: delegate.browser.appearance, browser: delegate.browser)
-        case .privacy: TrackerProtectionSettings(browser: delegate.browser)
+        case .general: BrowserAppearanceSettings(appearance: browser.appearance, browser: browser)
+        case .privacy: TrackerProtectionSettings(browser: browser)
         case .workspace: WorkspaceSettings(sync: delegate.workspace)
         }
       }
@@ -155,7 +156,7 @@ private struct TrackerProtectionSettings: View {
         Text("WebKit tracking protection")
       } footer: {
         Text(browser.isPrivateSelection
-          ? "Private tabs share this setting. Closing the last private tab restores the default protection."
+          ? "Private tabs in this window share this setting. Closing its last private tab restores protection."
           : "Applies to the \(browser.profile.name) profile. Protection is on by default.")
       }
 

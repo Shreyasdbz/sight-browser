@@ -34,37 +34,6 @@ enum PalettePageText {
     """
 }
 
-/// The normal shortcut exceptions are profile preferences. Private overrides live only in memory.
-@MainActor @Observable
-final class PaletteShortcuts {
-  private let defaults: UserDefaults
-  private var key = ""
-  private(set) var regular: Set<String> = []
-  private(set) var temporary: Set<String> = []
-
-  init(_ defaults: UserDefaults) {
-    self.defaults = defaults
-    load(profile: nil)
-  }
-
-  func load(profile: UUID?) {
-    key = "palette-exceptions-" + (profile?.uuidString ?? "default")
-    regular = Set(defaults.stringArray(forKey: key) ?? [])
-    clearPrivate()
-  }
-
-  func setDisabled(_ disabled: Bool, origin: String, isPrivate: Bool) {
-    if isPrivate {
-      if disabled { temporary.insert(origin) } else { temporary.remove(origin) }
-    } else {
-      if disabled { regular.insert(origin) } else { regular.remove(origin) }
-      defaults.set(regular.sorted(), forKey: key)
-    }
-  }
-
-  func clearPrivate() { temporary.removeAll() }
-}
-
 @MainActor @Observable
 final class CommandPalette {
   enum Action: String, CaseIterable {

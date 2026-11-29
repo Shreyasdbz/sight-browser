@@ -56,7 +56,7 @@
 		000000000000000000000091 /* FloatingVideoPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000092; };
 		000000000000000000000097 /* TabSplitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000098; };
 		000000000000000000000099 /* WorkspaceTabDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000009A; };
-		00000000000000000000009F /* TrackerPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A0; };
+		00000000000000000000009F /* ProfileSitePreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A0; };
 		0000000000000000000000A3 /* LocalMarkdownDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A4; };
 		0000000000000000000000B3 /* LocalWebArchiveDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000B4; };
 		0000000000000000000000AD /* PageExportSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AE; };
@@ -132,7 +132,7 @@
 		000000000000000000000092 /* FloatingVideoPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingVideoPanel.swift; sourceTree = "<group>"; };
 		000000000000000000000098 /* TabSplitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabSplitView.swift; sourceTree = "<group>"; };
 		00000000000000000000009A /* WorkspaceTabDrag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabDrag.swift; sourceTree = "<group>"; };
-		0000000000000000000000A0 /* TrackerPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerPreferences.swift; sourceTree = "<group>"; };
+		0000000000000000000000A0 /* ProfileSitePreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileSitePreferences.swift; sourceTree = "<group>"; };
 		0000000000000000000000A4 /* LocalMarkdownDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalMarkdownDocument.swift; sourceTree = "<group>"; };
 		0000000000000000000000B4 /* LocalWebArchiveDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalWebArchiveDocument.swift; sourceTree = "<group>"; };
 		0000000000000000000000AE /* PageExportSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageExportSource.swift; sourceTree = "<group>"; };

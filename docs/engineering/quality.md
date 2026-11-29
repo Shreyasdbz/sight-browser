@@ -462,3 +462,9 @@ On Apple silicon macOS 27.2.1, Cmd+Shift+D in the second 1280 × 840 qualificati
 The Mac integration test creates, renames and reorders a profile from a secondary window while the primary browses a different profile. It checks the primary window’s live profile list, the saved name and ordering in a temporary workspace folder, and the appearance restored from device preferences. When both windows select the named profile, a rename in one updates the other’s profile label and preserves its selected tab. [Multiwindow gate](https://github.com/Shreyasdbz/sight-browser/issues/169)
 
 The first run also exposed a fresh profile that recreated its initial blank tab after a round trip through the switcher. A regression switches between two untouched profiles and checks both original tab identities.
+
+## Site preferences across windows
+
+On physical Apple silicon macOS 27.2.1, the primary and secondary 1280 × 840 qualification windows visited separate loopback origins. Opening Settings with Cmd+, from the secondary window showed its origin. After enabling its Cmd+K exception, the page handled the key and changed its URL fragment. The primary window still opened Sight’s palette at the other origin. Navigating it to the excepted origin let that page handle the key too. After quit and relaunch, removing the exception from the primary window restored the palette shortcut in the secondary window.
+
+The app-hosted WebKit test changes a tracker exception and the profile-wide switch from either window, then checks request counts for a dynamic image in the sibling’s live page. It exercises grant, revoke, rapid edits, switching profiles and two simultaneously open private sessions. The private tracker and shortcut overrides expire independently and the private origin stays out of the preferences file. [Multiwindow gate](https://github.com/Shreyasdbz/sight-browser/issues/169)

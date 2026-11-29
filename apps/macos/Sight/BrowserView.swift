@@ -43,6 +43,7 @@ enum MarkdownFileApproval {
 /// Native browser chrome and live WebKit mounts for the visible tabs.
 struct BrowserView: View {
   @Bindable var browser: BrowserController
+  @Environment(\.controlActiveState) private var windowActivity
   @State private var showAddressOverlay = false
   @State private var overlayFocusRequest = 0
   @State private var transferredAddressSelection: NSRange?
@@ -243,6 +244,9 @@ struct BrowserView: View {
   private var focusedWindow: some View {
     layoutContent
       .defaultAppStorage(browser.profileDefaults)
+      .onChange(of: windowActivity, initial: true) {
+        if windowActivity == .key { browser.deviceStorage.lastKeyBrowser = browser }
+      }
       .disabled(!browser.ready)
       .onChange(of: browser.ready) {
         if browser.ready && browser.selectedDisplayedView == nil && selectedDocumentIdentity == nil {
