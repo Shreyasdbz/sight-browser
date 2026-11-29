@@ -3,7 +3,6 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The desktop entry point owns one restorable browser window.
 #if DEBUG && SIGHT_CHROMIUM_STUDY
 import SightCEF
 #endif
@@ -24,6 +23,7 @@ private enum SightMain {
 @MainActor
 struct SightApp: App {
   @NSApplicationDelegateAdaptor(SightDelegate.self) private var delegate
+  @Environment(\.openWindow) private var openWindow
   @State private var settingsPage = SettingsPage.general
 
   private var windowTitle: LocalizedStringKey {
@@ -35,19 +35,35 @@ struct SightApp: App {
   }
 
   var body: some Scene {
-    Window(windowTitle, id: "sight-browser") {
-      BrowserView(browser: delegate.browser)
-        .frame(minWidth: 640, minHeight: 420)
-        .focusedSceneValue(delegate.browser)
-        .task {
-          await delegate.browser.start()
-          delegate.startWorkspace()
-        }
-        .onDisappear { delegate.browser.endFloatingVideo() }
-        .onOpenURL { delegate.browser.openDocumentOrLink($0) }
+    WindowGroup(windowTitle, id: "sight-browser", for: UUID.self) { $id in
+      if let browser = delegate.windows.controller(for: id) {
+        BrowserView(browser: browser)
+          .frame(minWidth: 640, minHeight: 420)
+          .focusedSceneValue(browser)
+          .background(WindowClosure { delegate.closed(id) })
+          .task {
+            await delegate.windows.start(id)
+            for restored in delegate.restoreSiblings(of: id) {
+              openWindow(id: "sight-browser", value: restored)
+            }
+          }
+          .onOpenURL { browser.openDocumentOrLink($0) }
+      }
+    } defaultValue: {
+      delegate.windows.first
     }
     .defaultSize(BrowserWindowSize.standard)
-    .commands { BrowserCommands(primaryBrowser: delegate.browser, settingsPage: $settingsPage) }
+    .restorationBehavior(.disabled)
+    .commands {
+      BrowserCommands(primaryBrowser: delegate.browser, settingsPage: $settingsPage) { focused in
+        let source = focused ?? delegate.windows.device.lastKeyBrowser ?? delegate.browser
+        Task {
+          if let id = await delegate.windows.open(from: source), !delegate.windows.quitting {
+            openWindow(id: "sight-browser", value: id)
+          }
+        }
+      }
+    }
 
     Settings {
       let browser = delegate.browser.deviceStorage.lastKeyBrowser ?? delegate.browser
@@ -77,6 +93,27 @@ struct SightApp: App {
       }
       .frame(width: 440, height: 340)
     }
+  }
+}
+
+/// Observe the containing native window's close, including its traffic light and Window menu.
+private struct WindowClosure: NSViewRepresentable {
+  let onClose: () -> Void
+
+  func makeNSView(context: Context) -> Observer { Observer() }
+  func updateNSView(_ view: Observer, context: Context) { view.onClose = onClose }
+
+  final class Observer: NSView {
+    var onClose: (() -> Void)?
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+      if let window {
+        NotificationCenter.default.addObserver(self, selector: #selector(closing),
+          name: NSWindow.willCloseNotification, object: window)
+      }
+    }
+    @objc private func closing() { onClose?() }
   }
 }
 
@@ -207,11 +244,31 @@ private struct TrackerProtectionSettings: View {
 
 @MainActor
 final class SightDelegate: NSObject, NSApplicationDelegate {
-  #if DEBUG && SIGHT_CHROMIUM_STUDY
-  let browser = BrowserController(enableExtensions: false)
-  #else
-  let browser = BrowserController(enableExtensions: true)
-  #endif
+  let windows = BrowserWindows(
+    device: DeviceProfileStorage(directory: BrowserController.defaultSessionDirectory()),
+    enableExtensions: extensionsEnabled)
+  private var restored = false
+  var browser: BrowserController { windows.controller(for: windows.first)! }
+
+  private static var extensionsEnabled: Bool {
+    #if DEBUG && SIGHT_CHROMIUM_STUDY
+    false
+    #else
+    true
+    #endif
+  }
+
+  func restoreSiblings(of id: UUID) -> [UUID] {
+    guard !restored, id == windows.first else { return [] }
+    restored = true
+    startWorkspace()
+    return windows.records.map(\.id).filter { $0 != id }
+  }
+
+  func closed(_ id: UUID) {
+    windows.close(id)
+    if !windows.quitting { workspace.follow(browser) }
+  }
 
   lazy var workspace: WorkspaceSync = {
     let location: WorkspaceLocation
@@ -241,14 +298,12 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    browser.endFloatingVideo()
+    windows.beginQuit()
     Task {
       workspace.stop()
       await workspace.flushLocalReceipt()
-      await browser.flush()
+      await windows.prepareToQuit()
       #if DEBUG && SIGHT_CHROMIUM_STUDY
-      browser.closePages()
-      await browser.downloads.stopForShutdown()
       SightCEFShutdown { sender.reply(toApplicationShouldTerminate: true) }
       #else
       sender.reply(toApplicationShouldTerminate: true)
@@ -268,6 +323,7 @@ private struct BrowserCommands: Commands {
   let primaryBrowser: BrowserController
   @FocusedValue(BrowserController.self) private var focusedBrowser
   @Binding var settingsPage: SettingsPage
+  let newWindow: (BrowserController?) -> Void
   @Environment(\.openSettings) private var openSettings
   @FocusedValue(\.revealSightRail) private var revealRail
   @FocusedValue(\.numberedSightTabs) private var numberedTabs
@@ -407,6 +463,8 @@ private struct BrowserCommands: Commands {
     }
     #endif
     CommandGroup(replacing: .newItem) {
+      Button("New Window") { newWindow(focusedBrowser) }
+        .keyboardShortcut("n", modifiers: .command)
       windowItems { browser in
         Button("New Tab", action: browser.openTab)
           .keyboardShortcut("t", modifiers: .command)

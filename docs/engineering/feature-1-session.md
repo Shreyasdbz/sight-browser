@@ -1,6 +1,12 @@
 # Feature 1: local test and profiling guide
 
-Sight targets macOS 15.4+ on Apple silicon and restores one local window. Session files contain the last committed public tab URLs, titles, order, selection and recent closes; they never contain private tabs. A force-quit restores the last completed atomic write, not an in-flight navigation. A corrupt original is preserved; if a previous snapshot can be recovered, the app clearly labels the session read-only. The app does not resume form data or network connections.
+Sight targets macOS 15.4+ on Apple silicon and restores regular windows on the Mac that opened them. Session files contain the last committed public tab URLs, titles, order, selection and recent closes; they never contain private tabs. A force-quit restores the last completed atomic write, not an in-flight navigation. A corrupt original is preserved; if a previous snapshot can be recovered, the app clearly labels the session read-only. The app does not resume form data or network connections.
+
+## Opening and restoring windows
+
+Choose **File → New Window** (Cmd+N) to open a regular window in the foreground window’s profile and Space. The new window starts with one blank ordinary tab and the Space’s saved pins. Cmd+Shift+N opens a private tab. Cmd+W closes the selected tab and Cmd+Shift+W closes its window. Quit restores the open regular windows. Closing the final window also preserves its regular session for the next launch.
+
+Sight stores open window IDs and their last successfully opened regular profiles in `open-windows.json` alongside the device-local session data. The original window keeps its existing session files. Additional windows keep separate snapshots under each profile’s `Windows` directory. A close is recorded before removing the closed window’s additional snapshots across profiles. Interrupted cleanup retries on launch. If Sight cannot read the window list, it reports the problem and preserves the file. [Native and recovery checks](quality.md#opening-and-restoring-browser-windows)
 
 ## Opening links in tabs
 

@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MPL-2.0
+import Foundation
+import SightCore
+
+/// The device's open regular windows. Session contents and provider data have their own stores.
+@MainActor
+final class BrowserWindows {
+  struct Record: Codable, Identifiable, Equatable {
+    let id: UUID
+    var profile: UUID?
+    var sessionID: UUID? { id == BrowserWindows.original ? nil : id }
+  }
+
+  private struct Roster: Codable {
+    var version = 1
+    let windows: [Record]
+    let pendingRemoval: Set<UUID>?
+  }
+
+  nonisolated static let original = UUID(uuidString: "E41FBCA8-E7A7-4D4A-AAB7-C82C272DA3ED")!
+  let device: DeviceProfileStorage
+  private let enableExtensions: Bool
+  private let file: URL
+  private(set) var records: [Record]
+  private var pendingRemoval: Set<UUID> = []
+  private var canWrite = true
+  private(set) var warning: String?
+  // A native close still releases its pages if the roster volume becomes unwritable.
+  private var closedThisRun: Set<UUID> = []
+  private var controllers: [UUID: BrowserController] = [:]
+  private var starts: [UUID: Task<Void, Never>] = [:]
+  private var opens: [UUID: Task<UUID?, Never>] = [:]
+  private var cleanup: [UUID: Task<Void, Never>] = [:]
+  private(set) var quitting = false
+  private(set) var lastWindowClosed = false
+
+  init(device: DeviceProfileStorage, enableExtensions: Bool) {
+    self.device = device
+    self.enableExtensions = enableExtensions
+    file = device.directory.appendingPathComponent("open-windows.json")
+    let original = [Record(id: Self.original, profile: nil)]
+    do {
+      let roster = try JSONDecoder().decode(Roster.self, from: Data(contentsOf: file))
+      let ids = Set(roster.windows.map(\.id))
+      let removal = roster.pendingRemoval ?? []
+      guard !removal.contains(Self.original), removal.isDisjoint(with: ids), roster.version == 1, !roster.windows.isEmpty,
+        ids.count == roster.windows.count
+      else { throw SessionStoreError.corruptSnapshot }
+      pendingRemoval = removal
+      records = roster.windows
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      records = original
+    } catch {
+      records = original
+      canWrite = false
+      warning = "Sight could not restore the window list. The saved list is preserved."
+    }
+  }
+
+  var first: UUID { records.first { !closedThisRun.contains($0.id) }!.id }
+
+  func controller(for id: UUID) -> BrowserController? {
+    guard !closedThisRun.contains(id), let record = records.first(where: { $0.id == id }) else { return nil }
+    if let browser = controllers[id] { return browser }
+    let profile = device.profiles.first { $0.id == record.profile }
+      ?? BrowserController.Profile(id: record.profile, name: "Recovered Profile")
+    let browser = BrowserController(deviceStorage: device, windowID: record.sessionID, profile: profile,
+                                    enableExtensions: enableExtensions)
+    controllers[id] = browser
+    browser.didRestoreProfile = { [weak self, weak browser] in
+      guard let self, let browser, let index = records.firstIndex(where: { $0.id == id }),
+        records[index].profile != browser.profile.id else { return }
+      var updated = records
+      updated[index].profile = browser.profile.id
+      do { try commit(updated) } catch { browser.reportWindowWarning("Sight could not save this window’s active profile.") }
+    }
+    return browser
+  }
+
+  func start(_ id: UUID) async {
+    guard !quitting else { return }
+    await cleanup[id]?.value
+    if id == first { lastWindowClosed = false }
+    if let start = starts[id] { await start.value; return }
+    guard let browser = controller(for: id), !browser.ready else { return }
+    let start = Task {
+      await browser.start()
+      if id == first {
+        for retired in pendingRemoval where cleanup[retired] == nil { await removeSavedWindow(retired) }
+      }
+      if let warning { browser.reportWindowWarning(warning) }
+    }
+    starts[id] = start
+    await start.value
+    starts[id] = nil
+  }
+
+  func open(from source: BrowserController) async -> UUID? {
+    guard !quitting else { return nil }
+    if lastWindowClosed { return first }
+    guard canWrite, source.ready, device.windows.contains(source) else { return nil }
+    let id = UUID()
+    let profile = source.profile.id
+    let session = source.session
+    let store = device.stores(for: profile).session
+    let open = Task<UUID?, Never> {
+      do {
+        _ = try await store.createWindow(from: session, id: id)
+        do { try commit(records + [Record(id: id, profile: profile)]) } catch {
+          try await store.closeWindow(id)
+          throw error
+        }
+        return id
+      } catch {
+        source.reportWindowWarning("Sight could not save the new window.")
+        return nil
+      }
+    }
+    opens[id] = open
+    let result = await open.value
+    opens[id] = nil
+    return result
+  }
+
+  /// Preserve the last window on ordinary close for the next launch. Quit preserves every window.
+  func close(_ id: UUID) {
+    guard !quitting, let browser = controllers.removeValue(forKey: id) else { return }
+    browser.didRestoreProfile = nil
+    device.windows.remove(browser)
+    if device.lastKeyBrowser === browser { device.lastKeyBrowser = nil }
+    let hasSibling = records.contains { $0.id != id && !closedThisRun.contains($0.id) }
+    var deleteFiles = false
+    if hasSibling {
+      closedThisRun.insert(id)
+      do {
+        let removed = closedThisRun.subtracting([Self.original])
+        try commit(records.filter { !closedThisRun.contains($0.id) }, removing: pendingRemoval.union(removed))
+        closedThisRun.remove(id)
+        deleteFiles = true
+      } catch {
+        let message = "Sight could not save the closed window. It may reopen at the next launch."
+        warning = message
+        controllers.values.first?.reportWindowWarning(message)
+      }
+    } else {
+      lastWindowClosed = true
+    }
+    let start = starts[id]
+    cleanup[id] = Task {
+      await start?.value
+      await browser.finishClosingWindow()
+      if deleteFiles, let window = browser.windowID { await removeSavedWindow(window) }
+      cleanup[id] = nil
+    }
+  }
+
+  func beginQuit() { quitting = true }
+
+  func prepareToQuit() async {
+    beginQuit()
+    for open in Array(opens.values) { _ = await open.value }
+    for start in Array(starts.values) { await start.value }
+    for task in Array(cleanup.values) { await task.value }
+    for browser in Array(controllers.values) { await browser.finishClosingWindow() }
+  }
+
+  private func removeSavedWindow(_ id: UUID) async {
+    do {
+      for profile in device.profiles { try await device.stores(for: profile.id).session.closeWindow(id) }
+      try commit(records, removing: pendingRemoval.subtracting([id]))
+    } catch {
+      let message = "Sight will retry removing the closed window’s saved data at the next launch."
+      warning = message
+      controllers.values.first?.reportWindowWarning(message)
+    }
+  }
+
+  private func commit(_ updated: [Record], removing: Set<UUID>? = nil) throws {
+    guard canWrite else { throw SessionStoreError.corruptSnapshot }
+    let remaining = removing ?? pendingRemoval
+    let data = try JSONEncoder().encode(Roster(windows: updated, pendingRemoval: remaining.isEmpty ? nil : remaining))
+    try FileManager.default.createDirectory(at: device.directory, withIntermediateDirectories: true)
+    try data.write(to: file, options: .atomic)
+    records = updated
+    pendingRemoval = remaining
+  }
+}

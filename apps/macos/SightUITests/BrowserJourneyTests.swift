@@ -8,6 +8,48 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  func testNewWindowRestoresBothPagesAndRetiresOnlyTheClosedWindow() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+    func expectWindows(_ count: Int) {
+      let changed = XCTNSPredicateExpectation(
+        predicate: NSPredicate { _, _ in app.windows.count == count }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed)
+    }
+    func page(_ url: String) -> XCUIElement {
+      app.textFields.matching(identifier: "address").matching(NSPredicate(format: "value == %@", url)).firstMatch
+    }
+    visit(first, in: app)
+    XCTAssertTrue(page(first).waitForExistence(timeout: 8))
+    app.menuBars.menuBarItems["File"].click()
+    app.menuItems["New Window"].click()
+    expectWindows(2)
+    app.typeKey("l", modifierFlags: .command)
+    app.typeText(second)
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(page(second).waitForExistence(timeout: 8))
+    XCTAssertTrue(page(first).exists)
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    app.launch()
+    expectWindows(2)
+    XCTAssertTrue(page(first).waitForExistence(timeout: 8))
+    XCTAssertTrue(page(second).waitForExistence(timeout: 8))
+    page(first).click()
+    app.typeKey("w", modifierFlags: [.command, .shift])
+    expectWindows(1)
+    XCTAssertTrue(page(second).exists)
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    app.launch()
+    XCTAssertTrue(page(second).waitForExistence(timeout: 8))
+    expectWindows(1)
+  }
+
   func testModifiedLinksPreserveSourceSelectionAndPrivateMode() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

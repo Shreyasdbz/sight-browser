@@ -6,7 +6,7 @@ import SightCore
 /// recovers missed events, unavailable mounts and changes made before the window became active.
 @MainActor @Observable
 final class WorkspaceSync {
-  private let browser: BrowserController
+  private var browser: BrowserController
   private let locations: WorkspaceLocation
   private(set) var status = "Checking workspace folder…"
   private(set) var path: String?
@@ -31,6 +31,18 @@ final class WorkspaceSync {
   init(browser: BrowserController, locations: WorkspaceLocation) {
     self.browser = browser
     self.locations = locations
+  }
+
+  /// Keep one provider exchange when the window that started it closes.
+  func follow(_ next: BrowserController) {
+    guard next !== browser else { return }
+    browser.workspaceDidChange = nil
+    browser = next
+    lastProfile = nil
+    guard started else { return }
+    running?.cancel()
+    browser.workspaceDidChange = { [weak self] allProfiles in self?.request(force: allProfiles) }
+    request(force: true)
   }
 
   func start() {

@@ -487,9 +487,11 @@ final class ExtensionManager: NSObject, WKWebExtensionWindow {
   }
 
   func remove(_ id: String) async {
-    guard running, !busy, browser?.ready == true, browser?.isPrivateSelection == false,
+    guard running, !busy, let browser, browser.ready, !browser.isPrivateSelection,
       let index = items.firstIndex(where: { $0.id == id })
     else { return }
+    let store = browser.deviceStorage.stores(for: browser.profile.id).session
+    let sessions = browser.profileSessions
     invalidateUpdate(for: id)
     host.busy = true
     error = nil
@@ -516,11 +518,15 @@ final class ExtensionManager: NSObject, WKWebExtensionWindow {
           await controller.removeData(ofTypes: types, from: [record])
         }
       }
-      guard running else { return }
       if !item.developer { try files.removeItem(at: installedFolder(item)) }
-      host.items.remove(at: index)
+      host.items.removeAll { $0.id == id }
       host.developerExtensions[id] = nil
-      for window in host.windows { window.browser?.discardUninstalledExtensionPages(host: extensionPageHost(for: id)) }
+      let pageHost = extensionPageHost(for: id)
+      for window in host.windows { window.browser?.discardUninstalledExtensionPages(host: pageHost) }
+      await sessions.pendingWrite?.value
+      do { try await store.discardUninstalledExtensionPages(host: pageHost) } catch {
+        self.error = "The extension was removed. Sight could not clear its pages from every saved window."
+      }
     } catch {
       self.error = "Sight could not finish removing this extension."
     }

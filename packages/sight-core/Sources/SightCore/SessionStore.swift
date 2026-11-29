@@ -213,6 +213,28 @@ public actor SessionStore {
     }
   }
 
+  /// Scrubs an explicitly uninstalled extension from saved windows, including windows currently
+  /// browsing another profile. Edits each valid snapshot in place to preserve its recovery history.
+  /// Unreadable snapshots stay intact. Other windows are cleaned before the error is reported.
+  public func discardUninstalledExtensionPages(host: String) throws {
+    var firstError: Error?
+    for window in [nil] + (try additionalWindows()).map(Optional.some) {
+      let (primary, backup) = try files(for: window)
+      for file in [primary, backup] {
+        do {
+          guard let data = try read(file) else { continue }
+          var saved = try WorkspaceArchive.decodeSnapshot(data)
+          if saved.discardUninstalledExtensionPages(host: host) {
+            try write(WorkspaceArchive.encodeSnapshot(saved), file)
+          }
+        } catch {
+          if firstError == nil { firstError = error }
+        }
+      }
+    }
+    if let firstError { throw firstError }
+  }
+
   /// Reads the authoritative Space definitions even if the original window is closed.
   /// Returns nil for a fresh profile and throws when its original needs recovery.
   public func primarySpaces() throws -> SpaceCatalog? {

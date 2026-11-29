@@ -16,11 +16,22 @@
 #include <deque>
 #include <memory>
 
+namespace {
+bool pumping;
+bool quitAfterPump;
+}
+
 @interface SightCEFApplication : NSApplication<CefAppProtocol>
 @property(nonatomic, assign, getter=isHandlingSendEvent) BOOL handlingSendEvent;
 @end
 @implementation SightCEFApplication
 @synthesize handlingSendEvent = _handlingSendEvent;
+- (void)terminate:(id)sender {
+  // A Quit key event may arrive inside CefDoMessageLoopWork. AppKit waits in a nested
+  // run loop for our termination reply, which needs that CEF call to return first.
+  if (pumping) { quitAfterPump = true; return; }
+  [super terminate:sender];
+}
 - (void)sendEvent:(NSEvent *)event {
   CefScopedSendingEvent scope;
   [super sendEvent:event];
@@ -33,7 +44,6 @@ ChromiumStorage storage;
 NSInteger fixturePort;
 NSUInteger browserCount;
 bool partitionFixture;
-bool pumping;
 bool initialized;
 bool globalDownloadDirectoryReady;
 NSTimer *pumpTimer;
@@ -72,6 +82,10 @@ void schedulePump(int64_t delay) {
       pumping = false;
     }
     schedulePump(33);
+    if (quitAfterPump && !pumping) {
+      quitAfterPump = false;
+      [NSApp terminate:nil];
+    }
   }];
   [NSRunLoop.mainRunLoop addTimer:pumpTimer forMode:NSRunLoopCommonModes];
 }

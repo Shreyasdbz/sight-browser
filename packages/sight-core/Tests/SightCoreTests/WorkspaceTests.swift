@@ -500,6 +500,49 @@ func uninstallDiscardsOnlyMatchingExtensionFromPrimaryAndRecovery(backupOnly: Bo
   #expect(reopened.tab(closed)?.title == nil)
 }
 
+@Test func uninstallScrubsInactiveWindowAndRecoveryWhilePreservingDamagedRecords() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = SessionStore(directory: directory)
+  let options = try #require(URL(string: "webkit-extension://removed.profile/options.html"))
+  let site = try #require(URL(string: "https://example.test/"))
+  var session = BrowserSession()
+  let tab = session.open(url: options)
+  try await store.save(session)
+  let inactive = try await store.createWindow(from: session)
+  try await store.save(session, window: inactive)
+  session.open(url: site)
+  try await store.save(session, window: inactive)
+  let bad = directory.appendingPathComponent("session.previous.json")
+  let original = Data("damaged".utf8)
+  try original.write(to: bad)
+  await #expect(throws: SessionStoreError.corruptSnapshot) {
+    try await store.discardUninstalledExtensionPages(host: "removed.profile")
+  }
+  #expect(try Data(contentsOf: bad) == original)
+  guard
+    case .restored(let saved) = try await store.load(window: inactive, allowExtensionPages: true)
+  else {
+    Issue.record("Missing inactive window")
+    return
+  }
+  #expect(saved.tab(tab)?.url == nil)
+  #expect(saved.tabs.last?.url == site)
+  let primary = directory.appendingPathComponent("Windows/").appendingPathComponent(
+    inactive.uuidString
+  )
+  .appendingPathComponent("session.json")
+  try FileManager.default.removeItem(at: primary)
+  guard
+    case .recovered(let backup) = try await store.load(window: inactive, allowExtensionPages: true)
+  else {
+    Issue.record("Missing recovery snapshot")
+    return
+  }
+  #expect(backup.tab(tab)?.url == nil)
+  #expect(backup.tabs.count == 1)
+}
+
 @Test(arguments: [
   "webkit-extension:/options.html",
   "webkit-extension://credentials@current.profile/options.html",
