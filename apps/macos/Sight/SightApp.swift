@@ -39,7 +39,10 @@ struct SightApp: App {
       BrowserView(browser: delegate.browser)
         .frame(minWidth: 640, minHeight: 420)
         .focusedSceneValue(\.sightBrowserWindow, true)
-        .task { await delegate.browser.start() }
+        .task {
+          await delegate.browser.start()
+          delegate.startWorkspace()
+        }
         .onDisappear { delegate.browser.endFloatingVideo() }
         .onOpenURL { delegate.browser.openDocumentOrLink($0) }
     }
@@ -51,15 +54,16 @@ struct SightApp: App {
         Picker("Settings section", selection: $settingsPage) {
           Text("General").tag(SettingsPage.general)
           Text("Privacy").tag(SettingsPage.privacy)
+          Text("Workspace").tag(SettingsPage.workspace)
         }
         .pickerStyle(.segmented).labelsHidden().fixedSize()
         .focusable(interactions: .edit)
         .onKeyPress(.leftArrow) {
-          settingsPage = .general
+          settingsPage = settingsPage.previous
           return .handled
         }
         .onKeyPress(.rightArrow) {
-          settingsPage = .privacy
+          settingsPage = settingsPage.next
           return .handled
         }
         .padding(.vertical, 12)
@@ -67,6 +71,7 @@ struct SightApp: App {
         switch settingsPage {
         case .general: BrowserAppearanceSettings(appearance: delegate.browser.appearance, browser: delegate.browser)
         case .privacy: TrackerProtectionSettings(browser: delegate.browser)
+        case .workspace: WorkspaceSettings(sync: delegate.workspace)
         }
       }
       .frame(width: 440, height: 340)
@@ -75,7 +80,51 @@ struct SightApp: App {
   }
 }
 
-private enum SettingsPage { case general, privacy }
+private enum SettingsPage: Int {
+  case general, privacy, workspace
+  var previous: Self { Self(rawValue: rawValue - 1) ?? self }
+  var next: Self { Self(rawValue: rawValue + 1) ?? self }
+}
+
+private struct WorkspaceSettings: View {
+  let sync: WorkspaceSync
+
+  var body: some View {
+    Form {
+      Section {
+        if let path = sync.path {
+          Text(verbatim: path).font(.callout).textSelection(.enabled)
+        }
+        Text(sync.status).foregroundStyle(.secondary).accessibilityIdentifier("workspace-status")
+        Button("Choose Workspace Folder…") {
+          let panel = NSOpenPanel()
+          panel.canChooseFiles = false
+          panel.canChooseDirectories = true
+          panel.canCreateDirectories = true
+          panel.allowsMultipleSelection = false
+          if let path = sync.path { panel.directoryURL = URL(fileURLWithPath: path, isDirectory: true) }
+          panel.prompt = "Use Folder"
+          panel.message = "Merge this Mac’s saved profile with the workspace in this folder."
+          panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            Task { await sync.select(url) }
+          }
+        }
+        .accessibilityIdentifier("choose-workspace-folder")
+        if sync.custom || sync.requiresSelection {
+          Button("Use iCloud Drive") { Task { await sync.select(nil) } }
+        }
+        if let error = sync.selectionError { Text(error).foregroundStyle(.secondary) }
+      } header: {
+        Text("Workspace folder")
+      } footer: {
+        Text("Spaces, pins, bookmarks and Reading List sync for the active profile. Open tabs stay on this Mac.")
+      }
+    }
+    .formStyle(.grouped)
+    .disabled(sync.changing)
+  }
+}
 
 private struct TrackerProtectionSettings: View {
   let browser: BrowserController
@@ -164,11 +213,37 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
   let browser = BrowserController(enableExtensions: true)
   #endif
 
+  lazy var workspace: WorkspaceSync = {
+    let location: WorkspaceLocation
+    #if DEBUG
+    if ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] != nil {
+      location = WorkspaceLocation(local: browser.sessionDirectory, cloud: { nil })
+    } else {
+      location = WorkspaceLocation(local: browser.sessionDirectory)
+    }
+    #else
+    location = WorkspaceLocation(local: browser.sessionDirectory)
+    #endif
+    return WorkspaceSync(browser: browser, locations: location)
+  }()
+
+  func startWorkspace() {
+    #if DEBUG
+    if NSClassFromString("XCTestCase") != nil || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+      return
+    }
+    #endif
+    workspace.start()
+  }
+
+  func applicationDidBecomeActive(_ notification: Notification) { workspace.request(force: true) }
+
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     browser.endFloatingVideo()
     Task {
+      workspace.stop()
       await browser.flush()
       #if DEBUG && SIGHT_CHROMIUM_STUDY
       browser.closePages()

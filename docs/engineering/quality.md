@@ -275,6 +275,14 @@ The physical-Mac folder test recreates the controller and folder worker after of
 
 The receipt is serialized with native session and library writes. It advances only after reading both stores back and verifying their portable profile matches the offer. The checkpoint remains outside the shared root. These tests qualify the Mac sync operation when invoked on a chosen temporary folder. Location discovery, root switching and automatic scheduling are separate gates.
 
+### Workspace Settings and automatic delivery
+
+On a physical Apple silicon Mac, two controllers with distinct temporary session stores shared a chosen folder. The receiving controller observed a Space rename without an explicit exchange call. Quitting during the save debounce and relaunching delivered the last rename. Both controllers retained their own open tabs. Switching one controller to a new folder published its next edit there. Selecting an existing folder, editing a Space, and recreating the folder resolver before its first exchange retained the new edit. A simulated Drive identity exercised offline operation, account replacement, directory replacement, selecting the same folder again and rejecting a folder containing local browser data.
+
+The running app’s Workspace settings opened the native directory picker. A disposable app accepted a verified temporary directory and produced its writer file there. The picker check restricted writes to personal folders after an initial run selected Documents by mistake. The single synthetic writer file from that run was identified and removed.
+
+This qualifies local folder delivery for the active profile. Signed iCloud Drive discovery and propagation on two physical Macs, remote profile discovery, inactive profiles and portable preferences remain open. [Workspace folder issue](https://github.com/Shreyasdbz/sight-browser/issues/107)
+
 ## Full-vertical rail
 
 On physical Apple silicon macOS 27.2.1 the rail showed four distinct, locally served site icons after visiting their pin homes, five ordinary tabs, a nested group and a Space switcher anchored below the list. A fresh launch opened at 1280 × 840 points. With a 222-point rail, the page measured 1044 × 777 CSS pixels at device-pixel ratio 2. Light and dark captures also covered a 640-point window with a 190-point rail. [Standard-size Mac capture](full-vertical-macos.jpg) Accessibility exposed pin names and the full text of truncated tab labels. Cmd+L accepted a draft, Escape kept the current page and Cmd+B hid the rail while retaining the origin. Private mode kept its indicator. Mixed and horizontal layouts retained their address fields and navigation.

@@ -36,7 +36,8 @@ final class BrowserController {
 
   private static let signposter = OSSignposter(
     subsystem: "com.sightbrowser.Sight", category: "Session")
-  private let sessionDirectory: URL
+  let sessionDirectory: URL
+  var workspaceDidChange: (() -> Void)?
   let appearance: BrowserAppearance
   private let trackerProtection: TrackerProtection
   private let trackerPreferences: TrackerPreferences
@@ -325,13 +326,13 @@ final class BrowserController {
     await selectProfile(entry.id)
   }
 
-  private var currentSharedProfile: SharedProfile {
+  var currentSharedProfile: SharedProfile {
     SharedProfile(id: profile.id, name: profile.name, session: session, library: library)
   }
 
   /// Exchanges the active regular profile and acknowledges only records verified in both
   /// device-local stores. A concurrent edit or profile switch leaves the offer pending for retry.
-  func synchronizeProfile(with folder: SharedProfileFolder) async throws -> Bool {
+  func synchronizeProfile(with folder: SharedProfileFolder, online: Bool = true) async throws -> Bool {
     guard ready, allowsWrites, allowsLibraryWrites, !savingBookmarkImport, !synchronizingProfile
     else { return false }
     synchronizingProfile = true
@@ -340,7 +341,7 @@ final class BrowserController {
     let offered: SharedProfile
     var providerError: Error?
     do {
-      offered = try await folder.prepare(input)
+      offered = try await folder.prepare(input, online: online)
     } catch {
       guard let cached = try await folder.cachedProfile(for: input) else { throw error }
       offered = cached
@@ -494,6 +495,7 @@ final class BrowserController {
       await manager.restore()
     }
     finishWorkspaceTransition(revealRestoredSelection: true)
+    workspaceDidChange?()
   }
 
   private func finishWorkspaceTransition(revealRestoredSelection: Bool = false) {
@@ -1188,6 +1190,7 @@ final class BrowserController {
       do {
         try await store.save(updated)
         library.useSavedBookmarks(from: updated)
+        workspaceDidChange?()
         libraryWarning = nil
         return true
       } catch {
@@ -1531,6 +1534,7 @@ final class BrowserController {
   }
 
   private func save(uninstallingExtensionHost host: String? = nil) {
+    workspaceDidChange?()
     guard allowsWrites else { return }
     let snapshot = session
     let previous = pendingWrite
@@ -1552,6 +1556,7 @@ final class BrowserController {
   }
 
   private func saveLibrary() {
+    workspaceDidChange?()
     guard allowsLibraryWrites else { return }
     if savingBookmarkImport {
       deferredLibrarySave = true

@@ -7,30 +7,34 @@ import SightCore
 /// The device checkpoint survives interruptions between publishing, applying and saving a change.
 actor SharedProfileFolder {
   enum FolderError: Error, Equatable {
+    case unavailable
     case awaitingDownload
     case unreadableRecord
     case recordTooLarge
     case overlappingFolders
   }
 
+  private let verifyDirectory: @Sendable () throws -> Void
   private let root: URL
   private let stateDirectory: URL
   private static let maximumBytes = 64 * 1024 * 1024
 
   /// The location owner supplies a separate local state directory for each workspace selection.
-  init(root: URL, stateDirectory: URL) throws {
+  init(root: URL, stateDirectory: URL, verifyDirectory: @escaping @Sendable () throws -> Void = {}) throws {
     let shared = root.standardizedFileURL.resolvingSymlinksInPath().pathComponents
     let state = stateDirectory.standardizedFileURL.resolvingSymlinksInPath().pathComponents
     guard root.isFileURL, stateDirectory.isFileURL, !shared.starts(with: state),
       !state.starts(with: shared)
     else { throw FolderError.overlappingFolders }
+    self.verifyDirectory = verifyDirectory
     self.root = root
     self.stateDirectory = stateDirectory
   }
 
   /// Stages offline changes locally before contacting the provider. A failed exchange leaves
   /// both the user's normal session and the prior merge history available for a later retry.
-  func prepare(_ local: SharedProfile) throws -> SharedProfile {
+  func prepare(_ local: SharedProfile, online: Bool = true) throws -> SharedProfile {
+    try Task.checkCancellation()
     let writer = try DeviceProfileCheckpoint.writer(in: stateDirectory)
     let file = checkpointFile(local.id)
     var checkpoint = try DeviceProfileCheckpoint.load(file, profileID: local.id)
@@ -40,9 +44,16 @@ actor SharedProfileFolder {
       try pending.save(to: file)
       checkpoint = pending
     }
-    let merged = try exchange(local, staged: checkpoint?.journal, writer: writer)
+    guard online else { throw FolderError.unavailable }
+    var original: SharedProfile?
+    if checkpoint == nil, let saved = try DeviceProfileCheckpoint.joiningProfile(for: file) {
+      guard saved.id == local.id else { throw SessionStoreError.corruptSnapshot }
+      original = saved
+    }
+    let merged = try exchange(local, staged: checkpoint?.journal, writer: writer, joiningFrom: original)
     let next = DeviceProfileCheckpoint(journal: merged, observed: local)
     if next != checkpoint { try next.save(to: file) }
+    if checkpoint == nil { try? FileManager.default.removeItem(at: file.appendingPathExtension("joining")) }
     return try merged.resolved()
   }
 
@@ -57,8 +68,12 @@ actor SharedProfileFolder {
     return try checkpoint.journal.resolved()
   }
 
+  func lastAcknowledgedProfile(id: UUID?) throws -> SharedProfile? {
+    try DeviceProfileCheckpoint.load(checkpointFile(id), profileID: id)?.observed
+  }
+
   private func checkpointFile(_ id: UUID?) -> URL {
-    stateDirectory.appendingPathComponent((id?.uuidString ?? "default") + ".json")
+    DeviceProfileCheckpoint.file(in: stateDirectory, profileID: id)
   }
 
   /// Advance the observed baseline only after both of the normal local stores contain this view.
@@ -74,9 +89,10 @@ actor SharedProfileFolder {
     return true
   }
 
-  private func exchange(_ local: SharedProfile, staged baseline: ProfileJournal?, writer: UUID)
-    throws -> ProfileJournal
-  {
+  private func exchange(
+    _ local: SharedProfile, staged baseline: ProfileJournal?, writer: UUID, joiningFrom initial: SharedProfile?
+  ) throws -> ProfileJournal {
+    try verifyDirectory()
     let prefix = "sight-profile-" + (local.id?.uuidString ?? "default") + "-"
     let own = root.appendingPathComponent(prefix + writer.uuidString + ".json")
     let files = FileManager.default
@@ -112,8 +128,12 @@ actor SharedProfileFolder {
     if baseline != nil, let journal {
       merged = journal
     } else {
+      // Entries already present when joining follow legacy migration rules. An edit made
+      // after choosing the folder is a new operation, even before the first exchange ran.
+      let original = initial.flatMap { $0.id == local.id ? $0 : nil } ?? local
       merged = try ProfileJournal(
-        importing: local, writer: writer, peers: journal.map { [$0] } ?? [])
+        importing: original, writer: writer, peers: journal.map { [$0] } ?? [])
+      if original != local { try merged.record(local, since: original, writer: writer) }
     }
 
     var coordinationError: NSError?
@@ -122,6 +142,8 @@ actor SharedProfileFolder {
       writingItemAt: own, options: .forMerging, error: &coordinationError
     ) { item in
       publication = Result {
+        try Task.checkCancellation()
+        try verifyDirectory()
         var current: Data?
         do { current = try Self.read(item) } catch let error as POSIXError
           where error.code == .ENOENT
@@ -134,6 +156,7 @@ actor SharedProfileFolder {
           data = try merged.encode()
         }
         guard data.count <= Self.maximumBytes else { throw FolderError.recordTooLarge }
+        try Task.checkCancellation()
         if data != current { try data.write(to: item, options: .atomic) }
         return merged
       }
