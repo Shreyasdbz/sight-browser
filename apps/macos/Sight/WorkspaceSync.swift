@@ -34,7 +34,7 @@ final class WorkspaceSync {
     guard !started else { return }
     started = true
     joiningProfile = browser.currentSharedProfile
-    browser.workspaceDidChange = { [weak self] in self?.request() }
+    browser.workspaceDidChange = { [weak self] allProfiles in self?.request(force: allProfiles) }
     request(force: true)
     timer = Task { [weak self] in
       while !Task.isCancelled {
@@ -120,37 +120,71 @@ final class WorkspaceSync {
       }
       try Task.checkCancellation()
       display(target)
+      var activeError: Error?
+      var saved = false
+      let profileID = browser.profile.id
       do {
-        let profileID = browser.profile.id
-        let accepted = try await browser.synchronizeProfile(
+        saved = try await browser.synchronizeProfile(
           with: target.folder, online: target.unavailable == nil)
-        try Task.checkCancellation()
-        if accepted {
+        if saved {
           joiningProfile = nil
-          // The user may edit again while the receipt is being written. Capture the acknowledged
-          // catalog from the checkpoint rather than swallowing that newer edit.
+          // A newer edit can arrive between the local write and its receipt.
           lastProfile = try await target.folder.lastAcknowledgedProfile(id: profileID)
-          status = "Saved to the workspace folder."
-        } else {
-          status = "Waiting for the local profile to finish saving."
         }
-      } catch {
-        if let unavailable = target.unavailable {
-          switch unavailable {
-          case .differentDirectory, .differentAccount:
-            status = "Workspace changed. Choose the folder to resume syncing."
-          default: status = "Folder offline. Changes are saved on this Mac."
-          }
-        } else {
-          throw error
+      } catch { activeError = error }
+      try Task.checkCancellation()
+      if let reason = target.unavailable {
+        switch reason {
+        case .differentDirectory, .differentAccount:
+          status = "Workspace changed. Choose the folder to resume syncing."
+        default: status = "Folder offline. Changes are saved on this Mac."
+        }
+        return
+      }
+      if force {
+        do {
+          let othersSaved = try await exchangeOtherProfiles(in: target.folder)
+          saved = saved && othersSaved
+        } catch SharedProfileFolder.FolderError.awaitingDownload {
+          throw SharedProfileFolder.FolderError.awaitingDownload
+        } catch {
+          try Task.checkCancellation()
+          if let activeError { throw activeError }
+          status = "Some profiles couldn’t sync. Sight will retry."
+          return
         }
       }
+      if let activeError { throw activeError }
+      status =
+        saved ? "Saved to the workspace folder." : "Waiting for the local profile to finish saving."
     } catch is CancellationError {
     } catch SharedProfileFolder.FolderError.awaitingDownload {
       status = "Waiting for the provider to download workspace files."
     } catch {
       status = "Sync unavailable. Changes are saved on this Mac."
     }
+  }
+
+  private func exchangeOtherProfiles(in folder: SharedProfileFolder) async throws -> Bool {
+    let listing = try await folder.list()
+    let localIDs = browser.profiles.map(\.id)
+    let known = Set(localIDs)
+    let ids = localIDs + listing.namedIDs.filter { !known.contains($0) }.map(Optional.some)
+    var firstError: Error?
+    var saved = true
+    for id in ids where id != browser.profile.id {
+      try Task.checkCancellation()
+      do {
+        let received = try await browser.synchronizeInactiveProfile(
+          id, with: folder, listing: listing)
+        saved = saved && received
+      } catch {
+        // Report the error after healthy siblings have had a chance to sync.
+        if firstError == nil { firstError = error }
+      }
+    }
+    if let firstError { throw firstError }
+    return saved
   }
 
   private func display(_ target: WorkspaceLocation.Destination) {

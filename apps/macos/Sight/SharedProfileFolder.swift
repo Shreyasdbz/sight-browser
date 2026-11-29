@@ -20,7 +20,9 @@ actor SharedProfileFolder {
   private static let maximumBytes = 64 * 1024 * 1024
 
   /// The location owner supplies a separate local state directory for each workspace selection.
-  init(root: URL, stateDirectory: URL, verifyDirectory: @escaping @Sendable () throws -> Void = {}) throws {
+  init(root: URL, stateDirectory: URL, verifyDirectory: @escaping @Sendable () throws -> Void = {})
+    throws
+  {
     let shared = root.standardizedFileURL.resolvingSymlinksInPath().pathComponents
     let state = stateDirectory.standardizedFileURL.resolvingSymlinksInPath().pathComponents
     guard root.isFileURL, stateDirectory.isFileURL, !shared.starts(with: state),
@@ -33,7 +35,9 @@ actor SharedProfileFolder {
 
   /// Stages offline changes locally before contacting the provider. A failed exchange leaves
   /// both the user's normal session and the prior merge history available for a later retry.
-  func prepare(_ local: SharedProfile, online: Bool = true) throws -> SharedProfile {
+  func prepare(_ local: SharedProfile, online: Bool = true, listing: Listing? = nil) throws
+    -> SharedProfile
+  {
     try Task.checkCancellation()
     let writer = try DeviceProfileCheckpoint.writer(in: stateDirectory)
     let file = checkpointFile(local.id)
@@ -50,10 +54,13 @@ actor SharedProfileFolder {
       guard saved.id == local.id else { throw SessionStoreError.corruptSnapshot }
       original = saved
     }
-    let merged = try exchange(local, staged: checkpoint?.journal, writer: writer, joiningFrom: original)
+    let merged = try exchange(
+      local, staged: checkpoint?.journal, writer: writer, joiningFrom: original, listing: listing)
     let next = DeviceProfileCheckpoint(journal: merged, observed: local)
     if next != checkpoint { try next.save(to: file) }
-    if checkpoint == nil { try? FileManager.default.removeItem(at: file.appendingPathExtension("joining")) }
+    if checkpoint == nil {
+      try? FileManager.default.removeItem(at: file.appendingPathExtension("joining"))
+    }
     return try merged.resolved()
   }
 
@@ -89,32 +96,69 @@ actor SharedProfileFolder {
     return true
   }
 
-  private func exchange(
-    _ local: SharedProfile, staged baseline: ProfileJournal?, writer: UUID, joiningFrom initial: SharedProfile?
-  ) throws -> ProfileJournal {
+  /// A single provider enumeration can serve every inactive profile in the same pass.
+  struct Listing: Sendable {
+    fileprivate var files: [UUID?: [URL]] = [:]
+    var namedIDs: [UUID] { files.keys.compactMap { $0 }.sorted { $0.uuidString < $1.uuidString } }
+  }
+
+  func list() throws -> Listing {
     try verifyDirectory()
-    let prefix = "sight-profile-" + (local.id?.uuidString ?? "default") + "-"
-    let own = root.appendingPathComponent(prefix + writer.uuidString + ".json")
-    let files = FileManager.default
     let children = try coordinatedRead(root, options: .immediatelyAvailableMetadataOnly) {
-      directory in
-      try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+      try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)
     }
-    var journal = baseline
-    func incorporate(_ item: URL) throws {
-      let peer = try ProfileJournal.decode(Self.read(item), for: local.id)
-      if journal == nil { journal = peer } else { try journal?.merge(peer) }
-    }
+    let prefix = "sight-profile-"
+    var listing = Listing()
     for url in children {
       let name = url.lastPathComponent
-      if name.hasPrefix("." + prefix), name.hasSuffix(".json.icloud") {
-        try? files.startDownloadingUbiquitousItem(at: url)
-        throw FolderError.awaitingDownload
+      let visible =
+        name.hasPrefix(".") && name.hasSuffix(".json.icloud")
+        ? name.dropFirst().dropLast(".icloud".count) : name[...]
+      guard visible.hasPrefix(prefix), visible.hasSuffix(".json") else { continue }
+      let scope = visible.dropFirst(prefix.count)
+      if scope.hasPrefix("default-") {
+        listing.files[nil, default: []].append(url)
+      } else if scope.dropFirst(36).first == "-",
+        let id = UUID(uuidString: String(scope.prefix(36)))
+      {
+        listing.files[id, default: []].append(url)
       }
-      guard name.hasPrefix(prefix), name.hasSuffix(".json") else { continue }
+    }
+    return listing
+  }
+
+  /// Only a validated journal establishes a new profile. Keep its baseline on this Mac so
+  /// an immediate first edit remains a new revision even when the folder goes offline.
+  func receiveNewProfile(_ id: UUID, from listing: Listing) throws -> SharedProfile {
+    let file = checkpointFile(id)
+    let cached = try DeviceProfileCheckpoint.load(file, profileID: id)
+    guard let journal = try readJournals(id, from: listing, merging: cached?.journal) else {
+      throw FolderError.unreadableRecord
+    }
+    try Task.checkCancellation()
+    try verifyDirectory()
+    let profile = try journal.resolved()
+    _ = try DeviceProfileCheckpoint.writer(in: stateDirectory)
+    try DeviceProfileCheckpoint(journal: journal, observed: profile).save(to: file)
+    return profile
+  }
+
+  private func readJournals(_ id: UUID?, from listing: Listing, merging baseline: ProfileJournal?)
+    throws -> ProfileJournal?
+  {
+    try verifyDirectory()
+    var journal = baseline
+    func incorporate(_ item: URL) throws {
+      let peer = try ProfileJournal.decode(Self.read(item), for: id)
+      if journal == nil { journal = peer } else { try journal?.merge(peer) }
+    }
+    for url in listing.files[id] ?? [] {
+      try Task.checkCancellation()
       let status = try url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
-      if let download = status.ubiquitousItemDownloadingStatus, download != .current {
-        try? files.startDownloadingUbiquitousItem(at: url)
+      if url.lastPathComponent.hasSuffix(".json.icloud")
+        || status.ubiquitousItemDownloadingStatus.map({ $0 != .current }) == true
+      {
+        try? FileManager.default.startDownloadingUbiquitousItem(at: url)
         throw FolderError.awaitingDownload
       }
       try coordinatedRead(url) { item in
@@ -124,6 +168,16 @@ actor SharedProfileFolder {
         }
       }
     }
+    return journal
+  }
+
+  private func exchange(
+    _ local: SharedProfile, staged baseline: ProfileJournal?, writer: UUID,
+    joiningFrom initial: SharedProfile?, listing: Listing?
+  ) throws -> ProfileJournal {
+    let prefix = "sight-profile-" + (local.id?.uuidString ?? "default") + "-"
+    let own = root.appendingPathComponent(prefix + writer.uuidString + ".json")
+    let journal = try readJournals(local.id, from: listing ?? list(), merging: baseline)
     var merged: ProfileJournal
     if baseline != nil, let journal {
       merged = journal

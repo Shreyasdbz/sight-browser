@@ -118,7 +118,7 @@ private struct WorkspaceSettings: View {
       } header: {
         Text("Workspace folder")
       } footer: {
-        Text("Spaces, pins, bookmarks and Reading List sync for the active profile. Open tabs stay on this Mac.")
+        Text("Profiles, Spaces, pins, bookmarks and Reading List sync through this folder. Open tabs stay on this Mac.")
       }
     }
     .formStyle(.grouped)
