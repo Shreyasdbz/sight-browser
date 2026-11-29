@@ -108,7 +108,7 @@ final class CommandPalette {
   private(set) var rows: [Row] = []
   private(set) var selection = 0
   private(set) var searching = true
-  private var isExplicitCalculation: Bool { term.hasPrefix("=") }
+  fileprivate var isExplicitCalculation: Bool { term.hasPrefix("=") }
   private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
   var emptyMessage: LocalizedStringKey {
     if searching { return "Searching…" }
@@ -219,8 +219,11 @@ final class CommandPalette {
       if !term.isEmpty {
         let intent = AddressIntent(text: term)
         if let row = addressRow(for: term, intent: intent) {
-          if case .navigate = intent { visible.insert(row, at: 0) }
-          else { visible.append(row) }
+          if case .navigate = intent {
+            visible.insert(row, at: 0)
+          } else {
+            visible.append(row)
+          }
         }
       }
       finishSearch(with: calculationRows + visible)
@@ -345,6 +348,7 @@ struct CommandPaletteView: View {
           ScrollView {
             VStack(alignment: .leading, spacing: 2) {
               ForEach(Array(palette.rows.enumerated()), id: \.element.id) { index, row in
+                let isSelected = index == palette.selection
                 Button {
                   palette.activate(row.id)
                 } label: {
@@ -353,21 +357,21 @@ struct CommandPaletteView: View {
                     Text(verbatim: row.title).lineLimit(1)
                     Spacer()
                     Text(verbatim: row.detail).lineLimit(1).font(.caption).foregroundStyle(
-                      .secondary)
+                      isSelected ? .primary : .secondary)
                   }
                   .padding(5).contentShape(Rectangle())
                   .background(
-                    index == palette.selection ? Color.accentColor.opacity(0.2) : .clear,
+                    isSelected ? Color.accentColor.opacity(0.2) : .clear,
                     in: .rect(cornerRadius: 5))
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(
-                  index == palette.selection ? .isSelected : []
+                  isSelected ? .isSelected : []
                 )
                 .accessibilityIdentifier("palette-result").id(row.id)
               }
               if palette.rows.isEmpty {
                 Text(palette.emptyMessage).font(.callout)
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(palette.isExplicitCalculation ? .primary : .secondary)
               }
             }
           }
