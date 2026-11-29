@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: MPL-2.0
+// Run with Node 22+ and the macOS arm64 cefclient executable from the pinned CEF distribution.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { protocol } from './cef-pipe.mjs';
+
+if (process.argv.length !== 3) throw new Error('Pass cefclient.app/Contents/MacOS/cefclient');
+const executable = await realpath(process.argv[2]);
+assert.equal(basename(executable), 'cefclient');
+const info = join(dirname(executable), '..', 'Info.plist');
+const bundleID = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', info], { encoding: 'utf8' });
+assert.equal(bundleID.trim(), 'org.cef.cefclient', 'Use the CEF sample application');
+const profile = await mkdtemp(join(tmpdir(), 'sight-origin-storage-'));
+const servers = [];
+let requests = 0;
+
+// The child is a normal cross-site web document. Its parent only receives fixture booleans.
+const partitionFrame = `<!doctype html><script>
+(async () => {
+  if (location.hash === '#seed') {
+    localStorage.setItem('partition', 'kept');
+    await new Promise((yes, no) => {
+      const db = indexedDB.open('partition', 1);
+      db.onupgradeneeded = () => db.result.createObjectStore('notes').put('kept', 'key');
+      db.onsuccess = () => { db.result.close(); yes(); };
+      db.onerror = no;
+    });
+  }
+  return [localStorage.getItem('partition') === 'kept', (await indexedDB.databases()).some(db => db.name === 'partition')];
+})().then(state => parent.postMessage(state, new URL(document.referrer).origin),
+          () => parent.postMessage([], new URL(document.referrer).origin));
+</script>`;
+
+async function fixtureOrigin(host = '127.0.0.1') {
+  const server = createServer((request, response) => {
+    requests++;
+    if (request.url === '/worker.js') {
+      response.writeHead(200, { 'Content-Type': 'application/javascript' });
+      response.end("self.addEventListener('activate', e => e.waitUntil(clients.claim()));");
+    } else {
+      response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      response.end(request.url === '/partition-frame' ? partitionFrame : '<!doctype html><title>Origin storage fixture</title>');
+    }
+  });
+  servers.push(server);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return 'http://' + host + ':' + server.address().port;
+}
+
+async function until(check, reason) {
+  const deadline = Date.now() + 10000;
+  do {
+    const value = await check();
+    if (value) return value;
+    await delay(50);
+  } while (Date.now() < deadline);
+  throw new Error(reason);
+}
+
+async function evaluate(cdp, session, expression) {
+  const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
+    expression, returnByValue: true, awaitPromise: true,
+  }, session);
+  if (exceptionDetails) throw new Error('Fixture evaluation failed: ' + exceptionDetails.text);
+  return result.value;
+}
+
+async function inPage(cdp, url, run, browserContextId) {
+  const { targetId } = await cdp.send('Target.createTarget', { url, browserContextId });
+  try {
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    const ready = 'document.readyState === "complete" && location.href === ' + JSON.stringify(url);
+    await until(() => evaluate(cdp, sessionId, ready), 'Fixture navigation timed out');
+    return await run(sessionId);
+  } finally {
+    await cdp.send('Target.closeTarget', { targetId });
+    await until(async () => !(await cdp.send('Target.getTargets')).targetInfos.some(t => t.targetId === targetId),
+      'Fixture tab did not close');
+  }
+}
+
+async function checkPartition(cdp, top, embedded, seed = false) {
+  await inPage(cdp, top + '/', async session => {
+    const frameURL = embedded + '/partition-frame' + (seed ? '#seed' : '');
+    const probe = `new Promise(resolve => {
+      const frame = document.createElement('iframe');
+      frame.src = ${JSON.stringify(frameURL)};
+      addEventListener('message', event => {
+        if (event.source === frame.contentWindow && event.origin === new URL(frame.src).origin) resolve(event.data);
+      });
+      document.body.append(frame);
+    })`;
+    assert.deepEqual(await evaluate(cdp, session, probe), [true, true], 'Cross-site partition lost data');
+  });
+}
+
+async function withBrowser(run) {
+  const child = spawn(executable, [
+    '--use-mock-keychain', '--disable-background-networking', '--disable-extensions',
+    '--remote-debugging-pipe', '--window-size=1280,840', '--url=about:blank',
+    '--cache-path=' + profile, '--user-data-dir=' + profile,
+  ], { cwd: profile, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  const closed = once(child, 'close');
+  const cdp = protocol(child);
+  try {
+    const { product } = await cdp.send('Browser.getVersion');
+    console.log('Testing ' + product);
+    const initial = await until(async () => (await cdp.send('Target.getTargets')).targetInfos
+      .find(target => target.type === 'page' && target.url === 'about:blank'), 'CEF initial window');
+    await run(cdp);
+    // Closing the final native window lets CEF shut down its profile normally.
+    await cdp.send('Target.closeTarget', { targetId: initial.targetId });
+    const [code] = await Promise.race([closed, delay(10000, [], { ref: false })]);
+    assert.equal(code, 0, 'cefclient did not quit cleanly');
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await closed;
+  }
+}
+
+const seedDatabase = `new Promise((resolve, reject) => {
+  const request = indexedDB.open('fixture', 1);
+  request.onupgradeneeded = () => request.result.createObjectStore('notes').put('fixture value', 'key');
+  request.onerror = reject;
+  request.onsuccess = () => { request.result.close(); resolve(true); };
+})`;
+const seedMixed = `(async () => {
+  localStorage.setItem('fixture', 'kept');
+  document.cookie = 'sightFixture=kept; Max-Age=86400; Path=/';
+  await ${seedDatabase};
+  await (await caches.open('fixture')).put('/saved', new Response('fixture data'));
+  await navigator.serviceWorker.register('/worker.js');
+  await navigator.serviceWorker.ready;
+})()`;
+const state = `(async () => [
+  localStorage.getItem('fixture') === 'kept', (await indexedDB.databases()).some(db => db.name === 'fixture'),
+  await caches.has('fixture'), (await navigator.serviceWorker.getRegistrations()).length === 1,
+  document.cookie.split('; ').includes('sightFixture=kept')
+])()`;
+const full = [true, true, true, true, true];
+
+// The diagnostics are internal Chromium pages in a fresh sample profile. Return metadata only.
+const quotaKeys = `(async () => {
+  const {QuotaInternalsBrowserProxy} = await import('./quota_internals_browser_proxy.js');
+  const {entries} = await QuotaInternalsBrowserProxy.getInstance().retrieveBucketsTable();
+  return entries.map(entry => entry.storageKey);
+})()`;
+const settingsOrigins = `(async () => {
+  const {addWebUiListener, removeWebUiListener, sendWithPromise} = await import('chrome://resources/js/cr.js');
+  return new Promise((resolve, reject) => {
+    const listener = addWebUiListener('onStorageListFetched', groups => {
+      removeWebUiListener(listener);
+      resolve(groups.flatMap(group => group.origins).filter(row => !row.isPartitioned).map(row => row.origin));
+    });
+    sendWithPromise('getAllSites').catch(reject);
+  });
+})()`;
+
+try {
+  const target = await fixtureOrigin();
+  const sibling = await fixtureOrigin();
+  // Cookies are shared across ports. Use a separate loopback host for single-category fixtures.
+  const localOnly = await fixtureOrigin('localhost');
+  const databaseOnly = await fixtureOrigin('localhost');
+  const privateOnly = await fixtureOrigin();
+  const embeddingSite = await fixtureOrigin('localhost');
+  const sources = { target, sibling, localOnly, databaseOnly };
+  const inspect = (cdp, origin) => inPage(cdp, origin + '/', session => evaluate(cdp, session, state));
+
+  await withBrowser(async cdp => {
+    for (const origin of [target, sibling]) {
+      await inPage(cdp, origin + '/', session => evaluate(cdp, session, seedMixed));
+      assert.deepEqual(await inspect(cdp, origin), full);
+    }
+    // Keep these single-category origins free from incidental quota API calls before inventory.
+    await inPage(cdp, localOnly + '/', async session => {
+      assert.equal(await evaluate(cdp, session, 'document.cookie'), '');
+      await evaluate(cdp, session, "localStorage.setItem('fixture', 'kept')");
+    });
+    await inPage(cdp, databaseOnly + '/', async session => {
+      assert.equal(await evaluate(cdp, session, 'document.cookie'), '');
+      await evaluate(cdp, session, seedDatabase);
+    });
+    await checkPartition(cdp, embeddingSite, target, true);
+    await inPage(cdp, target + '/', async session => {
+      const markers = await evaluate(cdp, session, `(async () => [
+        localStorage.getItem('partition'), (await indexedDB.databases()).some(db => db.name === 'partition')
+      ])()`);
+      assert.deepEqual(markers, [null, false], 'Fixture did not create a separate storage partition');
+    });
+  });
+
+  await withBrowser(async cdp => {
+    const { browserContextId } = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true });
+    try {
+      await inPage(cdp, privateOnly + '/', session => evaluate(cdp, session, seedMixed), browserContextId);
+      await inPage(cdp, target + '/', session => evaluate(cdp, session, seedMixed), browserContextId);
+      const before = requests;
+      for (const [name, url, expression] of [
+        ['Quota buckets', 'chrome://quota-internals/', quotaKeys],
+        ['Settings origins', 'chrome://settings/content/all', settingsOrigins],
+      ]) {
+        const rows = await inPage(cdp, url, session => evaluate(cdp, session, expression));
+        assert.ok(!rows.includes(privateOnly + '/'), name + ' included a private-only origin');
+        assert.ok(rows.includes(target + '/') && rows.includes(sibling + '/'), name + ' missed mixed storage');
+        const missing = Object.entries(sources).filter(([, origin]) => !rows.includes(origin + '/'));
+        console.log(name + ' missing fixture origins: ' + (missing.map(([label]) => label).join(', ') || 'none'));
+      }
+      assert.equal(requests, before, 'Inventory contacted a fixture site');
+      const expected = full.slice();
+      await inPage(cdp, 'about:blank', async session => {
+        const { usageBreakdown } = await cdp.send('Storage.getUsageAndQuota', { origin: databaseOnly }, session);
+        const db = usageBreakdown.find(row => row.storageType === 'indexeddb');
+        assert.ok(db && Number.isSafeInteger(db.usage) && db.usage >= 0);
+        console.log('IndexedDB-only origin reported ' + db.usage + ' bytes');
+        // A future runtime may support these off-page. Surface unexpected protocol failures.
+        for (const [method, origin, resultField] of [
+          ['IndexedDB.requestDatabaseNames', databaseOnly, 'databaseNames'],
+          ['CacheStorage.requestCacheNames', sibling, 'caches'],
+        ]) {
+          try {
+            const result = await cdp.send(method, { storageKey: origin + '/' }, session);
+            assert.ok(result[resultField].length > 0, method + ' missed known storage');
+            console.log(method + ' found storage without an open document');
+          } catch (error) {
+            if (!/No document for given frame found|No frame found for given storage key/.test(error.message)) throw error;
+            console.log(method + ' requires an open document');
+          }
+        }
+        for (const [category, index] of [['indexeddb', 1], ['cache_storage', 2], ['service_workers', 3], ['local_storage', 0]]) {
+          const beforeClear = requests;
+          await cdp.send('Storage.clearDataForStorageKey', { storageKey: target + '/', storageTypes: category }, session);
+          assert.equal(requests, beforeClear, 'Removal contacted a fixture site');
+          expected[index] = false;
+          assert.deepEqual(await inspect(cdp, target), expected, category + ' scope');
+        }
+      });
+      assert.deepEqual(await inspect(cdp, sibling), full);
+      const privateState = await inPage(cdp, target + '/', session => evaluate(cdp, session, state), browserContextId);
+      assert.deepEqual(privateState, full);
+    } finally {
+      await cdp.send('Target.disposeBrowserContext', { browserContextId });
+    }
+  });
+
+  await withBrowser(async cdp => {
+    assert.deepEqual(await inspect(cdp, target), [false, false, false, false, true]);
+    await checkPartition(cdp, embeddingSite, target);
+    assert.deepEqual(await inspect(cdp, sibling), full);
+    assert.equal(await inPage(cdp, localOnly + '/', session => evaluate(cdp, session, "localStorage.getItem('fixture')")), 'kept');
+    assert.equal(await inPage(cdp, databaseOnly + '/', session =>
+      evaluate(cdp, session, "indexedDB.databases().then(dbs => dbs.some(db => db.name === 'fixture'))")), true);
+  });
+  console.log('PASS exact first-party storage-key removal, cookie, sibling, private and cross-site partition isolation, and restart');
+} finally {
+  for (const server of servers) server.close();
+  await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+}
