@@ -39,6 +39,7 @@ final class BrowserController {
   var sessionDirectory: URL { deviceStorage.directory }
   let deviceStorage: DeviceProfileStorage
   let windowID: UUID?
+  @ObservationIgnored var initialDragFrame: NSRect?
   weak var windowRoster: BrowserWindows?
   var didRestoreProfile: (() -> Void)?
   private var switchingProfile: Task<Void, Never>?

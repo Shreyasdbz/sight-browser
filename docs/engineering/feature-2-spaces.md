@@ -48,6 +48,6 @@ On arm64 macOS 27.2.1 the native splitter exposed its role, label, width in poin
 
 Drag a tab onto a sibling to take its position within ordinary tabs, root pins, or one pinned group. Drag a group by its label onto another group with the same parent. The destination outline identifies eligible rows. The selected tab, group membership and the positions belonging to other sections are preserved. Cmd-Shift-Left/Right moves the selected tab one position. Group Actions provides Move Group Up and Move Group Down. Use the existing menus for intentional changes of Space or parent.
 
-The drag carries row identity through a process-local transfer type. The receiving window, profile and Space must match, and the session rechecks the two rows before saving.
+The native drag source keeps the row identity in Sight. The drag pasteboard contains an empty marker. Reordering requires sibling rows in the same window, profile and Space, and the session rechecks both rows before saving. Ordinary tabs also support [moving to another window](feature-1-session.md#opening-and-restoring-windows).
 
 Exact macOS 15.4 and signed distribution were outside this run. The VM figures describe the fixture workspace and leave release budgets on physical Apple silicon open.

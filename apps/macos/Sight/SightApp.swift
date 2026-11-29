@@ -40,7 +40,12 @@ struct SightApp: App {
         BrowserView(browser: browser)
           .frame(minWidth: 640, minHeight: 420)
           .focusedSceneValue(browser)
-          .background(WindowClosure { delegate.closed(id) })
+          .background(BrowserWindowObserver(onAttach: { window in
+            if let frame = browser.initialDragFrame {
+              browser.initialDragFrame = nil
+              window.setFrame(frame, display: true)
+            }
+          }, onClose: { delegate.closed(id) }))
           .task {
             await delegate.windows.start(id)
             for restored in delegate.restoreSiblings(of: id) {
@@ -96,19 +101,27 @@ struct SightApp: App {
   }
 }
 
-/// Observe the containing native window's close, including its traffic light and Window menu.
-private struct WindowClosure: NSViewRepresentable {
+/// Attach a newly torn-off window at its release point and observe native closes.
+private struct BrowserWindowObserver: NSViewRepresentable {
+  let onAttach: (NSWindow) -> Void
   let onClose: () -> Void
 
   func makeNSView(context: Context) -> Observer { Observer() }
-  func updateNSView(_ view: Observer, context: Context) { view.onClose = onClose }
+  func updateNSView(_ view: Observer, context: Context) {
+    view.onAttach = onAttach
+    view.onClose = onClose
+  }
 
   final class Observer: NSView {
     var onClose: (() -> Void)?
+    var onAttach: ((NSWindow) -> Void)?
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
       if let window {
+        DispatchQueue.main.async { [weak self, weak window] in
+          if let self, let window, self.window === window { onAttach?(window) }
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(closing),
           name: NSWindow.willCloseNotification, object: window)
       }

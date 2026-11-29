@@ -43,6 +43,7 @@ enum MarkdownFileApproval {
 /// Native browser chrome and live WebKit mounts for the visible tabs.
 struct BrowserView: View {
   @Bindable var browser: BrowserController
+  @Environment(\.openWindow) private var openWindow
   @Environment(\.controlActiveState) private var windowActivity
   @State private var showAddressOverlay = false
   @State private var overlayFocusRequest = 0
@@ -64,7 +65,8 @@ struct BrowserView: View {
   @State private var naming: NameAction?
   @State private var name = ""
   @State private var showNamePrompt = false
-  @State private var dragWindow = UUID()
+  @State private var dragAnchor = RowDragAnchor.Handle()
+  private var dragWindow: UUID { browser.windowID ?? BrowserWindows.original }
   @State private var draggedRow: SidebarRowPayload?
   @State private var expandedGroups: Set<UUID> = []
   @State private var pendingImport: BrowserSession?
@@ -118,7 +120,7 @@ struct BrowserView: View {
     return WorkspaceSplitView(
       hasRail: browser.appearance.layout != .horizontal,
       autoHide: browser.appearance.autoHidesRail, revealed: $railRevealed,
-      keepsRailOpen: keyboardRail || browser.showsDownloads || showExtensions || browser.extensions?.needsPopupAnchor == true,
+      keepsRailOpen: keyboardRail || draggedRow != nil || browser.showsDownloads || showExtensions || browser.extensions?.needsPopupAnchor == true,
       revealWithKeyboard: revealRail
     ) {
       sidebar
@@ -131,6 +133,7 @@ struct BrowserView: View {
           .background(Color(nsColor: .windowBackgroundColor))
       } else { browserContent }
     }
+    .background(RowDragAnchor(handle: dragAnchor).accessibilityHidden(true))
     .focusedSceneValue(\.numberedSightTabs, numberedTabs)
     .focusedSceneValue(\.revealSightRail,
       browser.appearance.layout != .horizontal && browser.appearance.autoHidesRail
@@ -243,6 +246,16 @@ struct BrowserView: View {
 
   private var focusedWindow: some View {
     layoutContent
+      .overlay {
+        if let windows = browser.windowRoster, let item = windows.draggedTab,
+          windows.dragSource(item, droppingInto: browser) != nil, !showAddressOverlay && browser.palette == nil {
+          WorkspaceDropSurface(item: item) { _ in
+            guard let source = windows.dragSource(item, droppingInto: browser), case .tab(let tab) = item.row else { return false }
+            moveWindowTab(tab, from: source, to: dragWindow, open: openWindow)
+            return true
+          }.accessibilityHidden(true)
+        }
+      }
       .defaultAppStorage(browser.profileDefaults)
       .onChange(of: windowActivity, initial: true) {
         if windowActivity == .key { browser.deviceStorage.lastKeyBrowser = browser }
@@ -462,7 +475,7 @@ struct BrowserView: View {
   }
 
   private func paneDrop(onto id: UUID) -> PaneDrop {
-    PaneDrop(dragged: $draggedRow, accepts: { item in
+    PaneDrop(dragged: draggedRow, accepts: { item in
       guard item.window == dragWindow, item.profile == browser.profile.id,
         item.space == browser.session.selectedSpace.id, case .tab(let source) = item.row
       else { return false }
@@ -958,7 +971,15 @@ struct BrowserView: View {
   ) -> SidebarRowDrag {
     let payload = SidebarRowPayload(
       window: dragWindow, profile: browser.profile.id, space: space.id, siblings: siblings, row: row)
-    return SidebarRowDrag(payload: payload, dragged: $draggedRow) { source in
+    return SidebarRowDrag(payload: payload, dragged: $draggedRow, anchor: dragAnchor, started: {
+      browser.windowRoster?.beginDragging(payload, from: browser)
+    }, finished: { frame in
+      guard let windows = browser.windowRoster else { return }
+      defer { windows.endDragging(payload) }
+      if let frame, let source = windows.dragSource(payload), case .tab(let id) = row {
+        moveWindowTab(id, from: source, to: nil, frame: frame, open: openWindow)
+      }
+    }) { source in
       browser.reorder(source, onto: row, profileID: payload.profile, spaceID: payload.space)
     }
   }
@@ -1604,25 +1625,30 @@ struct WindowTabActions: View {
 
   var body: some View {
     if tab.canMoveToAnotherWindow, let windows = browser.windowRoster, browser.acceptsWindowTransfer {
-      Button("Move to New Window") { move(using: windows, to: nil) }
+      Button("Move to New Window") { moveWindowTab(tab.id, from: browser, to: nil, open: openWindow) }
       let destinations = windows.destinations(from: browser)
       if !destinations.isEmpty {
         Menu("Move to Window") {
           ForEach(destinations) { target in
-            Button(target.label) { move(using: windows, to: target.id) }
+            Button(target.label) { moveWindowTab(tab.id, from: browser, to: target.id, open: openWindow) }
           }
         }
       }
     }
   }
+}
 
-  private func move(using windows: BrowserWindows, to destination: UUID?) {
-    Task {
-      if let id = await windows.moveTab(tab.id, from: browser, to: destination) {
-        openWindow(id: "sight-browser", value: id)
-      } else if !windows.quitting, browser.session.tab(tab.id) != nil {
-        browser.reportWindowWarning("The tab could not be moved to that window.")
-      }
+@MainActor
+private func moveWindowTab(
+  _ tab: UUID, from source: BrowserController, to destination: UUID?, frame: NSRect? = nil, open: OpenWindowAction
+) {
+  guard let windows = source.windowRoster else { return }
+  Task {
+    if let id = await windows.moveTab(tab, from: source, to: destination) {
+      if let frame { windows.controller(for: id)?.initialDragFrame = frame }
+      open(id: "sight-browser", value: id)
+    } else if !windows.quitting, source.session.tab(tab) != nil {
+      source.reportWindowWarning("The tab could not be moved to that window.")
     }
   }
 }

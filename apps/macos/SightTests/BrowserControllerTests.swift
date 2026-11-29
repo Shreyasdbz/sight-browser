@@ -26,6 +26,46 @@ private extension XCTestCase {
 
 final class BrowserControllerTests: XCTestCase {
   @MainActor
+  func testDragRequiresTheLiveSourceRowAndAnEligibleDestinationAtDrop() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let roster = BrowserWindows(device: DeviceProfileStorage(directory: directory), enableExtensions: false)
+    let source = try XCTUnwrap(roster.controller(for: roster.first))
+    await roster.start(roster.first)
+    let id = try XCTUnwrap(source.session.selectedID)
+    let created = await roster.open(from: source)
+    let secondID = try XCTUnwrap(created)
+    let target = try XCTUnwrap(roster.controller(for: secondID))
+    await roster.start(secondID)
+    let item = SidebarRowPayload(window: roster.first, profile: source.profile.id, space: source.session.selectedSpaceID,
+                                 siblings: .tabs, row: .tab(id))
+    XCTAssertNil(roster.dragSource(item, droppingInto: target))
+    roster.beginDragging(item, from: target)
+    XCTAssertNil(roster.draggedTab)
+    roster.beginDragging(item, from: source)
+    XCTAssertTrue(roster.dragSource(item, droppingInto: target) === source)
+    XCTAssertNil(roster.dragSource(item, droppingInto: source))
+    target.openPrivateTab()
+    XCTAssertNil(roster.dragSource(item, droppingInto: target))
+    target.closeSelected()
+    await target.createProfile("Drag fixture")
+    removeProfileAfterTest(try XCTUnwrap(target.profile.id))
+    XCTAssertNil(roster.dragSource(item, droppingInto: target))
+    await target.selectProfile(nil)
+    source.createSpace("Other Space")
+    XCTAssertNil(roster.dragSource(item))
+    source.selectSpace(item.space)
+    XCTAssertTrue(roster.dragSource(item) === source)
+    roster.endDragging(item)
+    XCTAssertNil(roster.dragSource(item))
+    roster.beginDragging(item, from: source)
+    roster.close(roster.first)
+    XCTAssertNil(roster.draggedTab)
+    XCTAssertNil(roster.dragSource(item, droppingInto: target))
+    await roster.prepareToQuit()
+  }
+
+  @MainActor
   func testLiveTabMovesToExistingAndNewWindowsWithItsPageAndExtensionHandle() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -10,6 +10,8 @@ Sight stores open window IDs and their last successfully opened regular profiles
 
 Use the tab’s menu to **Move to Window** or **Move to New Window**. The File menu offers the same commands for the selected tab. The destination selects the moved page with its live form and Back history. Existing windows keep their other tabs. A new window replaces its initial blank with the moved tab. A source window left empty opens a blank tab. Destinations are regular windows in the same profile. Private tabs, pins, extension pages and local files stay in their window.
 
+Drag an ordinary tab onto the page or sidebar of another eligible window to move it there. Release it outside Sight’s windows to open a new window at the pointer. Escape cancels the drag. Dropping on a private window or a window in another profile leaves the tab in its source. Within the original window, dropping on a sibling reorders the tabs and dropping on a page edge changes the split.
+
 The session store can transfer an ordinary tab between two windows in one profile. Before committing it compares each live session with the saved regular session. A stale or read-only window prevents the move. The store writes both resulting regular snapshots into a device-local journal, then installs them as the primary and recovery snapshots of the two windows. A restart can read the committed journal directly if the disk is still full. Later writes finish installing it first. This resets both participants’ recovery snapshots to the point of transfer so recovering either window retains the same tab owner. [Window transfer qualification](quality.md#moving-a-live-page-between-windows)
 
 ## Opening links in tabs
