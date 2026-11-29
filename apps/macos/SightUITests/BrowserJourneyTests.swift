@@ -790,10 +790,14 @@ final class BrowserJourneyTests: XCTestCase {
     app.menuItems["Full Vertical"].click()
     app.typeKey("b", modifierFlags: .command)
     let reveal = app.buttons["reveal-rail"]
-    guard reveal.waitForExistence(timeout: 5) else { return XCTFail("Expected the hidden Zen rail") }
+    guard reveal.waitForExistence(timeout: 5) else {
+      return XCTFail("Expected the hidden Zen rail")
+    }
 
     let control = app.webViews.buttons["Top edge control"]
-    guard control.waitForExistence(timeout: 8) else { return XCTFail("Expected the fixture button") }
+    guard control.waitForExistence(timeout: 8) else {
+      return XCTFail("Expected the fixture button")
+    }
     let frame = control.frame
     XCTAssertGreaterThanOrEqual(frame.minY - app.windows.firstMatch.frame.minY, 30)
     control.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.15)).click()
