@@ -34,6 +34,29 @@ struct DeviceProfileCheckpoint: Equatable {
     try JSONEncoder().encode(file).write(to: url, options: .atomic)
   }
 
+  static func file(in directory: URL, profileID: UUID?) -> URL {
+    directory.appendingPathComponent((profileID?.uuidString ?? "default") + ".json")
+  }
+
+  /// Persist the view at folder selection before publishing the binding. If the app quits
+  /// before its first exchange, edits made after selection must still win over legacy data.
+  static func stageJoin(_ profile: SharedProfile, in directory: URL) throws {
+    let checkpoint = file(in: directory, profileID: profile.id)
+    let start = checkpoint.appendingPathExtension("joining")
+    let files = FileManager.default
+    guard !files.fileExists(atPath: checkpoint.path), !files.fileExists(atPath: start.path) else { return }
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    try profile.encode().write(to: start, options: .atomic)
+  }
+
+  static func joiningProfile(for checkpoint: URL) throws -> SharedProfile? {
+    do {
+      return try SharedProfile.decode(Data(contentsOf: checkpoint.appendingPathExtension("joining")))
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return nil
+    }
+  }
+
   static func writer(in directory: URL) throws -> UUID {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let file = directory.appendingPathComponent("writer")
