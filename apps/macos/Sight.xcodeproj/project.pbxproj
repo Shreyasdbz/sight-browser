@@ -41,7 +41,7 @@
 		000000000000000000000077 /* ArticleReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000078; };
 		00000000000000000000007B /* BrowserLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007C; };
 		81A713CC00DB004000000001 /* PinTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81A713CC00DB004000000002; };
-		81A713CC00DB004000000003 /* ZenWindowControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81A713CC00DB004000000004; };
+		81A713CC00DB004000000003 /* BrowserWindowControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81A713CC00DB004000000004; };
 		30F5E8B91731B28791000001 /* SharedProfileFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F5E8B91731B28791000002; };
 		6AB331791731B28101000001 /* DeviceProfileCheckpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AB331791731B28101000002; };
 		E03C88B91731B28791200001 /* WorkspaceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = E03C88B91731B28791200002; };
@@ -119,7 +119,7 @@
 		000000000000000000000078 /* ArticleReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArticleReader.swift; sourceTree = "<group>"; };
 		00000000000000000000007C /* BrowserLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserLayout.swift; sourceTree = "<group>"; };
 		81A713CC00DB004000000002 /* PinTile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinTile.swift; sourceTree = "<group>"; };
-		81A713CC00DB004000000004 /* ZenWindowControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZenWindowControls.swift; sourceTree = "<group>"; };
+		81A713CC00DB004000000004 /* BrowserWindowControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserWindowControls.swift; sourceTree = "<group>"; };
 		30F5E8B91731B28791000002 /* SharedProfileFolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedProfileFolder.swift; sourceTree = "<group>"; };
 		6AB331791731B28101000002 /* DeviceProfileCheckpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceProfileCheckpoint.swift; sourceTree = "<group>"; };
 		E03C88B91731B28791200002 /* WorkspaceSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSync.swift; sourceTree = "<group>"; };

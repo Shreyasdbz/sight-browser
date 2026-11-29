@@ -815,13 +815,14 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
-  func testZenControlsPreserveWindowFrameAndRestoreTitleBar() async throws {
+  func testOverlayWindowControlsPreserveWindowFrameAndRestoreTitleBar() async throws {
     let window = NSWindow(contentRect: NSRect(origin: .zero, size: BrowserWindowSize.standard),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     defer { window.close() }
-    let host = ZenWindowControls.Host(frame: NSRect(x: 0, y: 0, width: 70, height: 30))
+    let host = BrowserWindowControls.Host(frame: NSRect(
+      x: 0, y: 0, width: BrowserWindowControls.width, height: BrowserWindowControls.height))
     try XCTUnwrap(window.contentView).addSubview(host)
     let frame = window.frame
     let originalMask = window.styleMask

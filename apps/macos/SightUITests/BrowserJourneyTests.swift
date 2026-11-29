@@ -737,6 +737,43 @@ final class BrowserJourneyTests: XCTestCase {
     assertTab("First Fixture", at: 0, in: app)
   }
 
+  func testFullVerticalPageControlsStayClickableAndFocusedAcrossLayouts() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    func chooseLayout(_ name: String) {
+      app.menuBars.menuBarItems["View"].click()
+      app.menuItems["Browser Layout"].hover()
+      app.menuItems[name].click()
+    }
+    visit("http://127.0.0.1:8765/vertical-page-controls.html", in: app)
+    chooseLayout("Full Vertical")
+    let control = app.webViews.buttons["Top edge control"]
+    XCTAssertTrue(control.waitForExistence(timeout: 8))
+    let topInset = control.frame.minY - app.windows.firstMatch.frame.minY
+    XCTAssertGreaterThanOrEqual(topInset, 5)
+    XCTAssertLessThan(topInset, 24)
+    control.click()
+    XCTAssertTrue(app.webViews.buttons["Top control activated"].waitForExistence(timeout: 5))
+    let field = app.webViews.textFields["Page draft"]
+    field.click()
+    field.typeText("a")
+    chooseLayout("Horizontal")
+    app.typeText("b")
+    XCTAssertEqual(field.value as? String, "ab")
+    chooseLayout("Vertical Tabs")
+    app.typeText("c")
+    XCTAssertEqual(field.value as? String, "abc")
+    chooseLayout("Full Vertical")
+    app.typeText("d")
+    XCTAssertEqual(field.value as? String, "abcd")
+  }
+
   func testReaderShortcutReturnsToTheSourceAndKeepsItsAddress() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
