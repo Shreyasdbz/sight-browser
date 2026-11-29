@@ -10,6 +10,7 @@ import Testing
   var first = BrowserSession()
   let createdSpace = first.createSpace("Work")
   let work = try #require(createdSpace)
+  first.selectSpace(work)
   let createdFolder = first.createGroup("Documentation")
   let folder = try #require(createdFolder)
   let pin = first.open(url: home)
@@ -105,4 +106,28 @@ import Testing
   #expect(received.spaces.first?.pins.first?.home == home)
   #expect(received.spaces.first?.pins.first?.savedTitle == nil)
   #expect(!String(decoding: try received.encode(), as: UTF8.self).contains("Live secret"))
+}
+
+@Test func folderIndexPreservesProfileOrderAndAppearance() throws {
+  let first = UUID()
+  let second = UUID()
+  var appearance = SharedWorkspaceIndex.Appearance()
+  #expect(appearance.layout == .mixed && appearance.showsBookmarks && appearance.expandsBookmarks)
+  appearance.layout = .vertical
+  appearance.autoHidesRail = true
+  appearance.showsBookmarks = false
+  let index = try SharedWorkspaceIndex(profileOrder: [nil, second, first], appearance: appearance)
+  let bytes = try index.encode()
+  #expect(try SharedWorkspaceIndex.decode(bytes) == index)
+  for invalid: [UUID?] in [[], [first], [nil, nil], [nil, first, first]] {
+    #expect(throws: SessionStoreError.corruptSnapshot) {
+      try SharedWorkspaceIndex(profileOrder: invalid, appearance: appearance)
+    }
+  }
+  for (json, error): (String, SessionStoreError) in [
+    ("{}", .corruptSnapshot), ("{\"version\":4}", .unsupportedVersion(4)),
+    ("{\"version\":1}", .corruptSnapshot),
+  ] {
+    #expect(throws: error) { try SharedWorkspaceIndex.decode(Data(json.utf8)) }
+  }
 }
