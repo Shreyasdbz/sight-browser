@@ -51,6 +51,10 @@ typedef NS_ENUM(NSInteger, SightCEFDownloadState) {
 - (void)goForward;
 /// Reload the current entry, optionally bypassing Chromium’s HTTP cache.
 - (void)reloadIgnoringCache:(BOOL)ignoringCache NS_SWIFT_NAME(reload(ignoringCache:));
+/// Run Sight’s trusted palette reader for a successful regular fixture document. Never pass site input.
+- (void)readPaletteText:(NSString *)reader completion:(void (^)(NSString *_Nullable))completion
+    NS_SWIFT_NAME(readPaletteText(_:completion:));
+- (void)cancelPaletteText;
 /// Search the displayed document without reading its contents into Sight. On the AppKit thread,
 /// deliver the match count and one-based active ordinal exactly once (-1, 0 when invalidated).
 - (void)findText:(NSString *)text backwards:(BOOL)backwards completion:(void (^)(NSInteger, NSInteger))completion

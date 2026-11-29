@@ -181,6 +181,16 @@ python3 testing/engine-spike/embedded-tab/check-downloads.py "$study/build/Chrom
 
 The check opens temporary copies of the shared LevelDB stores. It reads current keys and values with checksum verification, reports regular transfer URL matches, and fails on private markers. It also scans raw profile bytes for private markers. For regular transfers it reports obsolete file bytes separately from live records. Strict qualification requires a readable store whenever one exists.
 
+### Searching Chromium tab content with Cmd+K
+
+After an eligible regular page settles, the embedded host runs the [shared bounded text reader](../../apps/macos/Sight/CommandPalette.swift) in a Chromium isolated world. CEF’s in-process DevTools interface identifies the main frame and its unique execution context. The reader has two seconds to return. Navigation, renderer loss and tab close invalidate the request. The palette searches a local snapshot as the user types. An unavailable excerpt leaves the tab searchable by its title and URL.
+
+Rebuild the [development host](../../testing/engine-spike/embedded-tab/build.sh), then run the native fixture on a Mac with the study driver’s Accessibility access.
+
+```sh
+python3 testing/engine-spike/embedded-tab/check-palette.py "$study/build/ChromiumStudy.app"
+```
+
 ### Find in the displayed Chromium tab
 
 The experimental host sends Find and StopFinding directly to the displayed CEF browser. Cmd+F opens Sight’s Find bar. Typing searches after a short pause. Return or Cmd+G advances, including when pressed during that initial pause. Cmd+Shift+G goes back. Navigation, closing the bar and renderer loss retire the active search. The query stays out of page scripts and the macOS Find pasteboard.

@@ -45,11 +45,11 @@ if [ -n "$team_id" ]; then
   product=StorageQualification
   set -- "$@" -DSIGHT_CEF_STORAGE_QUALIFICATION=1 "-DSIGHT_CEF_TEAM_ID=\"$team_id\""
 fi
-for unit in ChromiumDownloadScratch ChromiumDownloads ChromiumStorage SightCEF; do
+for unit in ChromiumDownloadScratch ChromiumDownloads ChromiumStorage ChromiumPaletteText SightCEF; do
   xcrun clang++ -arch arm64 -std=c++20 -fobjc-arc -mmacosx-version-min=15.4 "$@" \
     -I"$sdk" -c "$source_dir/$unit.mm" -o "$study/$unit.o"
 done
-xcrun libtool -static -o "$study/libSightCEF.a" "$study/ChromiumDownloadScratch.o" "$study/ChromiumDownloads.o" "$study/ChromiumStorage.o" "$study/SightCEF.o" \
+xcrun libtool -static -o "$study/libSightCEF.a" "$study/ChromiumDownloadScratch.o" "$study/ChromiumDownloads.o" "$study/ChromiumStorage.o" "$study/ChromiumPaletteText.o" "$study/SightCEF.o" \
   "$study/wrapper/libcef_dll_wrapper/libcef_dll_wrapper.a"
 
 # Test bundles do not register Sight's file and URL handlers.

@@ -2,6 +2,38 @@
 import SightCore
 import SwiftUI
 
+/// Both engines evaluate the same bounded main-frame reader in an isolated world.
+enum PalettePageText {
+  static let reader = """
+    (() => {
+      if (!["text/html", "application/xhtml+xml"].includes(document.contentType) || !document.body || document.designMode.toLowerCase() === 'on') return '';
+      const skip = 'head,input,textarea,select,button,form,script,style,noscript,iframe,object,embed,template,dialog:not([open]),[contenteditable],[role~=textbox i],[role~=searchbox i],[aria-hidden=true i],[hidden],[inert]';
+      let text = '', examined = 0;
+      function visit(node, depth) {
+        if (++examined > 4000 || depth > 64 || text.length >= 8192) return;
+        if (node.nodeType === Node.TEXT_NODE) {
+          const value = node.nodeValue.slice(0, 8192 - text.length).trim();
+          if (value) text += value + ' ';
+        } else if (node.nodeType === Node.ELEMENT_NODE && !node.matches(skip)) {
+          const style = getComputedStyle(node);
+          if (style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0'
+              || style.contentVisibility === 'hidden' || node.isContentEditable) return;
+          if (node.localName === 'details' && !node.open) {
+            for (let child = node.firstChild; child && ++examined < 4000; child = child.nextSibling) {
+              if (child.localName === 'summary') { visit(child, depth + 1); break; }
+            }
+            return;
+          }
+          for (let child = node.firstChild; child && examined < 4000 && text.length < 8192; child = child.nextSibling)
+            visit(child, depth + 1);
+        }
+      }
+      visit(document.documentElement, 0);
+      return text.trim().slice(0, 8192);
+    })()
+    """
+}
+
 /// The normal shortcut exceptions are profile preferences. Private overrides live only in memory.
 @MainActor @Observable
 final class PaletteShortcuts {
