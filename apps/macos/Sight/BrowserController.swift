@@ -2113,10 +2113,21 @@ extension BrowserController {
 }
 
 extension BrowserController {
-  func openMemoryCleanup() {
+  func canReviewForSleep(_ tab: BrowserTab) -> Bool {
+    guard ready, !isPrivateSelection, !tab.isPrivate, let page = page(for: tab.id) else { return false }
+    return releaseBlocker(for: tab.id, page: page) == nil
+  }
+
+  func openMemoryCleanup(forTab id: UUID? = nil) {
     guard ready, memoryCleanup == nil, diskCleanup == nil, libraryPanel == nil else { return }
+    var target: MemoryCleanup.Row?
+    if let id {
+      let space = session.selectedSpace
+      guard let tab = space.tabs.first(where: { $0.id == id }), canReviewForSleep(tab) else { return }
+      target = memoryRow(tab, in: space)
+    }
     dismissPalette()
-    memoryCleanup = MemoryCleanup(browser: self)
+    memoryCleanup = MemoryCleanup(browser: self, target: target)
   }
 
   func closeMemoryCleanup() {
@@ -2126,21 +2137,21 @@ extension BrowserController {
 
   func memoryRows(for panel: MemoryCleanup) -> [MemoryCleanup.Row] {
     guard memoryCleanup === panel, ready, panel.isPrivate == isPrivateSelection else { return [] }
-    let selectedID = session.selectedID
     return session.spaces.flatMap { space in
-      space.tabs.compactMap { tab in
-        guard tab.isPrivate == panel.isPrivate else { return nil }
-        let page = page(for: tab.id)
-        let document = page.map { MemoryCleanup.Document(instance: $0.instanceID, generation: $0.documentGeneration) }
-        let status: MemoryCleanup.Status
-        if tab.id == selectedID { status = .protected("Current tab") }
-        else if let page { status = releaseBlocker(for: tab.id, page: page).map { .protected($0) } ?? .available }
-        else if pages[tab.id] != nil { status = .protected("Engine manages this tab") }
-        else { status = .dormant }
-        return MemoryCleanup.Row(id: tab.id, title: tab.title ?? tab.url?.host ?? "New Tab",
-                                 space: space.name, document: document, status: status)
-      }
+      space.tabs.filter { $0.isPrivate == panel.isPrivate }.map { memoryRow($0, in: space) }
     }
+  }
+
+  private func memoryRow(_ tab: BrowserTab, in space: BrowserSpace) -> MemoryCleanup.Row {
+    let page = page(for: tab.id)
+    let document = page.map { MemoryCleanup.Document(instance: $0.instanceID, generation: $0.documentGeneration) }
+    let status: MemoryCleanup.Status
+    if tab.id == session.selectedID { status = .protected("Current tab") }
+    else if let page { status = releaseBlocker(for: tab.id, page: page).map { .protected($0) } ?? .available }
+    else if pages[tab.id] != nil { status = .protected("Engine manages this tab") }
+    else { status = .dormant }
+    return MemoryCleanup.Row(id: tab.id, title: tab.title ?? tab.url?.host ?? "New Tab",
+                             space: space.name, document: document, status: status)
   }
 
   private func releaseBlocker(for id: UUID, page: PageDriver) -> String? {

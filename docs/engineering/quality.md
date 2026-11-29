@@ -177,6 +177,10 @@ In the guest, VoiceOver read the release checkbox, review warning and 95,750,848
 
 A separate desktop run restored a 2,436 CSS-pixel scroll position and then navigated Back. Review found a same-document race when a router returned to the original URL during restoration. The regression test has the router scroll to the top on Back and checks it stays there after the final scheduled restore.
 
+On physical Apple silicon macOS 27.2.1, a 1280 × 840 WebKit window kept the foreground tab selected while its background tab’s context menu opened **Put Tab to Sleep…**. Cancelling left the action available. Confirming disabled it on the dormant row. Selecting the row restored the second fixture page, and Back reached the first. After typing in its form and switching away, the same review reported unsaved edits and kept the draft intact. An app-hosted test reloads the same URL between review and confirmation and verifies the replacement page stays loaded.
+
+The same physical run exposed right-clicks on rows being consumed by the drag gesture. With the context menu attached outside that gesture, both a tab menu and a nested group’s Rename Group command appeared. The native reorder, split, cross-window move and tear-off checks still passed, as did group reordering and restoration. In the extension-disabled Chromium host a loaded background page showed the sleep command disabled.
+
 ## Optional engine qualification
 
 The [Chromium trial](../research/chromium.md) records arm64 upstream-client results and repeat commands. The loopback check covers link navigation, an explicit renderer failure and reload, and regular/private cookie and local storage isolation. It disposes two successive private contexts and verifies that each context and its targets disappear from Chromium’s live lists.

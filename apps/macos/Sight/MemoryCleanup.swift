@@ -25,6 +25,7 @@ final class MemoryCleanup: Identifiable {
     var status: Status
   }
 
+  let target: Row?
   let profileName: String
   let isPrivate: Bool
   private weak var browser: BrowserController?
@@ -38,7 +39,8 @@ final class MemoryCleanup: Identifiable {
   private(set) var isLoading = false
   private(set) var isReleasing = false
 
-  init(browser: BrowserController) {
+  init(browser: BrowserController, target: Row? = nil) {
+    self.target = target
     self.browser = browser
     profileName = browser.profile.name
     isPrivate = browser.isPrivateSelection
@@ -55,6 +57,10 @@ final class MemoryCleanup: Identifiable {
     guard !isLoading, !isReleasing, preview == nil else { return }
     feedback = nil
     await readInventory()
+    if let target {
+      setSelected(true, id: target.id)
+      preparePreview()
+    }
   }
 
   private func readInventory() async {
@@ -64,7 +70,7 @@ final class MemoryCleanup: Identifiable {
     let previous = Dictionary(uniqueKeysWithValues: rows.compactMap { row in
       row.document.map { (row.id, $0) }
     })
-    var inventory = browser.memoryRows(for: self)
+    var inventory = target.map { [$0] } ?? browser.memoryRows(for: self)
     // Bounded parallelism lets ordinary pages answer while another renderer is busy.
     let indices = inventory.indices.filter { inventory[$0].status == .available }
     await withTaskGroup(of: (Int, Status).self) { group in
@@ -118,9 +124,20 @@ final class MemoryCleanup: Identifiable {
     defer { isReleasing = false }
     beforeBytes = Self.footprint()
     var released = 0
-    for row in preview {
+    for var row in preview {
       guard browser.memoryCleanup === self else { return }
-      if await browser.checkMemoryRow(row, in: self, releasing: true) == .dormant { released += 1 }
+      row.status = await browser.checkMemoryRow(row, in: self, releasing: true)
+      guard browser.memoryCleanup === self else { return }
+      if row.status == .dormant { released += 1 }
+      if target != nil {
+        if released == 1 { browser.closeMemoryCleanup() }
+        else {
+          rows = [row]
+          self.preview = nil
+          selection.removeAll()
+        }
+        return
+      }
     }
     guard browser.memoryCleanup === self else { return }
     self.preview = nil

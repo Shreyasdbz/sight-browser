@@ -433,6 +433,38 @@ final class BrowserJourneyTests: XCTestCase {
     app.typeKey(.escape, modifierFlags: [])
   }
 
+  func testBackgroundRowMenuReleasesOnlyAfterConfirmation() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+    visit(first, in: app)
+    assertTab("First Fixture", at: 0, in: app)
+    app.typeKey("t", modifierFlags: .command)
+    visit(second, in: app)
+    let row = app.buttons["tab-0"]
+    let action = app.menuItems["Put Tab to Sleep…"]
+    let sheet = app.sheets.firstMatch
+    for button in ["Cancel", "Put Tab to Sleep"] {
+      row.rightClick()
+      XCTAssertTrue(action.waitForExistence(timeout: 5))
+      XCTAssertTrue(action.isEnabled)
+      action.click()
+      XCTAssertTrue(sheet.buttons["Put Tab to Sleep"].waitForExistence(timeout: 5))
+      sheet.buttons[button].click()
+      XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+      assertAddress(second, in: app)
+    }
+    row.rightClick()
+    XCTAssertTrue(action.waitForExistence(timeout: 5))
+    XCTAssertFalse(action.isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+    row.click()
+    assertAddress(first, in: app)
+  }
+
   func testMemoryReviewReleasesOnlyChosenTabAndReopensItsPage() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
