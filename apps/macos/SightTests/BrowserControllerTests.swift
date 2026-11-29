@@ -7,8 +7,8 @@ import XCTest
 
 @testable import Sight
 
-final class BrowserControllerTests: XCTestCase {
-  private func removeProfileAfterTest(_ id: UUID) {
+private extension XCTestCase {
+  func removeProfileAfterTest(_ id: UUID) {
     addTeardownBlock {
       for attempt in 0...20 {
         do {
@@ -22,6 +22,9 @@ final class BrowserControllerTests: XCTestCase {
     }
   }
 
+}
+
+final class BrowserControllerTests: XCTestCase {
   @MainActor
   func testWindowRosterRestoresEachProfileAndRetiresClosedWindowsAcrossProfiles() async throws {
     let directory = temporaryDirectory()
@@ -94,6 +97,16 @@ final class BrowserControllerTests: XCTestCase {
     await final.start(original)
     let afterRecovery = try await final.device.stores(for: named).session.additionalWindows()
     XCTAssertFalse(afterRecovery.contains(id))
+    let last = try XCTUnwrap(final.controller(for: original))
+    last.openPrivateTab()
+    final.close(original)
+    let reopened = await final.open(from: last)
+    XCTAssertEqual(reopened, original)
+    let replacement = try XCTUnwrap(final.controller(for: original))
+    await final.start(original)
+    XCTAssertFalse(replacement.isPrivateSelection)
+    XCTAssertTrue(replacement.ready)
+    XCTAssertFalse(last.ready)
     await final.prepareToQuit()
     XCTAssertEqual(final.records.map(\.id), [original])
     XCTAssertEqual(final.records.first?.profile, named)

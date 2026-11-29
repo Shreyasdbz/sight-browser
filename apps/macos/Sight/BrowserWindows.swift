@@ -98,7 +98,7 @@ final class BrowserWindows {
   func open(from source: BrowserController) async -> UUID? {
     guard !quitting else { return nil }
     if lastWindowClosed { return first }
-    guard canWrite, source.ready else { return nil }
+    guard canWrite, source.ready, device.windows.contains(source) else { return nil }
     let id = UUID()
     let profile = source.profile.id
     let session = source.session
@@ -127,6 +127,7 @@ final class BrowserWindows {
     guard !quitting, let browser = controllers.removeValue(forKey: id) else { return }
     browser.didRestoreProfile = nil
     device.windows.remove(browser)
+    if device.lastKeyBrowser === browser { device.lastKeyBrowser = nil }
     let hasSibling = records.contains { $0.id != id && !closedThisRun.contains($0.id) }
     var deleteFiles = false
     if hasSibling {
