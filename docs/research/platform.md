@@ -2,9 +2,17 @@
 
 Treat documented API availability, Safari behavior, and behavior inside Sight as three different things. The release matrix needs real signed arm64 builds on macOS 15.4 and the current supported macOS, not only a Safari or Playwright run.
 
-SightCore supplies the starting point for Linux and Windows. Linux already runs the SwiftPM suite. The first Windows checkpoint is `swift test --package-path packages/sight-core` on a [native Windows Swift toolchain](https://www.swift.org/install/windows/), including session recovery, file handling, archive extraction and signature fixtures.
+SightCore supplies the starting point for Linux and Windows. Linux already runs the SwiftPM suite.
 
-The [pinned ZIPFoundation 0.9.20 release has reported Windows build failures](https://github.com/weichsel/ZIPFoundation/issues/392). [0.9.21 adds file-backed Windows support](https://github.com/weichsel/ZIPFoundation/releases/tag/0.9.21), while `VerifiedCRX` reads the validated payload with the [in-memory initializer](https://github.com/weichsel/ZIPFoundation/blob/0.9.21/Sources/ZIPFoundation/Archive+MemoryFile.swift). Before upgrading, qualify a Windows-capable reader against the existing signed-package and archive-limit fixtures and check the Swift Crypto module wiring. Renderer, keyboard, accessibility and packaging need to be exercised in a native app on each platform.
+## Windows core qualification
+
+1. Capture the OS, architecture and Swift version, then run `swift test --package-path packages/sight-core` on a [native Windows Swift toolchain](https://www.swift.org/install/windows/). Start with ARM64, which the pinned [Swift Crypto 3.15.1 README](https://github.com/apple/swift-crypto/blob/3.15.1/README.md) names. Track x64 separately. The SightCore manifest currently declares the explicit `Crypto` product for Linux only. Check the Windows linkage without changing the macOS CryptoKit path.
+2. Test a pinned file-backed ZIP candidate in isolation. [ZIPFoundation 0.9.20 has reported Windows build failures](https://github.com/weichsel/ZIPFoundation/issues/392). [0.9.21 adds Windows support](https://github.com/weichsel/ZIPFoundation/releases/tag/0.9.21) for file-backed archives and still [excludes Windows from its in-memory implementation](https://github.com/weichsel/ZIPFoundation/blob/0.9.21/Sources/ZIPFoundation/Archive%2BMemoryFile.swift). If `VerifiedCRX` needs a temporary ZIP, stage only the verified payload and confirm cleanup after success and failure.
+3. Run the existing signed-package, archive-limit, file-handling and session recovery fixtures on Windows and repeat them on Linux and macOS. Record exact toolchain versions and results before changing the pinned dependencies in the shipping build.
+
+Renderer, keyboard, accessibility and packaging need a separate native app run on each platform.
+
+## WebKit on macOS
 
 | Surface | What is known | What blocks release |
 | --- | --- | --- |
