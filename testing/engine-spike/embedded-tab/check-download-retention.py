@@ -7,6 +7,9 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+
+import plyvel
 
 from download_retention import inspect_retention
 
@@ -51,18 +54,76 @@ class DownloadRetentionTests(unittest.TestCase):
                 db.execute('DELETE FROM ' + table)
                 db.commit()
 
-    def test_security_metadata_and_shared_database_have_distinct_outcomes(self):
+    def test_only_matching_security_metadata_blocks_release(self):
         metadata = self.profile / 'DownloadMetadata'
         metadata.write_bytes(self.marker)
         with self.assertRaisesRegex(AssertionError, 'records remain'):
             self.inspect().require_session_only('Metadata')
         metadata.write_bytes(b'unrelated URL')
         self.inspect().require_session_only('Unrelated')
+
+    def test_compressed_live_value_blocks_release_without_raw_matches(self):
+        self.fixture.regular_marker = 'canary' * 128
+        marker = (self.base + '/attachment/' + self.fixture.regular_marker + '/').encode()
+        proto = self.profile / 'shared_proto_db'
+        with plyvel.DB(str(proto), create_if_missing=True):
+            pass
+        with plyvel.DB(str(proto / 'metadata'), create_if_missing=True, compression='snappy') as db:
+            db.put(b'key', marker)
+            db.compact_range()
+        result = self.inspect()
+        self.assertEqual(result.proto_file_matches, 0)
+        self.assertEqual(result.proto_record_matches, 1)
+        with self.assertRaisesRegex(AssertionError, 'live shared proto'):
+            result.require_session_only('Compressed entry')
+
+    def test_deleted_key_passes_without_mutating_the_original_store(self):
+        proto = self.profile / 'shared_proto_db'
+        with plyvel.DB(str(proto), create_if_missing=True) as db:
+            db.put(self.marker, b'transfer')
+            db.delete(self.marker)
+
+        def snapshot():
+            return {path.name: path.read_bytes() for path in proto.iterdir()}
+
+        before = snapshot()
+        result = self.inspect()
+        self.assertGreater(result.proto_file_matches, 0)
+        self.assertEqual(result.proto_record_matches, 0)
+        result.require_session_only('Deleted key')
+        self.assertEqual(before, snapshot())
+
+    def test_compressed_private_marker_blocks_observation(self):
+        self.fixture.private_marker = 'sensitive' * 128
+        proto = self.profile / 'shared_proto_db'
+        with plyvel.DB(str(proto), create_if_missing=True, compression='snappy') as db:
+            db.put(b'transfer', self.fixture.private_marker.encode())
+            db.compact_range()
+        with self.assertRaisesRegex(AssertionError, 'Private marker found in live'):
+            self.inspect()
+
+    def test_unavailable_or_unreadable_store_never_passes_release(self):
         proto = self.profile / 'shared_proto_db'
         proto.mkdir()
-        (proto / '000003.log').write_bytes(self.marker)
-        with self.assertRaisesRegex(AssertionError, 'logical verification'):
-            self.inspect().require_session_only('Shared store')
+        (proto / '000003.log').write_bytes(b'unrelated')
+        with patch.dict('sys.modules', {'plyvel': None}):
+            with self.assertRaisesRegex(AssertionError, 'logical verification'):
+                self.inspect().require_session_only('Unknown')
+        with self.assertRaisesRegex(AssertionError, 'Cannot verify'):
+            self.inspect()
+
+    def test_damaged_table_never_reports_zero_live_matches(self):
+        proto = self.profile / 'shared_proto_db'
+        with plyvel.DB(str(proto), create_if_missing=True) as db:
+            db.put(b'transfer', self.marker)
+            db.compact_range()
+        table, = proto.glob('*.ldb')
+        with table.open('r+b') as f:
+            first = f.read(1)
+            f.seek(0)
+            f.write(bytes([first[0] ^ 1]))
+        with self.assertRaisesRegex(AssertionError, 'Cannot verify'):
+            self.inspect()
 
     def test_missing_control_or_private_marker_fails_observation(self):
         journal = self.root / 'fixture-journal'

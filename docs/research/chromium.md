@@ -158,14 +158,28 @@ On arm64 macOS 27.2.1 we compared the merged download build with a disposable bu
 
 In a second trial the fixture saved one attachment and killed its own app during the next transfer. The immediate SQLite snapshot had zero download rows. The current LevelDB values for both GUIDs contained their original URLs. Safe Browsing’s `DownloadMetadata` held the completed attachment URL. After recovery and normal Quit, SQLite held a completed row and a cancelled row. The outcome repeated with the candidate installed as a replacement and with the candidate on both launches. The saved bytes, regular HttpOnly cookie, unrelated navigation and rendered zoom survived. The partial destination stayed absent, and the next launch reclaimed the dead process’s scratch directory. Chromium’s own download-removal notification participates in Safe Browsing cleanup. [Safe Browsing metadata owner](https://github.com/chromium/chromium/blob/158.0.8127.89/chrome/browser/safe_browsing/incident_reporting/download_metadata_manager.cc#L475-L487)
 
-Run the following on a disposable study. The strict command currently exits with a retention failure. For upgrade qualification, pass the old study as the first argument and the candidate with `--relaunch-with`. Add `--force-exit` to interrupt an active transfer and check the recovered profile. Without the strict option the command reports engine records and still requires the visible list, saved files, cookie, unrelated navigation and private-marker checks to pass.
+We then opened the native Downloads page in a disposable Chrome-style CEF window using the same pinned engine and regular request context. Each run started with an independent copy of the two-transfer fixture. We removed the exit preference from the three Clear All comparison copies. The window showed both entries, and pressing Clear All emptied the visible list. After a clean close we measured the following on disk.
+
+| Starting point and action | SQLite download rows | Live shared LevelDB records with a transfer URL | Attachment URLs in Safe Browsing metadata |
+| --- | ---: | ---: | ---: |
+| Recovered profile before opening the window | 2 | 2 | 1 |
+| Recovered profile, close without clearing | 2 | 0 | 1 |
+| Recovered profile, press Clear All and close | 0 | 0 | 1 |
+| Immediate crash snapshot, press Clear All after recovery and close | 0 | 0 | 1 |
+| Recovered profile, close with the exit preference enabled | 0 | 0 | 1 |
+
+The unrelated visit, stored cookie and per-host zoom setting survived each run. Clear All removed the SQLite entries. Opening and closing the control window was already sufficient to clear the matching live LevelDB entries. Every run retained the completed attachment URL in `DownloadMetadata`.
+
+Marking a download transient would skip ordinary History insertion. The crash-recovery writer has a separate persistence decision, and Chromium’s time-range removal skips active transfers. We will keep this feature gated and qualify all three stores on engine upgrades. These results do not justify maintaining a Chromium fork for the transient flag alone. [History writer](https://github.com/chromium/chromium/blob/158.0.8127.89/chrome/browser/download/download_history.cc#L889-L909) · [Recovery writer](https://github.com/chromium/chromium/blob/158.0.8127.89/components/download/internal/common/in_progress_download_manager.cc#L563-L589) · [Removal of finished transfers](https://github.com/chromium/chromium/blob/158.0.8127.89/content/browser/download/download_manager_impl.cc#L1244-L1278)
+
+Use a disposable study and a QA Python environment with Snappy-enabled LevelDB and `plyvel==1.5.1` installed. The strict command currently exits with a retention failure. For upgrade qualification, pass the old study as the first argument and the candidate with `--relaunch-with`. Add `--force-exit` to interrupt an active transfer and check the recovered profile. Without the strict option the command reports engine records and still requires the visible list, saved files, cookie, unrelated navigation and private-marker checks to pass.
 
 ```sh
 python3 testing/engine-spike/embedded-tab/check-download-retention.py
 python3 testing/engine-spike/embedded-tab/check-downloads.py "$study/build/ChromiumStudy.app" --require-session-only
 ```
 
-A matching URL in the shared LevelDB files requires logical inspection of the owning store. Raw bytes can belong to obsolete entries, and a raw scan can miss compressed values. A zero byte-match count alone cannot establish erasure. The two-transfer trial used a fresh database with one log and no sorted tables, allowing the current values to be reconstructed from its ordered batches.
+The check opens temporary copies of the shared LevelDB stores. It reads current keys and values with checksum verification, reports regular transfer URL matches, and fails on private markers. It also scans raw profile bytes for private markers. For regular transfers it reports obsolete file bytes separately from live records. Strict qualification requires a readable store whenever one exists.
 
 ### Find in the displayed Chromium tab
 
