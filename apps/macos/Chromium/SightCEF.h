@@ -9,6 +9,11 @@ FOUNDATION_EXPORT NSURL *_Nullable SightCEFDownloadDirectory(void);
 /// Call after all pages have been closed, while AppKit still owns the main loop.
 FOUNDATION_EXPORT void SightCEFShutdown(void (^finished)(void));
 
+/// Metadata readers supported by the pinned regular-profile Chromium host.
+typedef NS_ENUM(NSInteger, SightCEFStorageKind) {
+  SightCEFStorageKindIndexedDB, SightCEFStorageKindServiceWorkers
+};
+
 /// An empty profile name selects off-the-record storage. Share one instance per private session.
 @interface SightCEFContext : NSObject
 - (instancetype)initWithProfile:(NSString *_Nullable)profile;
@@ -16,11 +21,11 @@ FOUNDATION_EXPORT void SightCEFShutdown(void (^finished)(void));
 - (void)visitCookieDomainsDeleting:(NSSet<NSString *> *)domains
                         completion:(void (^)(NSDictionary<NSString *, NSNumber *> *_Nullable))completion
     NS_SWIFT_NAME(visitCookieDomains(deleting:completion:));
-/// Enumerates regular IndexedDB footprints. Deletes only keys that remain in the reviewed context.
-/// A nil reply indicates inspection or removal failed. No interactive browser view is created.
-- (void)visitDatabaseStorageDeleting:(NSSet<NSString *> *)keys
-                          completion:(void (^)(NSArray<NSDictionary<NSString *, NSString *> *> *_Nullable))completion
-    NS_SWIFT_NAME(visitDatabaseStorage(deleting:completion:));
+/// Reads regular storage metadata or removes the reviewed identifiers in this context.
+/// A nil reply indicates a failure, including unacknowledged or partial worker removal.
+- (void)visitStorage:(SightCEFStorageKind)kind deleting:(NSSet<NSString *> *)identifiers
+          completion:(void (^)(NSArray<NSDictionary<NSString *, NSString *> *> *_Nullable))completion
+    NS_SWIFT_NAME(visitStorage(_:deleting:completion:));
 @end
 
 typedef NS_ENUM(NSInteger, SightCEFEvent) {

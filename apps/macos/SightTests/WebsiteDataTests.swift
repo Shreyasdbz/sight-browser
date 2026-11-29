@@ -15,7 +15,7 @@ final class WebsiteDataTests: XCTestCase {
       removals.append(selected)
       domains = nil
       return true
-    }, readDatabases: { [] }, removeDatabases: { _ in false }, didStartRemoval: { _ in })
+    }, readDatabases: { [] }, removeDatabases: { _ in false }, visitWorkers: { _ in [] }, didStartRemoval: { _ in })
     let host = DiskCleanup.Item(site: "example.test", category: .cookies)
     await panel.reload()
     XCTAssertEqual(panel.sites.map(\.cookieCount), [1, 2])
@@ -55,7 +55,7 @@ final class WebsiteDataTests: XCTestCase {
       rows.removeAll { keys.contains($0.key) }
       canInspect = false
       return true
-    }, didStartRemoval: { _ in })
+    }, visitWorkers: { _ in [] }, didStartRemoval: { _ in })
     await panel.reload()
     XCTAssertEqual(Set(panel.sites.map(\.id)).count, 4)
     XCTAssertEqual(panel.counts[.indexedDB], 3)
@@ -85,6 +85,48 @@ final class WebsiteDataTests: XCTestCase {
     panel.close()
     await panel.confirm()
     XCTAssertEqual(removed, [[selected.site]])
+  }
+
+  @MainActor
+  func testWorkerCleanupRequiresAReceiptAndRetriesOnlySurvivingRegistrations() async throws {
+    let scope = "https://app.test/mail/"
+    var workers = ["one", "two", "three"].map {
+      DiskCleanup.WorkerRegistration(token: $0, scopeURL: scope, embeddedUnder: "https://" + $0 + ".test")
+    }
+    var requests: [Set<String>] = []
+    let panel = DiskCleanup(profileName: "Fixture", readCookies: { [:] }, removeCookies: { _ in false },
+                            readDatabases: { [] }, removeDatabases: { _ in false }, visitWorkers: { tokens in
+      if tokens.isEmpty { return workers }
+      requests.append(tokens)
+      if requests.count == 1 {
+        workers.removeAll { $0.token == "one" }
+        return nil
+      }
+      workers.removeAll { tokens.contains($0.token) }
+      return requests.count == 3 ? nil : workers
+    }, didStartRemoval: { _ in })
+    await panel.reload()
+    let first = DiskCleanup.Item(site: "one", category: .workers)
+    let second = DiskCleanup.Item(site: "two", category: .workers)
+    panel.setSelected(true, item: first)
+    panel.setSelected(true, item: second)
+    panel.preparePreview()
+    await panel.confirm()
+    XCTAssertEqual(requests, [["one", "two"]])
+    XCTAssertEqual(panel.selection, [second])
+    XCTAssertEqual(panel.feedback, "Chromium couldn’t confirm removal. Review the refreshed list.")
+    panel.preparePreview()
+    await panel.confirm()
+    XCTAssertEqual(requests, [["one", "two"], ["two"]])
+    XCTAssertEqual(panel.feedback, "Chromium confirmed the selected service workers were unregistered.")
+    XCTAssertEqual(panel.sites.map(\.reviewName), [scope + " · Embedded under https://three.test"])
+
+    // An empty follow-up inventory cannot supply a missing engine receipt.
+    panel.setSelected(true, item: .init(site: "three", category: .workers))
+    panel.preparePreview()
+    await panel.confirm()
+    XCTAssertTrue(panel.sites.isEmpty)
+    XCTAssertEqual(panel.feedback, "Chromium couldn’t confirm removal. Review the refreshed list.")
   }
 
   @MainActor
