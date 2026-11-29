@@ -42,6 +42,8 @@ typedef NS_ENUM(NSInteger, SightCEFDownloadState) {
 /// Explicit web-link navigation from this tab. The flag selects the new tab when true.
 @property(nonatomic, copy, nullable) void (^linkTabRequested)(NSURL *, BOOL);
 @property(nonatomic, copy, nullable) void (^downloadRequested)(SightCEFDownload *, NSString *);
+/// Current main-frame URL while a live, completed fixture document is displayed.
+@property(nonatomic, readonly, nullable) NSURL *settledDocumentURL;
 @property(nonatomic, readonly) BOOL canGoBack;
 @property(nonatomic, readonly) BOOL canGoForward;
 - (void)openURL:(NSURL *)url;

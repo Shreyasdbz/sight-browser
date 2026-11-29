@@ -23,7 +23,7 @@ Search spans the current profile’s Spaces. Dormant tabs contribute their saved
 
 With a regular page loaded, choose **File → Share Page…** or press **Cmd+K** and search for **Notes** or **Reminders**. Choose **Share Page…** to preview the committed web address in the macOS share picker. Pick a destination and complete or cancel its composer. An unsubmitted address draft stays in the address field. The picker receives a single URL, including its query and fragment.
 
-macOS determines which destinations are available on each Mac. Private tabs keep sharing disabled. Sight uses the system picker for this handoff, following Search’s File menu workflow. [AppKit sharing picker](https://developer.apple.com/documentation/appkit/nssharingservicepicker) · [Search’s implementation](https://github.com/driceroland/Search/blob/10ed7b29db4b90f60fd9abf31355b073d2d5bec4/Sources/Search/Sharing.swift)
+In Split View the picker uses the selected pane’s address. macOS determines which destinations are available on each Mac. Private tabs keep sharing disabled. Sight uses the system picker for this handoff, following Search’s File menu workflow. [AppKit sharing picker](https://developer.apple.com/documentation/appkit/nssharingservicepicker) · [Search’s implementation](https://github.com/driceroland/Search/blob/10ed7b29db4b90f60fd9abf31355b073d2d5bec4/Sources/Search/Sharing.swift)
 
 ## Managing website data
 

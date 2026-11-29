@@ -81,6 +81,10 @@ def verify(app, controls, server, events, observer_port, observed):
         def present(identifier):
             return control('exists', identifier, required=False).returncode == 0
 
+        def share_state(expected):
+            until(lambda: control('menu-state', 'Share Page…').stdout.strip() == expected,
+                  'Share Page ' + expected)
+
         def accessible_document():
             until(lambda: control('accessible-document', required=False).returncode == 0,
                   'Chromium web area and field in the native accessibility tree')
@@ -108,11 +112,19 @@ def verify(app, controls, server, events, observer_port, observed):
             subprocess.run(['open', '-a', str(app)], check=True)
             control('standard-window')
             until(lambda: int(control('window-width').stdout) == 1280, 'standard test window')
+            share_state('disabled')
             control('address', f'http://127.0.0.1:{observer_port}/outside')
             until(lambda: present('page-error'), 'off-fixture address rejection')
+            share_state('disabled')
             first = step('address', base + '/regular', 'regular', 'empty,empty')
             until(lambda: present('chromium-page-alloy'), 'effective embedded Alloy runtime')
             accessible_document()
+            share_state('enabled')
+            control('menu-select', 'Share Page…')
+            until(lambda: control('share-preview', required=False).returncode == 0,
+                  'loopback address in the native share picker')
+            control('dismiss-share')
+            until(lambda: control('share-preview', required=False).returncode != 0, 'picker dismissed')
             root_arg = next(arg for _, args in engine_helpers(app, sight.pid) for arg in args.split()
                             if arg.startswith('--user-data-dir='))
             scratch = Path(root_arg.partition('=')[2])
@@ -175,6 +187,7 @@ def verify(app, controls, server, events, observer_port, observed):
 
             private()
             private_load = step('address', base + '/private', 'private', 'empty,empty')
+            share_state('disabled')
             assert math.isclose(float(private_load['ratio']), default_ratio)
             step('duplicate-tab', '', 'private', 'mode=private,private')
             until(lambda: present('tab-2'), 'private copy opened')
@@ -245,9 +258,11 @@ def verify(app, controls, server, events, observer_port, observed):
                 except ProcessLookupError:
                     pass
             until(lambda: present('page-error'), 'renderer termination in native chrome')
+            share_state('disabled')
             step('press', 'reload', 'second', marker)
             assert tab_id('second') == identity
             until(lambda: not present('page-error'), 'renderer recovered')
+            share_state('enabled')
             control('quit')
             assert sight.wait(timeout=12) == 0 and not scratch.exists()
             print('PASS renderer recovery, regular state retention and clean disposal at Quit', flush=True)
