@@ -63,6 +63,19 @@ enum PinIcon {
 }
 
 struct PinTile: View {
+  struct Identity: Hashable {
+    let profile: UUID?
+    let tab: UUID
+    let home: URL
+  }
+
+  static func label(for pin: BrowserPin) -> String {
+    let saved = pin.savedTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard saved.isEmpty else { return saved }
+    let host = pin.home.host ?? pin.home.absoluteString
+    return host.hasPrefix("www.") && host.count > 4 ? String(host.dropFirst(4)) : host
+  }
+
   let browser: BrowserController
   let tab: BrowserTab
   let home: URL
@@ -85,10 +98,7 @@ struct PinTile: View {
       if let icon {
         Image(nsImage: icon).resizable().scaledToFit().frame(width: 19, height: 19)
       } else {
-        let host = home.host ?? "?"
-        let display = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        let name = tab.pin?.savedTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        Text(String((name.isEmpty ? display : name).prefix(1)).uppercased())
+        Text(String((tab.pin.map(Self.label) ?? "?").prefix(1)).uppercased())
           .font(.system(size: 17, weight: .semibold, design: .rounded))
       }
     }

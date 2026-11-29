@@ -1462,10 +1462,12 @@ final class BrowserControllerTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let browser = BrowserController(sessionDirectory: directory)
     await browser.start()
-    let home = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
+    let nonce = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    let base = "http://127.0.0.1:8765/pin-icon-test/\(nonce)/"
+    let home = try XCTUnwrap(URL(string: base + "page"))
     browser.addressText = home.absoluteString
     XCTAssertTrue(browser.submitAddress())
-    let loaded = await waitUntil { browser.library.history.first?.title == "First Fixture" }
+    let loaded = await waitUntil { browser.library.history.first?.title == "Icon fixture" }
     XCTAssertTrue(loaded)
     let page = try XCTUnwrap(browser.selectedPage?.webView)
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMInRkKAAKKAUTzptazAAAAAElFTkSuQmCC"
@@ -1479,6 +1481,18 @@ final class BrowserControllerTests: XCTestCase {
     try await declare("data:image/png;base64," + png)
     let icon = await PinIcon.read(from: page, home: home)
     XCTAssertNotNil(icon)
+    let cookie = try await page.evaluateJavaScript("document.cookie") as? String
+    XCTAssertTrue(cookie?.contains("pin_fixture=yes") == true)
+    try await declare(base + "icon")
+    let anonymous = await PinIcon.read(from: page, home: home)
+    XCTAssertNotNil(anonymous)
+    for path in ["redirect", "oversize"] {
+      try await declare(base + path)
+      let rejected = await PinIcon.read(from: page, home: home)
+      XCTAssertNil(rejected, path)
+    }
+    let targetCount = try await URLSession.shared.data(from: XCTUnwrap(URL(string: base + "counts"))).0
+    XCTAssertEqual(String(decoding: targetCount, as: UTF8.self), "0")
     let otherHome = try XCTUnwrap(URL(string: "http://localhost:8765/"))
     let otherOrigin = await PinIcon.read(from: page, home: otherHome)
     XCTAssertNil(otherOrigin)

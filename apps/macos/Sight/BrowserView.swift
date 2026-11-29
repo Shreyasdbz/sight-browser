@@ -130,8 +130,12 @@ struct BrowserView: View {
     .toolbar {
       if usesIntegratedTitlebar {
         ToolbarItemGroup(placement: .navigation) {
-          navigationButtons
-          control("Home", image: "house", id: "go-home", action: browser.goHome)
+          Group {
+            navigationButtons
+            control("Home", image: "house", id: "go-home", action: browser.goHome)
+          }
+          .disabled(!browser.ready || showAddressOverlay || browser.palette != nil)
+          .accessibilityHidden(showAddressOverlay || browser.palette != nil)
         }
       }
     }
@@ -826,7 +830,7 @@ struct BrowserView: View {
     let title =
       tab.title.flatMap { $0.isEmpty ? nil : $0 }
       ?? tab.pin?.home.host ?? tab.url?.host ?? "New Tab"
-    let pinTitle = tab.pin?.savedTitle ?? tab.pin?.home.host ?? title
+    let pinTitle = tab.pin.map(PinTile.label) ?? title
     let index = space.tabs.firstIndex { $0.id == tab.id } ?? 0
     let selected = browser.session.selectedID == tab.id
     return Button {
@@ -835,7 +839,7 @@ struct BrowserView: View {
     } label: {
       if asTile, let home = tab.pin?.home {
         PinTile(browser: browser, tab: tab, home: home, selected: selected)
-          .id(tab.id)
+          .id(PinTile.Identity(profile: browser.profile.id, tab: tab.id, home: home))
       } else {
         Label(title, systemImage: tab.isPrivate ? "eye.slash" : tab.isLocalDocument ? "doc.text" : (tab.pin == nil ? "globe" : "pin"))
           .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 5)
