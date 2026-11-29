@@ -1168,7 +1168,7 @@ final class BrowserController {
   /// Only the committed regular page address is offered to the system share picker.
   var shareablePageURL: URL? {
     guard !isPrivateSelection, !status.isLoading, status.error == nil,
-      let url = addressForCopy, selectedPage?.webView.url == url else { return nil }
+      let url = addressForCopy, selectedNavigationPage?.settledDocumentURL == url else { return nil }
     return url
   }
 

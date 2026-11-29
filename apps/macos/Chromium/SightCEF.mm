@@ -194,7 +194,7 @@ class FixtureRequests final : public CefRequestContextHandler, public CefResourc
 - (void)creationFailed;
 - (void)finishClosingIfReady;
 - (void)finishFind:(int)identifier count:(int)count active:(int)active;
-@property(nonatomic) BOOL hasFindDocument;
+@property(nonatomic) BOOL hasLoadedDocument;
 @property(nonatomic, readonly) BOOL closing;
 @end
 
@@ -235,7 +235,7 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
     return true;
   }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override {
-    page_.hasFindDocument = NO;
+    page_.hasLoadedDocument = NO;
     [page_ clearPageFind];
     downloads_->browserGone();
     page_ = nil;
@@ -269,12 +269,12 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
   }
   void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
     if (!frame->IsMain()) return;
-    page_.hasFindDocument = NO;
+    page_.hasLoadedDocument = NO;
     [page_ clearPageFind];
   }
   void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status) override {
     if (frame->IsMain())
-      page_.hasFindDocument = status > 0 && fixtureURL([NSURL URLWithString:nativeString(frame->GetURL())]);
+      page_.hasLoadedDocument = status > 0 && fixtureURL([NSURL URLWithString:nativeString(frame->GetURL())]);
   }
   void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) override {
     if (!frame->IsMain()) return;
@@ -289,7 +289,7 @@ class PageClient final : public CefClient, public CefLifeSpanHandler, public Cef
     if (frame->IsMain() && code != ERR_ABORTED) notify(SightCEFEventFailed, nil);
   }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override {
-    page_.hasFindDocument = NO;
+    page_.hasLoadedDocument = NO;
     [page_ clearPageFind];
     downloads_->cancelAll();
     notify(SightCEFEventTerminated, nil);
@@ -383,6 +383,13 @@ struct PageFindStep {
   if (_browser) { _browser->GetMainFrame()->LoadURL(url.absoluteString.UTF8String); _pending = nil; }
   else { _pending = url; [self startIfAttached]; }
 }
+- (NSURL *)settledDocumentURL {
+  if (_closed || !_browser || !self.hasLoadedDocument || _browser->IsLoading()) return nil;
+  auto frame = _browser->GetMainFrame();
+  if (!frame || !frame->IsValid()) return nil;
+  NSURL *url = [NSURL URLWithString:nativeString(frame->GetURL())];
+  return fixtureURL(url) ? url : nil;
+}
 - (BOOL)canGoBack { return _browser && _browser->CanGoBack(); }
 - (BOOL)canGoForward { return _browser && _browser->CanGoForward(); }
 - (void)goBack {
@@ -405,7 +412,7 @@ struct PageFindStep {
   // FindTabHelper removes CR before deciding whether to start a new session. A CR-only
   // query produces no OnFindResult and must complete here.
   NSString *query = [text stringByReplacingOccurrencesOfString:@"\r" withString:@""];
-  if (!_browser || _closed || !self.hasFindDocument || _browser->IsLoading() || !query.length) {
+  if (!_browser || _closed || !self.hasLoadedDocument || _browser->IsLoading() || !query.length) {
     [self clearPageFind];
     completion(-1, 0);
     return;

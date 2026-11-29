@@ -290,13 +290,20 @@ case "download-progress":
   print(fraction.doubleValue)
 case "close": key(13, .maskCommand)
 case "quit": guard app.terminate() else { exit(4) }
-case "menu-state", "duplicate-tab":
+case "share-preview", "dismiss-share":
+  guard descendants(window).contains(where: {
+    attr($0, "AXRole") as? String == "AXPopover" && descendants($0).contains { hasText($0, "127.0.0.1") }
+  }) else { exit(4) }
+  if action == "dismiss-share" {
+    guard let address = find("address"), click(address, in: window) else { exit(4) }
+  }
+case "menu-state", "menu-select", "duplicate-tab":
   let title = action == "duplicate-tab" ? "Duplicate Tab" : value
   guard let menuBar = attr(root, "AXMenuBar"),
     let item = descendants(menuBar as! AXUIElement).first(where: {
       attr($0, "AXRole") as? String == "AXMenuItem" && attr($0, "AXTitle") as? String == title
     }), let enabled = attr(item, "AXEnabled") as? Bool else { exit(4) }
-  if action == "duplicate-tab" {
+  if action != "menu-state" {
     guard enabled, AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else { exit(4) }
   } else { print(enabled ? "enabled" : "disabled") }
 case "exists": guard find(value) != nil else { exit(4) }

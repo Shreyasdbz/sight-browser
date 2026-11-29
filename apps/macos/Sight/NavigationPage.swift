@@ -67,6 +67,8 @@ enum NavigationChange {
 protocol NavigationPage: AnyObject {
   var instanceID: UUID { get }
   var contentView: NSView { get }
+  /// Live main-frame address for page actions after the engine has settled.
+  var settledDocumentURL: URL? { get }
   var canGoBack: Bool { get }
   var canGoForward: Bool { get }
   func open(_ url: URL, restoring: Bool)
@@ -81,6 +83,7 @@ protocol NavigationPage: AnyObject {
 
 extension PageDriver: NavigationPage {
   var contentView: NSView { displayedView }
+  var settledDocumentURL: URL? { webView.isLoading ? nil : webView.url }
   var canGoBack: Bool { webView.canGoBack }
   var canGoForward: Bool { webView.canGoForward }
   func close() {}
@@ -110,6 +113,7 @@ final class ChromiumPage: NavigationPage {
   private var committed: URL?
   private var lastAddress: URL?
   var contentView: NSView { native }
+  var settledDocumentURL: URL? { native.settledDocumentURL }
   var canGoBack: Bool { native.canGoBack }
   var canGoForward: Bool { native.canGoForward }
 
