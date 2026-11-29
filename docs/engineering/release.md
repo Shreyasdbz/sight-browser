@@ -11,11 +11,24 @@
 ## Railway
 
 - Verify the intended workspace and billing policy with the maintainer. [Railway pricing](https://docs.railway.com/pricing) limits free usage; no promise of unlimited or perpetually free hosting. Separate staging and production and limit tokens to the necessary project/environment (or workspace for initial provisioning).
-- Plan the marketing site (`apps/web-site`) independently. The [workspace folder](../adr/0010-workspace-folder.md) uses the user’s file provider. Release downloads can remain on GitHub Releases. Use provisioned Railway service variables for runtime secrets, references for private connection strings, and non-secret examples in repo. Keep deployment/signing CI credentials in approved secret stores, not app bundles.
+- Stage the marketing site (`apps/web-site`) independently. The [workspace folder](../adr/0010-workspace-folder.md) uses the user’s file provider. Release downloads can remain on GitHub Releases. Use provisioned Railway service variables for runtime secrets, references for private connection strings, and non-secret examples in repo. Keep deployment/signing CI credentials in approved secret stores, not app bundles.
 - Before production: version builds/config, pin the runtime, validate health/readiness and domain/TLS in staging, establish resource limits, budgets and alert ownership, run smoke and rollback drills. If storing state, validate migration reversibility/forward recovery, backups and restore; collect redacted structured metrics only. Production promotion follows approval and checks, not automatic first deploy.
 - Local app state, export, and optional service shutdown must be tested independently. The website can deploy to Railway. The native app and its folder integration run on the user’s Mac.
 
 **Current state:** The maintainer confirmed the account token works for Railway project listing. There is no Sight infrastructure or approved deployment. Confirm the target workspace and billing policy before creating resources.
+
+### Website preview
+
+From the repository root, build the same container Railway will use. While it runs, open the home page and check the health endpoint from another terminal.
+
+```sh
+docker build -t sight-web-site apps/web-site
+docker run --rm -e PORT=8080 -p 127.0.0.1:8080:8080 sight-web-site
+curl --fail http://127.0.0.1:8080/
+curl --fail -H 'Host: healthcheck.railway.app' http://127.0.0.1:8080/health
+```
+
+In the Railway staging service, set **Root Directory** to `/apps/web-site` and **Railway Config File** to `/apps/web-site/railway.json`. The service uses Railway’s injected `PORT` and `/health` for readiness. Keep staging on the private network until the project is cleared for public access. The preview uses the existing Full Vertical engineering capture and the 64-pixel rendition of the macOS icon. Replace the capture and add the signed download when they are ready for publication. [Railway monorepo settings](https://docs.railway.com/deployments/monorepo) · [Railway health checks](https://docs.railway.com/deployments/healthchecks)
 
 ## macOS app icon
 
