@@ -150,7 +150,31 @@ int main(int argc, char** argv) { @autoreleasepool {
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     char line[32];
     while (fgets(line, sizeof(line), stdin)) {
-      if (!alloyStudy() && strcmp(line, "new-private\n") == 0) {
+      if (alloyStudy() && strcmp(line, "frame-id\n") == 0) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (!alloyBrowser) return;
+          auto* frame = alloyBrowser->get_main_frame(alloyBrowser);
+          if (!frame) return;
+          auto id = frame->get_identifier(frame);
+          cef_string_utf8_t text = {};
+          if (id) cef_string_utf16_to_utf8(id->str, id->length, &text);
+          printf("frame=%s\n", text.str ? text.str : "");
+          fflush(stdout);
+          cef_string_utf8_clear(&text);
+          if (id) cef_string_userfree_free(id);
+          frame->base.release(&frame->base);
+        });
+      } else if (alloyStudy() && (strcmp(line, "mute\n") == 0 || strcmp(line, "unmute\n") == 0)) {
+        const bool muted = line[0] == 'm';
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (!alloyBrowser) return;
+          auto* host = alloyBrowser->get_host(alloyBrowser);
+          host->set_audio_muted(host, muted);
+          printf("muted=%d\n", host->is_audio_muted(host));
+          fflush(stdout);
+          host->base.release(&host->base);
+        });
+      } else if (!alloyStudy() && strcmp(line, "new-private\n") == 0) {
         dispatch_async(dispatch_get_main_queue(), ^{ openPrivate(); });
       }
     }
