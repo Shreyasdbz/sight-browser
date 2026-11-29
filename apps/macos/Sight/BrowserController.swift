@@ -1227,6 +1227,14 @@ final class BrowserController {
     return true
   }
 
+  func renameTab(_ id: UUID, to name: String) {
+    guard ready, let tab = session.tab(id) else { return }
+    session.renameTab(id, to: name)
+    guard session.tab(id)?.customName != tab.customName else { return }
+    refreshPalette()
+    if tab.isRestorable { save() }
+  }
+
   func togglePin(_ id: UUID) {
     guard ready, let tab = session.tab(id) else { return }
     if tab.pin == nil { session.pinTab(id) } else { session.unpinTab(id) }
@@ -2153,7 +2161,7 @@ extension BrowserController {
     else if let page { status = releaseBlocker(for: tab.id, page: page).map { .protected($0) } ?? .available }
     else if pages[tab.id] != nil { status = .protected("Engine manages this tab") }
     else { status = .dormant }
-    return MemoryCleanup.Row(id: tab.id, title: tab.title ?? tab.url?.host ?? "New Tab",
+    return MemoryCleanup.Row(id: tab.id, title: tab.displayTitle ?? tab.url?.host ?? "New Tab",
                              space: space.name, document: document, status: status)
   }
 

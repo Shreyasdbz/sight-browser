@@ -316,3 +316,103 @@ import Testing
   #expect(try SharedProfile.decode(reply) == shared)
   #expect(!String(decoding: reply, as: UTF8.self).contains("private.example"))
 }
+
+@Test func tabNamesFollowTheTabAndOnlyPinnedNamesEnterTheSharedJournal() throws {
+  let home = URL(string: "https://example.test/home")!
+  let live = URL(string: "https://example.test/next")!
+  let library = BrowsingLibrary()
+  let writer = UUID()
+  var source = BrowserSession()
+  let ordinary = source.open(url: home)
+  source.renameTab(ordinary, to: "  Research notes  ")
+  source.update(ordinary, url: live, title: "Document headline")
+  let secret = source.open(url: home, isPrivate: true)
+  source.renameTab(secret, to: "Private notes")
+  let pin = source.open(url: home)
+  source.update(pin, url: home, title: "Original pin")
+  source.pinTab(pin)
+  let regular = PaletteSearch(session: source, library: library, isPrivate: false, text: [:])
+  for query in ["research", "DOCUMENT HEADLINE", "notes headline"] {
+    let result = try #require(regular.matches(query).first)
+    #expect(result.id == .tab(ordinary) && result.title == "Research notes")
+  }
+  #expect(regular.matches("Private notes").isEmpty)
+  let privateIndex = PaletteSearch(session: source, library: library, isPrivate: true, text: [:])
+  #expect(privateIndex.matches("Private notes").first?.id == .tab(secret))
+  source.close(ordinary)
+  let archive = try WorkspaceArchive.encode(source)
+  var restored = try WorkspaceArchive.decode(archive)
+  #expect(
+    restored.tab(secret) == nil
+      && !String(decoding: archive, as: UTF8.self).contains("Private notes"))
+  let reopened = restored.reopenLast()
+  #expect(reopened == ordinary)
+  #expect(restored.tab(ordinary)?.displayTitle == "Research notes")
+  restored.renameTab(ordinary, to: " \n ")
+  #expect(restored.tab(ordinary)?.displayTitle == "Document headline")
+
+  func profile() -> SharedProfile {
+    SharedProfile(id: nil, name: "Default", session: source, library: library)
+  }
+  var journal = try ProfileJournal(importing: profile(), writer: writer)
+  var receiver = BrowserSession()
+  var peerLibrary = BrowsingLibrary()
+  func receive() throws {
+    let bytes = try journal.encode()
+    let json = String(decoding: bytes, as: UTF8.self)
+    #expect(!json.contains("Research notes") && !json.contains("Private notes"))
+    let received = try ProfileJournal.decode(bytes, for: nil).resolved()
+    try received.apply(to: nil, session: &receiver, library: &peerLibrary)
+  }
+  source.renameTab(pin, to: "Handbook")
+  try journal.record(profile(), writer: writer)
+  try receive()
+  #expect(receiver.tab(pin)?.displayTitle == "Handbook" && receiver.tab(pin)?.isUnopenedPin == true)
+  receiver.select(pin)
+  receiver.update(pin, url: live, title: "Peer page")
+  source.renameTab(pin, to: "Reference")
+  try journal.record(profile(), writer: writer)
+  try receive()
+  #expect(receiver.tab(pin)?.displayTitle == "Reference")
+  #expect(receiver.tab(pin)?.pin?.savedTitle == "Original pin")
+  source.renameTab(pin, to: "")
+  try journal.record(profile(), writer: writer)
+  try receive()
+  #expect(receiver.selectedID == pin && receiver.tab(pin)?.url == live)
+  #expect(receiver.tab(pin)?.displayTitle == "Peer page" && receiver.tab(pin)?.pin?.home == home)
+}
+
+@Test func discardedDocumentsAndInvalidNamesCannotPopulateRestoredTabs() throws {
+  var session = BrowserSession()
+  let blank = session.open()
+  session.renameTab(blank, to: "Keep this tab")
+  let doc = session.openLocalDocument(named: "File", isPrivate: false, reusingEmptyTab: true)
+  #expect(doc != blank && session.tab(blank)?.displayTitle == "Keep this tab")
+  session.renameTab(doc, to: "Local file name")
+  session.leaveLocalDocument(doc)
+  #expect(session.tab(doc)?.customName == nil)
+  let archive = try WorkspaceArchive.encode(session)
+  let invalid = String(decoding: archive, as: UTF8.self)
+    .replacingOccurrences(of: "Keep this tab", with: " ")
+  #expect(throws: SessionStoreError.corruptSnapshot) {
+    try WorkspaceArchive.decode(Data(invalid.utf8))
+  }
+
+  let url = URL(string: "https://example.test/")!
+  session.update(blank, url: url, title: "Home")
+  session.pinTab(blank)
+  let profile = SharedProfile(
+    id: nil, name: "Default", session: session, library: BrowsingLibrary())
+  let journal = try ProfileJournal(importing: profile, writer: UUID())
+  func malformed(_ bytes: Data) -> Data {
+    Data(
+      String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "Keep this tab", with: " ")
+        .utf8)
+  }
+  #expect(throws: SessionStoreError.corruptSnapshot) {
+    try SharedProfile.decode(malformed(profile.encode()))
+  }
+  #expect(throws: SessionStoreError.corruptSnapshot) {
+    try ProfileJournal.decode(malformed(journal.encode()), for: nil)
+  }
+}

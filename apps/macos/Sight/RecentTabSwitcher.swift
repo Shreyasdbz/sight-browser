@@ -26,7 +26,7 @@ struct RecentTabGesture {
     rows = ([origin] + recent + space.tabs.map(\.id)).compactMap { id in
       guard let tab = tabs[id], included.insert(id).inserted else { return nil }
       let title = tab.isPrivate && !privateWindow ? "Private Tab"
-        : tab.title.flatMap { $0.isEmpty ? nil : $0 } ?? tab.url?.host ?? (tab.isLocalDocument ? "Local Document" : "New Tab")
+        : tab.displayTitle.flatMap { $0.isEmpty ? nil : $0 } ?? tab.url?.host ?? (tab.isLocalDocument ? "Local Document" : "New Tab")
       return Row(id: id, title: title, isPrivate: tab.isPrivate)
     }
   }

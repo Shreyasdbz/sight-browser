@@ -85,9 +85,11 @@ struct BrowserView: View {
     case renameSpace(UUID)
     case newGroup(UUID?)
     case renameGroup(UUID)
+    case renameTab(UUID, profile: UUID?)
 
     var title: String {
       switch self {
+      case .renameTab: "Rename Tab"
       case .renameProfile: "Rename Profile"
       case .newProfile: "New Profile"
       case .newSpace: "New Space"
@@ -102,7 +104,7 @@ struct BrowserView: View {
       case .newProfile: "Create Profile"
       case .newSpace: "Create Space"
       case .newGroup: "Create Group"
-      case .renameProfile, .renameSpace, .renameGroup: "Rename"
+      case .renameProfile, .renameSpace, .renameGroup, .renameTab: "Rename"
       }
     }
   }
@@ -378,6 +380,8 @@ struct BrowserView: View {
         Button(naming?.confirmation ?? "Save Name", action: saveName)
           .disabled(!canSaveName)
           .keyboardShortcut(.defaultAction)
+      } message: {
+        if case .renameTab = naming { Text("Clear the name to use the page title.") }
       }
       .alert("Replace this workspace?", isPresented: $showImportConfirmation) {
         Button("Cancel", role: .cancel) { pendingImport = nil }
@@ -437,7 +441,7 @@ struct BrowserView: View {
   private func splitPane(_ id: UUID, index: Int, count: Int) -> some View {
     let status = browser.status(for: id)
     let origin = browser.session.tab(id)?.isLocalDocument == true ? "Local file" : status.committedURL.flatMap(WebOrigin.init)?.displayName
-    let title = browser.session.tab(id)?.title ?? origin ?? "New Tab"
+    let title = browser.session.tab(id)?.displayTitle ?? origin ?? "New Tab"
     let selected = browser.session.selectedID == id
     let pair = count == 2
     let label = pair ? (index == 0 ? "Focus Left Pane" : "Focus Right Pane") : "Focus Pane \(index + 1) of \(count)"
@@ -916,9 +920,9 @@ struct BrowserView: View {
 
   private func tabButton(_ tab: BrowserTab, in space: BrowserSpace, asTile: Bool = false) -> some View {
     let title =
-      tab.title.flatMap { $0.isEmpty ? nil : $0 }
+      tab.displayTitle.flatMap { $0.isEmpty ? nil : $0 }
       ?? tab.pin?.home.host ?? tab.url?.host ?? "New Tab"
-    let pinTitle = tab.pin.map(PinTile.label) ?? title
+    let pinTitle = tab.customName ?? tab.pin.map(PinTile.label) ?? title
     let index = space.tabs.firstIndex { $0.id == tab.id } ?? 0
     let selected = browser.session.selectedID == tab.id
     let select = Button {
@@ -989,6 +993,10 @@ struct BrowserView: View {
     if let audio = browser.audioControl(for: tab.id), let muted = audio.outputMuted {
       Button(muted ? "Unmute Tab" : "Mute Tab") { audio.setOutputMuted(!muted) }
     }
+    Button("Rename Tab…") {
+      prompt(.renameTab(tab.id, profile: browser.profile.id), currentName: tab.customName ?? "")
+    }
+    .disabled(!browser.ready)
     Button("Duplicate Tab") { browser.duplicateTab(tab.id) }
       .disabled(!browser.ready || !tab.canDuplicate)
     WindowTabActions(browser: browser, tab: tab)
@@ -1069,6 +1077,8 @@ struct BrowserView: View {
     case .newGroup(let parent):
       browser.createGroup(name, parentID: parent)
       if let parent { expandedGroups.insert(parent) }
+    case .renameTab(let id, let profile):
+      if browser.profile.id == profile { browser.renameTab(id, to: name) }
     case .renameGroup(let id): browser.renameGroup(id, to: name)
     case nil: break
     }
