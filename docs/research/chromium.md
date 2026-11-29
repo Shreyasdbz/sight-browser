@@ -298,3 +298,19 @@ node testing/engine-spike/check-screen-pdf.mjs "$study/SightGrantStudy.app/Conte
 ```
 
 The driver selects Alloy, opens the bundled local fixture and inspects twelve exports in a disposable directory. It uses a mock Keychain and an inherited debugging pipe. Exit 2 reports fragmentation by author paper rules after the content checks pass. Exit 1 indicates a failed check or setup problem. Exit 0 means the fixture set passed and Sight’s tab, picker, private-mode and cancellation paths can enter qualification.
+
+## Discovering and clearing stored site data
+
+The embedded host’s cookie inventory uses the regular request context. For local storage, IndexedDB, Cache Storage and service workers, the removal operation and the list of choices have separate qualification results. [Storage issue #146](https://github.com/Shreyasdbz/sight-browser/issues/146)
+
+The pinned Chromium implementation accepts a first-party storage key, including the scheme and port, plus an individual storage type in `Storage.clearDataForStorageKey`. In an instrumented copy of Sight on physical Apple silicon, the operation ran from a different loopback origin after the original tab had closed. The source received zero requests during removal. After normal quit and restart the source retained its cookie and had none of the four selected categories. The other port’s data and a separate named profile survived. A second removal targeted IndexedDB in the regular profile while a private tab on the same origin retained its database. This probe used an inherited test pipe, the mock Keychain and disposable profiles. [Pinned removal implementation](https://github.com/chromium/chromium/blob/158.0.8127.89/content/browser/devtools/protocol/storage_handler.cc#L681-L704)
+
+After a cold start, the CEF sample produced different inventories from its two built-in diagnostics. The quota bucket table omitted a site that used only local storage. Settings’ All Sites list omitted a site containing only a small IndexedDB database. Its quota breakdown reported zero IndexedDB bytes. Reopening the site found the database. From a blank document, the IndexedDB and Cache Storage DevTools queries for those other sites required a matching frame. Neither loading those sites for inspection nor classifying zero bytes as empty is suitable for Sight’s cleanup sheet. These observations apply to first-party data on Chromium 158.0.8127.89. Partitioned third-party storage requires its own scope and checks.
+
+Keep the native sheet on its verified cookie inventory. The next adapter needs category presence per storage key from the regular storage partition, with an optional size independent of presence. Chromium has a local-storage usage enumerator and separate partition services for IndexedDB, Cache Storage and service workers. Qualify a metadata-only route to these services before exposing selection for closed origins. The current decision defers a downstream Chromium build for this feature and keeps privileged diagnostic pages out of the browser UI. [Partition services](https://github.com/chromium/chromium/blob/158.0.8127.89/content/public/browser/storage_partition.h#L150-L165) · [Local storage enumeration](https://github.com/chromium/chromium/blob/158.0.8127.89/content/public/browser/dom_storage_context.h#L26-L33)
+
+Run the [engine fixture](../../testing/engine-spike/check-origin-storage.mjs) with Node 22+ on a Mac and the matching arm64 CEF sample. It creates a disposable profile, seeds loopback sites, quits between phases, and reports the origins each diagnostic missed. An improved engine can report a more complete list. The assertions check the effects of each individual removal, preservation of unrelated records and exclusion of private-only data.
+
+```sh
+node testing/engine-spike/check-origin-storage.mjs /path/to/cefclient.app/Contents/MacOS/cefclient
+```
