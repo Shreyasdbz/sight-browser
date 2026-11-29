@@ -1457,7 +1457,7 @@ final class BrowserController {
     findOwner = nil
   }
 
-  func find(_ text: String, backwards: Bool) async -> PageFindResult? {
+  func find(_ text: String, backwards: Bool, matchCase: Bool = false) async -> PageFindResult? {
     guard !Task.isCancelled, !text.isEmpty, let view = selectedDisplayedView as? (NSView & PageFinding) else {
       return nil
     }
@@ -1465,7 +1465,7 @@ final class BrowserController {
     findOwner = view
     findSequence += 1
     let sequence = findSequence
-    let result = await view.findMatches(text, backwards: backwards)
+    let result = await view.findMatches(text, backwards: backwards, matchCase: matchCase)
     guard !Task.isCancelled, sequence == findSequence, view === selectedDisplayedView else { return nil }
     return result
   }

@@ -32,13 +32,14 @@ enum PageFindResult: Equatable {
 /// A nil result means the document or request was retired.
 @MainActor
 protocol PageFinding: AnyObject {
-  func findMatches(_ text: String, backwards: Bool) async -> PageFindResult?
+  func findMatches(_ text: String, backwards: Bool, matchCase: Bool) async -> PageFindResult?
   func clearPageFind()
 }
 
 extension WKWebView: PageFinding {
-  func findMatches(_ text: String, backwards: Bool) async -> PageFindResult? {
+  func findMatches(_ text: String, backwards: Bool, matchCase: Bool) async -> PageFindResult? {
     let configuration = WKFindConfiguration()
+    configuration.caseSensitive = matchCase
     configuration.backwards = backwards
     configuration.wraps = true
     return await withCheckedContinuation { reply in
@@ -96,9 +97,9 @@ extension PageDriver: NavigationPage {
 import SightCEF
 
 extension SightCEFPage: PageZooming, PageFinding {
-  func findMatches(_ text: String, backwards: Bool) async -> PageFindResult? {
+  func findMatches(_ text: String, backwards: Bool, matchCase: Bool) async -> PageFindResult? {
     await withCheckedContinuation { reply in
-      findText(text, backwards: backwards) { count, ordinal in
+      findText(text, backwards: backwards, matchCase: matchCase) { count, ordinal in
         if count < 0 { reply.resume(returning: nil) }
         else if count == 0 { reply.resume(returning: .noMatches) }
         else if (1...count).contains(ordinal) { reply.resume(returning: .position(ordinal, of: count)) }

@@ -92,6 +92,10 @@ final class LocalMarkdownTests: LocalDocumentTestCase {
       XCTAssertFalse(document.webView.configuration.websiteDataStore.isPersistent)
       XCTAssertNil(browser.shareablePageURL)
       XCTAssertNil(browser.selectedPage)
+      let exactHeading = await browser.find("Field notes", backwards: false, matchCase: true)
+      let wrongCase = await browser.find("FIELD NOTES", backwards: false, matchCase: true)
+      XCTAssertEqual(exactHeading, .match)
+      XCTAssertEqual(wrongCase, .noMatches)
       XCTAssertTrue(browser.canPrint)
       let printJob = try XCTUnwrap(browser.printOperation())
       if isPrivate { XCTAssertEqual(printJob.jobTitle, "Private Page") }

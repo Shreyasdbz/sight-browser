@@ -326,6 +326,7 @@ struct PageFindStep {
   BOOL _creating;
   BOOL _closed;
   NSString *_findText;
+  BOOL _findMatchCase;
   std::deque<PageFindStep> _findSteps;
   BOOL _finding;
   int _lastFindID;
@@ -447,7 +448,8 @@ struct PageFindStep {
     if (page && generation == page->_paletteGeneration) [page cancelPaletteText];
   });
 }
-- (void)findText:(NSString *)text backwards:(BOOL)backwards completion:(void (^)(NSInteger, NSInteger))completion {
+- (void)findText:(NSString *)text backwards:(BOOL)backwards matchCase:(BOOL)matchCase
+      completion:(void (^)(NSInteger, NSInteger))completion {
   // FindTabHelper removes CR before deciding whether to start a new session. A CR-only
   // query produces no OnFindResult and must complete here.
   NSString *query = [text stringByReplacingOccurrencesOfString:@"\r" withString:@""];
@@ -456,9 +458,10 @@ struct PageFindStep {
     completion(-1, 0);
     return;
   }
-  if (![_findText isEqualToString:query]) {
+  if (![_findText isEqualToString:query] || _findMatchCase != matchCase) {
     [self clearPageFind];
     _findText = [query copy];
+    _findMatchCase = matchCase;
   }
   _findSteps.push_back({backwards, [completion copy]});
   [self startNextFind];
@@ -469,7 +472,7 @@ struct PageFindStep {
   // Use UTF-16 with an explicit length to preserve every NSString code unit.
   std::u16string query(_findText.length, 0);
   [_findText getCharacters:reinterpret_cast<unichar *>(query.data()) range:NSMakeRange(0, query.size())];
-  _browser->GetHost()->Find(CefString(query), !_findSteps.front().backwards, false, true);
+  _browser->GetHost()->Find(CefString(query), !_findSteps.front().backwards, _findMatchCase, true);
 }
 - (void)finishFind:(int)identifier count:(int)count active:(int)active {
   // CEF supplies an ID only with the reply. Submit same-query steps one at a time

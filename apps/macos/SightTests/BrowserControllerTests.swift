@@ -534,6 +534,10 @@ final class BrowserControllerTests: XCTestCase {
       let reader = try XCTUnwrap(page.reader.view)
       window.contentView = reader
       let text = try await reader.evaluateJavaScript("document.body.innerText") as? String ?? ""
+      let exactHeading = await browser.find("Restoring the orchard", backwards: false, matchCase: true)
+      let wrongCase = await browser.find("RESTORING THE ORCHARD", backwards: false, matchCase: true)
+      XCTAssertEqual(exactHeading, .match)
+      XCTAssertEqual(wrongCase, .noMatches)
       XCTAssertTrue(text.contains("Restoring the orchard"))
       XCTAssertTrue(text.contains("What the team found"))
       XCTAssertTrue(text.contains("old trees have begun to flower"))
@@ -1804,6 +1808,12 @@ final class BrowserControllerTests: XCTestCase {
     let loaded = await waitUntil { browser.library.history.first?.title == "First Fixture" }
     XCTAssertTrue(loaded)
     let found = await browser.find("First fixture page", backwards: false)
+    let ignoresCase = await browser.find("FIRST FIXTURE PAGE", backwards: true)
+    let requiresCase = await browser.find("FIRST FIXTURE PAGE", backwards: true, matchCase: true)
+    let exact = await browser.find("First fixture page", backwards: false, matchCase: true)
+    XCTAssertEqual(ignoresCase, .match)
+    XCTAssertEqual(requiresCase, .noMatches)
+    XCTAssertEqual(exact, .match)
     let missing = await browser.find("not on this page", backwards: true)
     XCTAssertEqual(found, .match)
     XCTAssertEqual(missing, .noMatches)

@@ -55,6 +55,7 @@ struct BrowserView: View {
   @FocusState private var findFocused: Bool
   @State private var showFind = false
   @State private var findText = ""
+  @State private var findMatchCase = false
   @State private var findFeedback: String?
   @State private var findTask: Task<Void, Never>?
   @State private var findSteps: [Bool] = []
@@ -544,7 +545,16 @@ struct BrowserView: View {
           resetFindSearch()
           searchPage(backwards: false, afterEdit: true)
         }
-        .onExitCommand(perform: closeFind)
+      Toggle("Match case", isOn: $findMatchCase)
+        .toggleStyle(.checkbox)
+        .fixedSize()
+        .keyboardShortcut("c", modifiers: [.command, .option])
+        .help("Match uppercase and lowercase letters exactly (⌥⌘C)")
+        .accessibilityIdentifier("find-match-case")
+        .onChange(of: findMatchCase) {
+          resetFindSearch()
+          searchPage(backwards: false)
+        }
       control("Previous Match", image: "chevron.up", id: "find-previous") {
         searchPage(backwards: true)
       }
@@ -557,6 +567,7 @@ struct BrowserView: View {
       if let findFeedback { Text(findFeedback).accessibilityIdentifier("find-result") }
     }
     .padding(6)
+    .onExitCommand(perform: closeFind)
   }
 
   private func searchPage(backwards: Bool, afterEdit: Bool = false) {
@@ -564,16 +575,17 @@ struct BrowserView: View {
     findSteps.append(backwards)
     guard findTask == nil else { return }
     let text = findText
+    let matchCase = findMatchCase
     let document = browser.findDocumentRevision
     weak var view = browser.selectedDisplayedView
     findTask = Task {
       // Keep keyboard steps behind the initial lookup, even during the typing pause.
       if afterEdit { try? await Task.sleep(for: .milliseconds(100)) }
       while !Task.isCancelled, document == browser.findDocumentRevision,
-        view === browser.selectedDisplayedView, findText == text, !findSteps.isEmpty {
+        view === browser.selectedDisplayedView, findText == text, findMatchCase == matchCase, !findSteps.isEmpty {
         let stepBackwards = findSteps.removeFirst()
-        let found = await browser.find(text, backwards: stepBackwards)
-        if !Task.isCancelled, findText == text { findFeedback = found?.label }
+        let found = await browser.find(text, backwards: stepBackwards, matchCase: matchCase)
+        if !Task.isCancelled, findText == text, findMatchCase == matchCase { findFeedback = found?.label }
       }
       if !Task.isCancelled { findTask = nil }
     }
@@ -592,6 +604,7 @@ struct BrowserView: View {
     resetFindSearch()
     showFind = false
     findText = ""
+    findMatchCase = false
   }
 
   private func libraryView(_ panel: BrowserController.LibraryPanel) -> some View {
