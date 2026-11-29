@@ -262,14 +262,21 @@ final class BrowserJourneyTests: XCTestCase {
     assertAddress(second, in: app)
     app.typeKey("f", modifierFlags: .command)
     let find = app.textFields["find-in-page"]
-    find.typeText("Second fixture page")
+    find.typeText("SECOND FIXTURE PAGE")
     let found = app.staticTexts["find-result"]
     func expectFeedback(_ message: String) {
       let feedback = NSPredicate(format: "label == %@ OR value == %@", message, message)
       XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: feedback, object: found)], timeout: 8), .completed)
     }
     expectFeedback("Match found")
-    find.typeText(" missing")
+    let matchCase = app.checkBoxes["find-match-case"]
+    matchCase.click()
+    expectFeedback("No matches")
+    app.typeKey("c", modifierFlags: [.option, .command])
+    expectFeedback("Match found")
+    app.typeKey("f", modifierFlags: .command)
+    find.typeKey("a", modifierFlags: .command)
+    find.typeText("missing")
     expectFeedback("No matches")
     find.typeKey(.escape, modifierFlags: [])
     app.menuBars.menuBarItems["Browser"].click()

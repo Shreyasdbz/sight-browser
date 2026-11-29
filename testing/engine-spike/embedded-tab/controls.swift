@@ -218,6 +218,7 @@ case "find-type", "find-type-and-next":
   if value.isEmpty { key(51) } else { key(0, text: value) }
   if action == "find-type-and-next" { key(36) }
 case "find-submit": key(36)
+case "find-toggle-case": key(8, [.maskAlternate, .maskCommand])
 case "find-escape": key(53)
 case "find-result":
   guard let result = find("find-result"), hasText(result, value) else { exit(4) }
