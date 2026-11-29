@@ -4,19 +4,18 @@
 import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import mmap
 import os
 from pathlib import Path
 import plistlib
 import shutil
-import sqlite3
 import subprocess
 import tempfile
 from threading import Event, Thread
 import time
 import uuid
 
-from check import until
+from check import engine_helpers, until
+from download_retention import inspect_retention
 
 
 def require(value, message):
@@ -42,6 +41,10 @@ class Fixture:
     def __init__(self):
         self.cookies = {key: uuid.uuid4().hex for key in ['regular', 'private']}
         self.private_marker = uuid.uuid4().hex
+        self.regular_marker = uuid.uuid4().hex
+        self.issue_cookies = True
+        self.redirect_requests = []
+        self.restart_cookies = []
         self.extension = 'sdl' + uuid.uuid4().hex[:10]
         self.pages = set()
         self.focused = ''
@@ -69,11 +72,15 @@ class Fixture:
                     self.send_response(200)
                     self.send_header('Content-Type', 'text/html; charset=utf-8')
                     self.send_header('Cache-Control', 'no-store')
-                    if mode in fixture.cookies:
-                        self.send_header('Set-Cookie', f'session={fixture.cookies[mode]}; HttpOnly; Path=/; SameSite=Strict')
+                    if mode == 'restart':
+                        fixture.restart_cookies.append(self.headers.get('Cookie') == 'session=' + fixture.cookies['regular'])
+                    if mode in fixture.cookies and fixture.issue_cookies:
+                        self.send_header('Set-Cookie', f'session={fixture.cookies[mode]}; HttpOnly; Path=/; SameSite=Strict; Max-Age=3600')
                     self.end_headers()
-                    prefix = fixture.private_marker + '/' if mode == 'private' else ''
-                    links = ''.join(f'<p><a tabindex="0" data-file="{name}" href="/attachment/{prefix}{name}">Save {name}</a></p>'
+                    marker = fixture.private_marker if mode == 'private' else fixture.regular_marker
+                    links = ''.join(f'<p><a tabindex="0" data-file="{name}" '
+                                    f'href="/{"redirect" if name == "approved" else "attachment"}/{marker}/{name}">'
+                                    f'Save {name}</a></p>'
                                     for name, file in fixture.files.items() if mode == file.mode)
                     self.wfile.write(f'<!doctype html><title>Download fixture {mode}</title><h1>{mode} fixture</h1>{links}'.encode())
                     self.wfile.write(b'''<script>
@@ -84,7 +91,17 @@ addEventListener("keydown", e => {
 });
 </script>''')
                     return
-                file = fixture.files.get(self.path.removeprefix('/attachment/').removeprefix(fixture.private_marker + '/'))
+                if self.path == f'/redirect/{fixture.regular_marker}/approved':
+                    fixture.redirect_requests.append(self.headers.get('Cookie') == 'session=' + fixture.cookies['regular'])
+                    self.send_response(302)
+                    self.send_header('Location', f'/attachment/{fixture.regular_marker}/approved')
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    return
+                parts = self.path.split('/')
+                file = fixture.files.get(parts[3]) if len(parts) == 4 and parts[1] == 'attachment' else None
+                if file and parts[2] != (fixture.private_marker if file.mode == 'private' else fixture.regular_marker):
+                    file = None
                 if not file:
                     self.send_error(404)
                     return
@@ -154,7 +171,7 @@ def document_viewer(root, controls, extension):
         subprocess.run([register, '-u', app], check=True, capture_output=True)
 
 
-def journey(app, controls, directory, server, fixture, profile):
+def journey(app, controls, directory, server, fixture, profile, force_exit):
     base = f'http://127.0.0.1:{server.server_port}'
     env = {**os.environ, 'SIGHT_CHROMIUM_FIXTURE_PORT': str(server.server_port),
            'SIGHT_DOWNLOAD_TEST_DIR': str(directory)}
@@ -205,7 +222,7 @@ def journey(app, controls, directory, server, fixture, profile):
         def row(name, state):
             until(lambda: has('download-row', name + '\n' + state), 'download row status: ' + state)
 
-        def show(action='downloads'):
+        def show(action='toolbar'):
             if action == 'toolbar':
                 control('press', 'downloads')
             else:
@@ -251,7 +268,7 @@ def journey(app, controls, directory, server, fixture, profile):
             marker.unlink()
             control('download-activate')
             until(lambda: control('menu-state', 'Downloads').stdout.strip() == 'enabled', 'enabled Browser > Downloads')
-            show('toolbar')
+            show()
             status('No downloads in this session.')
             hide()
 
@@ -261,7 +278,7 @@ def journey(app, controls, directory, server, fixture, profile):
             done_choosing()
             file_at(chosen, approved)
             clean_staging()
-            show()
+            show('shortcut')
             status('Saved')
             hide()
             print('PASS authenticated original request, explicit native destination, exact bytes, quarantine and Downloads shortcut', flush=True)
@@ -390,22 +407,38 @@ def journey(app, controls, directory, server, fixture, profile):
             require(not marker.exists(), 'The OS opened a downloaded fixture automatically')
             print('PASS registered default viewer received only the positive-control open', flush=True)
             print('PASS delayed background attachment, separate private list, last-private-close cleanup and selected private file retention', flush=True)
-            control('quit')
-            require(sight.wait(timeout=12) == 0, 'Sight did not quit normally')
-            require(not scratch.exists(), 'Process download directory survived Quit')
-            records = 0
-            for path in profile.rglob('History'):
-                with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as db:
-                    if db.execute("select 1 from sqlite_master where type='table' and name='downloads'").fetchone():
-                        records += db.execute('select count(*) from downloads').fetchone()[0]
+            require(fixture.redirect_requests == [True], 'Expected one authenticated redirect')
+            if force_exit:
+                control('close')  # Return to the regular tab from the fresh private session.
+                until(lambda: not has('exists', 'tab-1'), 'return to regular tab before interruption')
+                item = Attachment('crash', slow=True)
+                fixture.files[item.name] = item
+                fixture.pages.discard('regular')
+                page('regular')
+                until(lambda: visible('Save crash'), 'interruption fixture link')
+                start(item.name)
+                choose(item.suggested)
+                done_choosing()
+                show()
+                until(progressing, 'partial transfer before forced exit')
+                helpers = [pid for pid, _ in engine_helpers(app, sight.pid)]
+                sight.kill()
+                require(sight.wait(timeout=12) == -9, 'Expected forced fixture exit')
+                def helpers_stopped():
+                    if not helpers:
+                        return True
+                    processes = subprocess.run(['ps', '-p', ','.join(map(str, helpers)), '-o', 'comm='],
+                                               capture_output=True, text=True)
+                    return str(app / 'Contents/Frameworks') not in processes.stdout
+                until(helpers_stopped, 'fixture helpers to exit')
+                require(not (directory / item.suggested).exists(), 'Interrupted destination was published')
+            else:
+                control('quit')
+                require(sight.wait(timeout=12) == 0, 'Sight did not quit normally')
+                require(not scratch.exists(), 'Process download directory survived Quit')
             require(any(profile.glob('Workspace-*/session.json')), 'Missing retained workspace')
-            needles = [value.encode(encoding) for value in [fixture.private_marker, fixture.cookies['private']]
-                       for encoding in ('utf-8', 'utf-16-le')]
-            for path in profile.rglob('*'):
-                if path.is_file() and not path.is_symlink() and path.stat().st_size:
-                    with path.open('rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as content:
-                        require(not any(content.find(n) >= 0 for n in needles), 'Private marker found in persisted profile')
-            print(f'Native Chromium History.downloads rows after Quit: {records}', flush=True)
+            stage = 'After forced exit' if force_exit else 'After Quit'
+            return inspect_retention(profile, base, fixture, stage, after_crash=force_exit), scratch
         finally:
             for item in fixture.files.values():
                 item.headers.set()
@@ -418,13 +451,52 @@ def journey(app, controls, directory, server, fixture, profile):
                     sight.kill()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('app', type=Path)
-    app = parser.parse_args().app.resolve(strict=True)
+def restart(app, controls, directory, server, fixture, profile):
+    base = f'http://127.0.0.1:{server.server_port}'
+    env = {**os.environ, 'SIGHT_CHROMIUM_FIXTURE_PORT': str(server.server_port),
+           'SIGHT_CHROMIUM_STORAGE_RUN': profile.name.removeprefix('sight-storage-')}
+    env.pop('SIGHT_CHROMIUM_QUALIFY_KEYCHAIN', None)
+    fixture.issue_cookies = False  # Restored tabs must not reissue the original persistent cookie.
+    with subprocess.Popen([app / 'Contents/MacOS/Sight'], env=env) as sight:
+        def control(action, value=''):
+            return subprocess.run([controls, str(sight.pid), action, value], env=env, capture_output=True,
+                                  timeout=10).returncode == 0
+        try:
+            until(lambda: control('exists', 'address'), 'relaunch address field')
+            require(control('download-activate'), 'Could not activate the relaunched study')
+            require(control('address', base + '/page/restart'), 'Could not navigate after relaunch')
+            until(lambda: fixture.restart_cookies, 'relaunch cookie check')
+            require(fixture.restart_cookies == [True], 'Lost regular cookie')
+            until(lambda: control('download-text', 'restart fixture'), 'relaunch document visible')
+            require(control('press', 'downloads'), 'Could not open Downloads after relaunch')
+            until(lambda: control('download-text', 'No downloads in this session.'), 'empty relaunched Downloads')
+            require(control('quit') and sight.wait(timeout=15) == 0, 'Relaunched app failed to quit')
+        finally:
+            if sight.poll() is None:
+                sight.kill()
+    if 'crash' in fixture.files:
+        require(not (directory / fixture.files['crash'].suggested).exists(), 'Recovery published a partial download')
+    saved = [('approved', 'chosen.' + fixture.extension), ('private-save', fixture.files['private-save'].suggested)]
+    for item, name in saved:
+        require((directory / name).read_bytes() == fixture.files[item].data, 'Explicitly saved file changed')
+    return inspect_retention(profile, base, fixture, 'After relaunch and Quit')
+
+
+def study_bundle(value):
+    app = Path(value).resolve(strict=True)
     with (app / 'Contents/Info.plist').open('rb') as f:
         require(app.name == 'ChromiumStudy.app' and plistlib.load(f)['CFBundleIdentifier'] == 'org.sightbrowser.ChromiumStudy',
                 'Use the mock Chromium study bundle')
+    return app
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('app', type=study_bundle)
+    parser.add_argument('--relaunch-with', type=study_bundle, help='Upgrade the fixture profile with this study build')
+    parser.add_argument('--force-exit', action='store_true', help='Kill the fixture app during a partial transfer')
+    parser.add_argument('--require-session-only', action='store_true', help='Fail on persistent download records')
+    args = parser.parse_args()
     fixture = Fixture()
     # LaunchServices excludes viewers installed in Darwin's temporary directory from automatic file opening.
     # The mode-0700 temporary directory here lets the unique test type resolve normally without changing defaults.
@@ -439,7 +511,13 @@ def main():
         profile.mkdir(mode=0o700)
         try:
             with document_viewer(root, controls, fixture.extension):
-                journey(app, controls, root, server, fixture, profile)
+                first, scratch = journey(args.app, controls, root, server, fixture, profile, args.force_exit)
+                second = restart(args.relaunch_with or args.app, controls, root, server, fixture, profile)
+                require(not scratch.exists(), 'Relaunch left the original process scratch directory')
+                if args.require_session_only:
+                    if args.relaunch_with in (None, args.app) and not args.force_exit:
+                        first.require_session_only('After Quit')
+                    second.require_session_only('After relaunch and Quit')
         finally:
             server.shutdown()
             shutil.rmtree(profile)
