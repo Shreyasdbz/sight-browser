@@ -33,6 +33,14 @@ final class SplitPaneTests: XCTestCase {
     XCTAssertEqual(handle.accessibilityRole(), .splitter)
     XCTAssertEqual(handle.accessibilityOrientation(), .vertical)
     XCTAssertEqual(handle.accessibilityValueDescription(), "Pane 2 25 percent")
+    try await Task.sleep(for: .milliseconds(250))
+    for frac in [0.25, 0.49, 0.51, 0.75] {
+      let point = window.convertPoint(toScreen: CGPoint(x: host.bounds.width * frac, y: host.bounds.midY))
+      let found = window.accessibilityHitTest(point)
+      let a = found as? NSAccessibilityProtocol
+      print("NEIGHBOR", frac, String(describing: type(of: found)), a?.accessibilityRole()?.rawValue ?? "-", a?.accessibilityLabel() ?? "-")
+    }
+    print("NAVIGATION", (host.accessibilityChildrenInNavigationOrder() ?? []).map { String(describing: type(of: $0)) })
     var cursor: Any? = handle
     for _ in 0..<6 {
       guard let element = cursor as? NSAccessibilityProtocol else { break }
@@ -560,17 +568,7 @@ final class SplitPaneTests: XCTestCase {
     await browser.start()
     await browser.createProfile("Split fixture")
     let profile = try XCTUnwrap(browser.profile.id)
-    addTeardownBlock {
-      for attempt in 0...20 {
-        do {
-          try await WKWebsiteDataStore.remove(forIdentifier: profile)
-          return
-        } catch {
-          if attempt == 20 { throw error }
-          try await Task.sleep(for: .milliseconds(200))
-        }
-      }
-    }
+    removeProfileAfterTest(profile)
     return (browser, directory, defaults)
   }
 

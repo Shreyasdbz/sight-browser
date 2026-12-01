@@ -217,17 +217,7 @@ final class FloatingVideoTests: XCTestCase {
     await browser.start()
     await browser.createProfile("Video fixture")
     let profile = try XCTUnwrap(browser.profile.id)
-    addTeardownBlock {
-      for attempt in 0...20 {
-        do {
-          try await WKWebsiteDataStore.remove(forIdentifier: profile)
-          return
-        } catch {
-          if attempt == 20 { throw error }
-          try await Task.sleep(for: .milliseconds(200))
-        }
-      }
-    }
+    removeProfileAfterTest(profile)
     let window = NSWindow(contentRect: NSRect(origin: .zero, size: BrowserWindowSize.standard),
                           styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false

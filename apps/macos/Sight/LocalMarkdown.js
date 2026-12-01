@@ -44,7 +44,9 @@ globalThis.sightMarkdown = (() => {
   }
 
   function render(source) {
+    const start = performance.now();
     validateTableBudget(source);
+    const budget = performance.now();
     const root = document.querySelector("main");
     const images = [];
     const diagrams = [];
@@ -177,8 +179,12 @@ globalThis.sightMarkdown = (() => {
       }
     }
     const fragment = document.createDocumentFragment();
-    append(fragment, marked.lexer(source, {gfm: true}));
+    const tokens = marked.lexer(source, {gfm: true});
+    const lex = performance.now();
+    append(fragment, tokens);
+    const appendAt = performance.now();
     root.replaceChildren(fragment);
+    root.dataset.probe = JSON.stringify([budget-start,lex-budget,appendAt-lex,performance.now()-appendAt]);
     return {images, diagrams, documents};
   }
 

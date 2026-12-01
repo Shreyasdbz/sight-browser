@@ -10,15 +10,7 @@ final class PageReleaseSafetyTests: XCTestCase {
 
   private func regularStore() -> WKWebsiteDataStore {
     let id = UUID()
-    addTeardownBlock {
-      for attempt in 0...20 {
-        do { try await WKWebsiteDataStore.remove(forIdentifier: id); return }
-        catch {
-          if attempt == 20 { throw error }
-          try await Task.sleep(for: .milliseconds(200))
-        }
-      }
-    }
+    removeProfileAfterTest(id)
     return WKWebsiteDataStore(forIdentifier: id)
   }
 
