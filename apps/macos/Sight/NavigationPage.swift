@@ -39,10 +39,8 @@ protocol PageFinding: AnyObject {
 extension WKWebView: PageFinding {
   private static let findFocusWorld = WKContentWorld.world(name: "Sight Find Focus")
 
-  /// Keep the editing selection inside its document while the native Find field owns the keyboard.
-  func rememberFindEditor() {
-    let script = """
-      delete globalThis.restoreFindEditor;
+  // The closure and selection stay in WebKit's isolated world, including in private windows.
+  static let captureFocusedElement = """
       let editor = document.activeElement;
       while (editor?.shadowRoot?.activeElement) editor = editor.shadowRoot.activeElement;
       if (!editor) return;
@@ -63,14 +61,20 @@ extension WKWebView: PageFinding {
         restoreSelection = () => {
           if (editor.contains(range.commonAncestorContainer)) getSelection().addRange(range);
         };
+      } else if (editor instanceof HTMLAnchorElement) {
+        restoreSelection = () => {};
       } else return;
-      globalThis.restoreFindEditor = () => {
+      return () => {
         if (!editor.isConnected || editor.ownerDocument !== document) return;
         getSelection()?.removeAllRanges();
         editor.focus({preventScroll: true});
         restoreSelection();
       };
       """
+
+  /// Keep the editing selection inside its document while the native Find field owns the keyboard.
+  func rememberFindEditor() {
+    let script = "globalThis.restoreFindEditor = (() => { " + Self.captureFocusedElement + " })();"
     callAsyncJavaScript(script, arguments: [:], in: nil, in: Self.findFocusWorld, completionHandler: nil)
   }
 

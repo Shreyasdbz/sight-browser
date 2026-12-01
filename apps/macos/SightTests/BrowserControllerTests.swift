@@ -923,6 +923,76 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testPeekBorrowsTheLiveStoreAndLeavesPrivateVisitsOutOfRestore() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = BrowserController(sessionDirectory: directory)
+    await browser.start()
+    await browser.createProfile("Peek fixture")
+    removeProfileAfterTest(try XCTUnwrap(browser.profile.id))
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: BrowserWindowSize.standard),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let sourceURL = URL(string: "http://127.0.0.1:8765/index.html")!
+    let privateURL = URL(string: "http://127.0.0.1:8765/article.html?peek=private-fixture")!
+    for isPrivate in [false, true] {
+      if isPrivate { browser.openPrivateTab() }
+      browser.addressText = sourceURL.absoluteString
+      XCTAssertTrue(browser.submitAddress())
+      let loaded = await waitUntil {
+        browser.selectedPage?.settledWebURL == sourceURL
+          && browser.library.history.first?.title == "First Fixture"
+      }
+      XCTAssertTrue(loaded)
+      let source = try XCTUnwrap(browser.selectedPage)
+      window.contentView = source.webView
+      let initialTabs = browser.session.tabs.map(\.id)
+      let visits = browser.library.history
+      let url = isPrivate ? privateURL : URL(string: "http://127.0.0.1:8765/second.html?peek=regular")!
+      source.windowOwner?.peekLink(url)
+      let preview = try XCTUnwrap(browser.peek)
+      let rendered = await waitUntil { preview.page.settledWebURL == url }
+      XCTAssertTrue(rendered)
+      XCTAssertTrue(preview.page.webView.configuration.websiteDataStore === source.webView.configuration.websiteDataStore)
+      XCTAssertEqual(preview.page.webView.configuration.websiteDataStore.isPersistent, !isPrivate)
+      XCTAssertEqual(browser.session.tabs.map(\.id), initialTabs)
+      XCTAssertEqual(browser.library.history, visits)
+      if isPrivate {
+        _ = try await preview.page.webView.evaluateJavaScript("""
+          document.querySelector('#notes').value = 'Unsent private fixture';
+          localStorage.setItem('peek-draft', document.querySelector('#notes').value);
+          """)
+        preview.end(.promote(url))
+      } else { preview.end(.dismiss) }
+      let ended = await waitUntil { browser.peek == nil }
+      XCTAssertTrue(ended)
+      if isPrivate {
+        let promoted = await waitUntil { browser.selectedPage?.settledWebURL == privateURL }
+        XCTAssertTrue(promoted)
+        XCTAssertTrue(browser.isPrivateSelection)
+      } else {
+        XCTAssertTrue(browser.selectedPage === source)
+      }
+      XCTAssertEqual(browser.library.history, visits)
+    }
+    await browser.flush()
+    let reopened = BrowserController(sessionDirectory: directory)
+    await reopened.start()
+    await reopened.selectProfile(browser.profile.id)
+    XCTAssertFalse(reopened.session.tabs.contains { $0.isPrivate || $0.url == privateURL })
+    XCTAssertFalse(reopened.library.history.contains { $0.url == privateURL })
+    reopened.addressText = sourceURL.absoluteString
+    XCTAssertTrue(reopened.submitAddress())
+    let restored = await waitUntil { reopened.selectedPage?.settledWebURL == sourceURL }
+    XCTAssertTrue(restored)
+    let leaked = try await reopened.selectedPage?.webView.evaluateJavaScript("localStorage.getItem('peek-draft') !== null")
+    XCTAssertEqual(leaked as? Bool, false)
+    await browser.selectProfile(nil)
+    await reopened.selectProfile(nil)
+  }
+
+  @MainActor
   func testReaderKeepsOriginalPageAndNavigationInRegularAndPrivateTabs() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -3008,10 +3078,13 @@ final class BrowserControllerTests: XCTestCase {
     await second.start()
     let a = URL(string: "http://127.0.0.1:8765/index.html")!
     let b = URL(string: "http://127.0.0.1:8765/second.html")!
-    for (browser, url) in [(first, a), (second, b)] {
+    for (browser, url, title) in [(first, a, "First Fixture"), (second, b, "Second Fixture")] {
       browser.addressText = url.absoluteString
       XCTAssertTrue(browser.submitAddress())
-      let loaded = await waitUntil { browser.status.committedURL == url && !browser.status.isLoading }
+      let loaded = await waitUntil {
+        browser.status.committedURL == url && !browser.status.isLoading
+          && browser.library.history.first?.url == url && browser.library.history.first?.title == title
+      }
       XCTAssertTrue(loaded)
       browser.bookmarkSelected()
     }

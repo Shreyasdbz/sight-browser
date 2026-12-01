@@ -60,6 +60,52 @@ final class BrowserJourneyTests: XCTestCase {
     expectWindows(1)
   }
 
+  func testPeekRestoresTheScrollAndCaretAndPromotesAPrivateLink() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = application(in: directory)
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+    let source = "http://127.0.0.1:8765/peek.html"
+    visit(source, in: app)
+    let draft = app.webViews.textFields["Draft"]
+    let link = app.webViews.links["Field reference"]
+    let close = app.buttons["close-peek"]
+    let promote = app.buttons["promote-peek"]
+    XCTAssertTrue(draft.waitForExistence(timeout: 8))
+    draft.click()
+    app.typeText("ac")
+    app.typeKey(.leftArrow, modifierFlags: [])
+    let position = app.webViews.staticTexts["Scroll 650"]
+    XCTAssertTrue(position.exists)
+    for (index, character) in ["b", "d"].enumerated() {
+      XCUIElement.perform(withKeyModifiers: .shift) { link.click() }
+      XCTAssertTrue(close.waitForExistence(timeout: 6))
+      XCTAssertTrue(app.webViews.staticTexts["Second fixture page"].waitForExistence(timeout: 8))
+      if index == 0 { app.typeKey(.escape, modifierFlags: []) } else { close.click() }
+      XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+      app.typeText(character)
+      XCTAssertEqual(draft.value as? String, index == 0 ? "abc" : "abdc")
+      XCTAssertTrue(position.exists)
+      XCTAssertFalse(app.buttons["tab-1"].exists)
+    }
+    app.typeKey("n", modifierFlags: [.shift, .command])
+    visit(source, in: app)
+    XCTAssertTrue(draft.waitForExistence(timeout: 8))
+    draft.click()
+    app.typeKey(.tab, modifierFlags: .option)
+    app.typeKey(.return, modifierFlags: .shift)
+    XCTAssertTrue(app.staticTexts["Private Peek"].waitForExistence(timeout: 6))
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+    app.typeKey(.return, modifierFlags: .shift)
+    XCTAssertTrue(close.waitForExistence(timeout: 6))
+    XCTAssertTrue(app.webViews.staticTexts["Second fixture page"].waitForExistence(timeout: 8))
+    promote.click()
+    assertTab("Private tab: Second Fixture", at: 2, in: app)
+    assertAddress(second, in: app)
+  }
+
   func testModifiedLinksPreserveSourceSelectionAndPrivateMode() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
