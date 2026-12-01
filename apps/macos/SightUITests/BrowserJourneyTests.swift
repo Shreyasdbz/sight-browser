@@ -1186,6 +1186,44 @@ final class BrowserJourneyTests: XCTestCase {
     assertAddress(research, in: app)
   }
 
+  func testFullVerticalScrollsKeyboardSelectionIntoView() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let space = UUID().uuidString
+    let firstID = UUID().uuidString
+    let tabs = (0..<48).map { index in
+      ["metadata": ["id": index == 0 ? firstID : UUID().uuidString, "url": index == 47 ? second : first]]
+    }
+    let archive: [String: Any] = ["version": 2, "session": [
+      "selectedSpaceID": space, "closed": [], "spaces": [[
+        "id": space, "name": "Research", "selectedID": firstID,
+        "groups": [], "tabs": tabs
+      ]]
+    ]]
+    try JSONSerialization.data(withJSONObject: archive)
+      .write(to: directory.appendingPathComponent("session.json"))
+
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    app.launchArguments = ["-browser-layout", "vertical", "-auto-hide-tab-rail", "NO"]
+    app.launch()
+    defer { app.terminate() }
+
+    let firstRow = app.buttons["tab-0"]
+    let lastRow = app.buttons["tab-47"]
+    XCTAssertTrue(firstRow.waitForExistence(timeout: 8))
+    XCTAssertTrue(firstRow.isHittable)
+    XCTAssertFalse(lastRow.isHittable)
+    app.typeKey("9", modifierFlags: .command)
+    XCTAssertTrue(app.webViews.staticTexts["Second fixture page"].waitForExistence(timeout: 8))
+    XCTAssertTrue(lastRow.isHittable)
+    app.typeKey("1", modifierFlags: .command)
+    XCTAssertTrue(app.webViews.staticTexts["First fixture page"].waitForExistence(timeout: 8))
+    XCTAssertTrue(firstRow.isHittable)
+  }
+
   func testRestoreAndNextTabRevealSelectedPinsInNestedGroups() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

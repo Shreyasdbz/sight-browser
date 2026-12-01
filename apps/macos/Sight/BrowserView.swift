@@ -48,6 +48,7 @@ struct BrowserView: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @State private var showAddressOverlay = false
   @State private var overlayFocusRequest = 0
   @State private var transferredAddressSelection: NSRange?
@@ -827,31 +828,38 @@ struct BrowserView: View {
   }
 
   private func verticalTabList(in space: BrowserSpace) -> some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 8) {
-        let rootPins = space.tabs.filter { $0.section == .pinned(groupID: nil) }
-        if !rootPins.isEmpty {
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 48, maximum: 96), spacing: 4)], spacing: 4) {
-            ForEach(rootPins) { tab in tabButton(tab, in: space, asTile: true) }
+    let visibleSelection = expandedGroups.isSuperset(of: selectedGroupPath(in: space)) ? space.selectedID : nil
+    return ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 8) {
+          let rootPins = space.tabs.filter { $0.section == .pinned(groupID: nil) }
+          if !rootPins.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 48, maximum: 96), spacing: 4)], spacing: 4) {
+              ForEach(rootPins) { tab in tabButton(tab, in: space, asTile: true) }
+            }
+            .padding(.bottom, 4)
           }
-          .padding(.bottom, 4)
+          ForEach(space.tabs.filter { $0.section == .unpinned }) { tab in tabButton(tab, in: space) }
+          ForEach(space.groups.filter { $0.parentID == nil }) { group in
+            groupRow(group, in: space)
+              .padding(7)
+              .background(
+                .tint.opacity(expandedGroups.contains(group.id) ? 0.10 : 0.04),
+                in: .rect(cornerRadius: 9)
+              )
+          }
+          if browser.appearance.showsBookmarks && !browser.isPrivateSelection {
+            WorkspaceBookmarks(browser: browser, inRail: true)
+              .padding(.top, 6)
+          }
         }
-        ForEach(space.tabs.filter { $0.section == .unpinned }) { tab in tabButton(tab, in: space) }
-        ForEach(space.groups.filter { $0.parentID == nil }) { group in
-          groupRow(group, in: space)
-            .padding(7)
-            .background(
-              .tint.opacity(expandedGroups.contains(group.id) ? 0.10 : 0.04),
-              in: .rect(cornerRadius: 9)
-            )
-        }
-        if browser.appearance.showsBookmarks && !browser.isPrivateSelection {
-          WorkspaceBookmarks(browser: browser, inRail: true)
-            .padding(.top, 6)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(2)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(2)
+      // A nested pin is available to scroll to only after its ancestors open.
+      .onChange(of: visibleSelection, initial: true) { _, id in
+        if let id { proxy.scrollTo(id) }
+      }
     }
     .frame(maxHeight: .infinity)
   }
@@ -986,7 +994,7 @@ struct BrowserView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .background(selected ? selection : Color.clear, in: rowShape)
           .overlay {
-            if selected && neutralSelection && contrast == .increased {
+            if selected && neutralSelection && (contrast == .increased || reduceTransparency) {
               rowShape.strokeBorder(.primary, lineWidth: 1).allowsHitTesting(false)
             }
           }
@@ -1020,6 +1028,7 @@ struct BrowserView: View {
         .accessibilityIdentifier("tab-audio-\(index)")
       }
     }
+    .id(tab.id)
   }
 
   private func rowDrag(
@@ -1273,7 +1282,7 @@ struct BrowserView: View {
         ScrollView(.horizontal) {
           HStack(spacing: 2) {
             ForEach(space.tabs) { tab in
-              tabButton(tab, in: space).frame(maxWidth: 180).id(tab.id)
+              tabButton(tab, in: space).frame(maxWidth: 180)
             }
           }
         }
