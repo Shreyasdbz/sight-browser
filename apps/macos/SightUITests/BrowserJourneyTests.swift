@@ -8,11 +8,18 @@ final class BrowserJourneyTests: XCTestCase {
   private let second = "http://127.0.0.1:8765/second.html"
   private let bundleID = "com.sightbrowser.Sight"
 
+  private func application(in directory: URL) -> XCUIApplication {
+    let app = XCUIApplication()
+    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    // AppKit's saved windows span fixture directories. Sight restores each fixture from its own window roster.
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO"]
+    return app
+  }
+
   func testNewWindowRestoresBothPagesAndRetiresOnlyTheClosedWindow() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     defer { if app.state != .notRunning { app.terminate() } }
     func expectWindows(_ count: Int) {
@@ -53,8 +60,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testModifiedLinksPreserveSourceSelectionAndPrivateMode() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     defer { if app.state != .notRunning { app.terminate() } }
     visit(first, in: app)
@@ -89,8 +95,7 @@ final class BrowserJourneyTests: XCTestCase {
     ]
     let bytes = try PropertyListSerialization.data(fromPropertyList: ["WebMainResource": main], format: .binary, options: 0)
     try bytes.write(to: file)
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.appendingPathComponent("profile").path
+    let app = application(in: directory.appendingPathComponent("profile"))
     app.open(file)
     defer { if app.state != .notRunning { app.terminate() } }
 
@@ -108,8 +113,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testWebArchiveAndPDFOfferPrivateFilenamesOnlyAfterAPageLoads() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -144,8 +148,7 @@ final class BrowserJourneyTests: XCTestCase {
     let document = directory.appendingPathComponent("Field Notes.md")
     try "# Field notebook\n\nFirst entry.\n\n## Closing notes\n\nLast entry."
       .write(to: document, atomically: true, encoding: .utf8)
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.appendingPathComponent("profile").path
+    let app = application(in: directory.appendingPathComponent("profile"))
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -172,8 +175,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testTabCommandsFollowFocusBetweenBrowserAndSettings() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -203,8 +205,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testTrackingProtectionSettingsKeepTheSiteChoiceAndCloseWithoutClosingItsTab() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -264,8 +265,7 @@ final class BrowserJourneyTests: XCTestCase {
         ]}]}}
       """
     try Data(archive.utf8).write(to: directory.appendingPathComponent("session.json"))
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -294,8 +294,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testSplitRoutesTheFirstPageClickAndKeyboardNavigationToTheFocusedTab() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -362,8 +361,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testFloatingVideoReturnsToItsSourceAndClosesWithTheTab() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -407,8 +405,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testFileMenuOffersShareAlongsidePrintOnlyForARegularPage() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -436,8 +433,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testBackgroundRowMenuReleasesOnlyAfterConfirmation() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     defer { if app.state != .notRunning { app.terminate() } }
     visit(first, in: app)
@@ -468,8 +464,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testMemoryReviewReleasesOnlyChosenTabAndReopensItsPage() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -509,8 +504,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testWebsiteDataPreviewsClearsInNamedProfileAndDisablesInPrivate() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -559,8 +553,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testPaletteSearchSwitchesTabsAndLeavesAddressEditingOnCommandL() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -597,8 +590,7 @@ final class BrowserJourneyTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let board = NSPasteboard(name: .init("SightTests-" + UUID().uuidString))
     defer { board.releaseGlobally() }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launchEnvironment["SIGHT_TEST_PASTEBOARD"] = board.name.rawValue
     app.launch()
     app.activate()
@@ -646,8 +638,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testFocusedPageReceivesCommandKOnlyWhenItsOriginIsExcluded() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -680,8 +671,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testLayoutSwitchesKeepTheTabAndFullVerticalAddressIsExplicit() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -740,8 +730,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testFullVerticalPageControlsStayClickableAndFocusedAcrossLayouts() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -777,8 +766,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testZenWindowControlsLeaveThePageButtonClickable() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -824,8 +812,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testReaderShortcutReturnsToTheSourceAndKeepsItsAddress() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -848,8 +835,7 @@ final class BrowserJourneyTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let board = NSPasteboard(name: .init("SightTests-" + UUID().uuidString))
     defer { board.releaseGlobally() }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launchEnvironment["SIGHT_TEST_PASTEBOARD"] = board.name.rawValue
     app.launch()
     app.activate()
@@ -900,8 +886,7 @@ final class BrowserJourneyTests: XCTestCase {
       {"version":1,"library":{"history":[{"url":"\(url)","title":"Local candidate"}],"bookmarks":[]}}
       """
     try Data(seed.utf8).write(to: directory.appendingPathComponent("library.json"))
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     app.activate()
     defer { if app.state != .notRunning { app.terminate() } }
@@ -952,8 +937,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testSidebarResizesWithPointerAndKeyboardAndRestores() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     defer { if app.state != .notRunning { app.terminate() } }
 
@@ -1001,8 +985,7 @@ final class BrowserJourneyTests: XCTestCase {
         ]}]}}
       """
     try Data(archive.utf8).write(to: directory.appendingPathComponent("session.json"))
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     defer { if app.state != .notRunning { app.terminate() } }
     assertAddress(first, in: app)
@@ -1035,8 +1018,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testPrintCommandOpensAndCancelsTheSystemSheetForTheSelectedPage() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     defer { if app.state != .notRunning { app.terminate() } }
 
@@ -1057,8 +1039,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testPrivateTabIsLabeledAndDoesNotRestore() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     defer { if app.state != .notRunning { app.terminate() } }
 
@@ -1081,8 +1062,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testKeyboardTabsAndRecoveryAfterWindowCloseForcedExitAndQuit() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     defer { if app.state != .notRunning { app.terminate() } }
 
@@ -1149,8 +1129,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testKeyboardSwitchesSpacesAndPinnedHomeSurvivesRelaunch() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     defer { if app.state != .notRunning { app.terminate() } }
 
@@ -1205,9 +1184,8 @@ final class BrowserJourneyTests: XCTestCase {
     try JSONSerialization.data(withJSONObject: archive)
       .write(to: directory.appendingPathComponent("session.json"))
 
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
-    app.launchArguments = ["-browser-layout", "vertical", "-auto-hide-tab-rail", "NO"]
+    let app = application(in: directory)
+    app.launchArguments += ["-browser-layout", "vertical", "-auto-hide-tab-rail", "NO"]
     app.launch()
     defer { app.terminate() }
 
@@ -1245,8 +1223,7 @@ final class BrowserJourneyTests: XCTestCase {
       ]}}
       """
     try Data(archive.utf8).write(to: directory.appendingPathComponent("session.json"))
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     defer { app.terminate() }
 
@@ -1304,8 +1281,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testNavigationHistoryAndBlockedSchemeKeepCommittedOrigin() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     defer { app.terminate() }
     visit(first, in: app)
@@ -1324,8 +1300,7 @@ final class BrowserJourneyTests: XCTestCase {
   func testRedirectCommitsFinalAddressAndUntrustedTLSDoesNotReplaceIt() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = XCUIApplication()
-    app.launchEnvironment["SIGHT_TEST_SESSION_PATH"] = directory.path
+    let app = application(in: directory)
     app.launch()
     defer { app.terminate() }
     visit("http://127.0.0.1:8765/redirect", in: app)
