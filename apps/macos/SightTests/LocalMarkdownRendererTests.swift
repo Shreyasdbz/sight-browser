@@ -69,12 +69,17 @@ final class LocalMarkdownRendererTests: XCTestCase {
       repeating: "The project published a change to the reading view. ", count: 8)
     let source =
       String(repeating: paragraph + "\n\n", count: 2050) + """
-        # Release summary
+        See the [release notes][notes].
+
+        Release summary
+        ===============
 
         ```mermaid
         flowchart LR
           Draft --> Published
         ```
+
+        [notes]: https://example.test/notes
         """
     XCTAssertGreaterThan(source.utf8.count, 800 * 1024)
     let document = try await render(source)
@@ -82,6 +87,7 @@ final class LocalMarkdownRendererTests: XCTestCase {
     let rendered = try await document.webView.evaluateJavaScript(
       """
       document.querySelector('h1')?.textContent === 'Release summary' &&
+      document.querySelector('a')?.getAttribute('href') === 'https://example.test/notes' &&
       document.querySelector('figure img')?.naturalWidth > 0
       """)
     XCTAssertEqual(rendered as? Bool, true)
