@@ -2342,6 +2342,36 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testDismissingFindDoesNotRefocusARemovedEditorOrAnAbandonedTab() async throws {
+    let view = WKWebView()
+    view.loadHTMLString("<input id='draft' value='abc'><button id='next'>Next</button>", baseURL: nil)
+    let loaded = await waitUntil { !view.isLoading }
+    XCTAssertTrue(loaded)
+
+    _ = try await view.evaluateJavaScript("draft.focus(); draft.setSelectionRange(1, 2); true")
+    view.rememberFindEditor()
+    _ = try await view.evaluateJavaScript("next.focus(); true")
+    view.finishFindEditing(restore: true)
+    let restored = try await view.evaluateJavaScript(
+      "document.activeElement === draft && draft.selectionStart === 1 && draft.selectionEnd === 2")
+    XCTAssertEqual(restored as? Bool, true)
+
+    view.rememberFindEditor()
+    _ = try await view.evaluateJavaScript("next.focus(); true")
+    view.finishFindEditing(restore: false)
+    view.finishFindEditing(restore: true)
+    let discarded = try await view.evaluateJavaScript("document.activeElement === next")
+    XCTAssertEqual(discarded as? Bool, true)
+
+    _ = try await view.evaluateJavaScript("draft.focus(); true")
+    view.rememberFindEditor()
+    _ = try await view.evaluateJavaScript("draft.remove(); true")
+    view.finishFindEditing(restore: true)
+    let removed = try await view.evaluateJavaScript("document.activeElement === document.body")
+    XCTAssertEqual(removed as? Bool, true)
+  }
+
+  @MainActor
   func testLibraryRecordsRegularVisitsOnlyAndWebKitFindAndZoomWork() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

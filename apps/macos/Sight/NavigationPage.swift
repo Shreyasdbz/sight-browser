@@ -37,6 +37,54 @@ protocol PageFinding: AnyObject {
 }
 
 extension WKWebView: PageFinding {
+  private static let findFocusWorld = WKContentWorld.world(name: "Sight Find Focus")
+
+  /// Keep the editing selection inside its document while the native Find field owns the keyboard.
+  func rememberFindEditor() {
+    let script = """
+      delete globalThis.restoreFindEditor;
+      let editor = document.activeElement;
+      while (editor?.shadowRoot?.activeElement) editor = editor.shadowRoot.activeElement;
+      if (!editor) return;
+      let restoreSelection;
+      if (editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) {
+        if (editor.disabled || editor.readOnly) return;
+        if (editor instanceof HTMLInputElement &&
+            !['text','search','url','email','tel','password','number'].includes(editor.type)) return;
+        const start = editor.selectionStart, end = editor.selectionEnd, direction = editor.selectionDirection;
+        restoreSelection = () => {
+          if (start !== null) editor.setSelectionRange(start, end, direction || 'none');
+        };
+      } else if (editor.isContentEditable) {
+        const selection = getSelection();
+        if (!selection?.rangeCount || !editor.contains(selection.anchorNode) ||
+            !editor.contains(selection.focusNode)) return;
+        const range = selection.getRangeAt(0).cloneRange();
+        restoreSelection = () => {
+          if (editor.contains(range.commonAncestorContainer)) getSelection().addRange(range);
+        };
+      } else return;
+      globalThis.restoreFindEditor = () => {
+        if (!editor.isConnected || editor.ownerDocument !== document) return;
+        getSelection()?.removeAllRanges();
+        editor.focus({preventScroll: true});
+        restoreSelection();
+      };
+      """
+    callAsyncJavaScript(script, arguments: [:], in: nil, in: Self.findFocusWorld, completionHandler: nil)
+  }
+
+  /// Drop the saved selection on every exit, applying it only after explicit dismissal.
+  func finishFindEditing(restore: Bool) {
+    let script = """
+      const action = globalThis.restoreFindEditor;
+      delete globalThis.restoreFindEditor;
+      if (restore) action?.();
+      """
+    callAsyncJavaScript(script, arguments: ["restore": restore], in: nil, in: Self.findFocusWorld,
+                        completionHandler: nil)
+  }
+
   func findMatches(_ text: String, backwards: Bool, matchCase: Bool) async -> PageFindResult? {
     let configuration = WKFindConfiguration()
     configuration.caseSensitive = matchCase
