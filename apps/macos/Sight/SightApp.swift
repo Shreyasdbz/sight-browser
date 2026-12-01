@@ -7,6 +7,20 @@ import UniformTypeIdentifiers
 import SightCEF
 #endif
 
+@MainActor
+private func traceWindow(_ phase: String) {
+  guard ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] != nil else { return }
+  let windows = NSApp.windows
+  let record = "pid=\(ProcessInfo.processInfo.processIdentifier) phase=\(phase) active=\(NSApp.isActive) windows=\(windows.count) visible=\(windows.filter(\.isVisible).count) key=\(NSApp.keyWindow != nil) main=\(NSApp.mainWindow != nil)\n"
+  let url = URL(fileURLWithPath: "/tmp/sight-ci-window-\(ProcessInfo.processInfo.processIdentifier).txt")
+  if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+  if let out = try? FileHandle(forWritingTo: url) {
+    defer { try? out.close() }
+    _ = try? out.seekToEnd()
+    try? out.write(contentsOf: Data(record.utf8))
+  }
+}
+
 @main
 private enum SightMain {
   @MainActor static func main() {
@@ -41,6 +55,7 @@ struct SightApp: App {
           .frame(minWidth: 640, minHeight: 420)
           .focusedSceneValue(browser)
           .background(BrowserWindowObserver(onAttach: { window in
+            traceWindow("attach")
             browser.browserWindow = window
             if let frame = browser.initialDragFrame {
               browser.initialDragFrame = nil
@@ -56,7 +71,8 @@ struct SightApp: App {
           .onOpenURL { browser.openDocumentOrLink($0) }
       }
     } defaultValue: {
-      delegate.windows.first
+      traceWindow("defaultValue")
+      return delegate.windows.first
     }
     .defaultSize(BrowserWindowSize.standard)
     .restorationBehavior(.disabled)
@@ -280,6 +296,7 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
   }
 
   func closed(_ id: UUID) {
+    traceWindow("close")
     windows.close(id)
     if !windows.quitting { workspace.follow(browser) }
   }
@@ -307,7 +324,13 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
     workspace.start()
   }
 
-  func applicationDidBecomeActive(_ notification: Notification) { workspace.request(force: true) }
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    traceWindow("finished")
+    for delay in [1, 4] {
+      DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(delay)) { traceWindow("timer-\(delay)") }
+    }
+  }
+  func applicationDidBecomeActive(_ notification: Notification) { traceWindow("active"); workspace.request(force: true) }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 

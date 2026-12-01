@@ -84,3 +84,56 @@ jobs:
           test "$(plutil -extract CFBundleIconFile raw "$contents/Info.plist")" = SightIcon
           cmp apps/macos/Sight/SightIcon.icns "$contents/Resources/SightIcon.icns"
           test ! -e "$contents/Resources/SightIcon.icon"
+
+  window-observation:
+    strategy:
+      fail-fast: false
+      matrix:
+        policy: [automatic, presented]
+    name: Window launch observation (${{ matrix.policy }})
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check Xcode and SightCore package pins
+        run: |
+          jq -es '(.[0].pins | sort_by(.identity)) == (.[1].pins | sort_by(.identity))' \
+            packages/sight-core/Package.resolved \
+            apps/macos/Sight.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      - name: Build and test unsigned arm64 app
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -keyout "$RUNNER_TEMP/sight-fixture.key" -out "$RUNNER_TEMP/sight-fixture.crt" > /dev/null 2>&1
+          python3 tools/serve-browser-fixtures.py --tls-cert "$RUNNER_TEMP/sight-fixture.crt" \
+            --tls-key "$RUNNER_TEMP/sight-fixture.key" > "$RUNNER_TEMP/sight-fixtures.log" 2>&1 &
+          trap 'kill "$!" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8765/ > /dev/null
+          if [[ "${{ matrix.policy }}" == presented ]]; then
+            sed -i '' '/.restorationBehavior(.disabled)/a\
+                .defaultLaunchBehavior(.presented)
+            ' apps/macos/Sight/SightApp.swift
+          fi
+          tools/xcodebuild-sight \
+            -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/SightBuild" CODE_SIGNING_ALLOWED=NO \
+            -only-testing:SightUITests/BrowserJourneyTests/testDragTabsIntoSplitAndMoveTheFocusedPaneWithoutClosingTabs \
+            -only-testing:SightUITests/BrowserJourneyTests/testDropReordersTabsAndSiblingGroupsAndPreservesSelection \
+            -only-testing:SightUITests/BrowserJourneyTests/testFullVerticalPageControlsStayClickableAndFocusedAcrossLayouts \
+            -only-testing:SightUITests/BrowserJourneyTests/testFullVerticalScrollsKeyboardSelectionIntoView test || {
+              status=$?
+              cat "$RUNNER_TEMP/sight-fixtures.log"
+              exit "$status"
+            }
+      - name: Collect synthetic window counts
+        if: always()
+        run: |
+          for probe in /tmp/sight-ci-window-*.txt; do
+            [ -f "$probe" ] && cat "$probe"
+          done
