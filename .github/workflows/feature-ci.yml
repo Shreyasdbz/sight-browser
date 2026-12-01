@@ -71,17 +71,20 @@ jobs:
             --tls-key "$RUNNER_TEMP/sight-fixture.key" > "$RUNNER_TEMP/sight-fixtures.log" 2>&1 &
           trap 'kill "$!" 2>/dev/null || true' EXIT
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8765/ > /dev/null
+          log stream --style compact --predicate 'process == "Sight" AND eventMessage BEGINSWITH "SightSplitProbe"' > "$RUNNER_TEMP/drop-events.log" &
           export TEST_RUNNER_SIGHT_SPLIT_SAMPLE_PATH="$RUNNER_TEMP/split-test-host.sample.txt"
           tools/xcodebuild-sight \
             -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
             -maximum-test-execution-time-allowance 180 -collect-test-diagnostics never \
+            -only-testing:SightUITests/BrowserJourneyTests/testDragTabsIntoSplitAndMoveTheFocusedPaneWithoutClosingTabs -test-iterations 10 \
             -resultBundlePath "$RUNNER_TEMP/SightTests.xcresult" \
             -derivedDataPath "$RUNNER_TEMP/SightBuild" CODE_SIGNING_ALLOWED=NO test || {
               status=$?
-              cat "$RUNNER_TEMP/sight-fixtures.log"
+              cat "$RUNNER_TEMP/drop-events.log"
               exit "$status"
             }
+          cat "$RUNNER_TEMP/drop-events.log"
       - name: Package the failed XCTest result
         if: failure() && steps.browser-tests.outcome == 'failure'
         run: |

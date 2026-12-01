@@ -32,6 +32,7 @@ final class WorkspaceDragSource: NSView, NSDraggingSource {
   func begin(_ item: SidebarRowPayload, started: () -> Void, finished: @escaping (NSRect?) -> Void) {
     guard self.item == nil, let window, let event = NSApp.currentEvent,
       event.type == .leftMouseDragged, event.window === window, window.attachedSheet == nil else { return }
+    NSLog("SightSplitProbe begin")
     let marker = NSPasteboardItem()
     marker.setData(Data(), forType: Self.marker)
     let drag = NSDraggingItem(pasteboardWriter: marker)
@@ -49,6 +50,7 @@ final class WorkspaceDragSource: NSView, NSDraggingSource {
   }
 
   func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
+    NSLog("SightSplitProbe end operation=%lu", operation.rawValue)
     let outside = operation.isEmpty && NSEvent.pressedMouseButtons & 1 == 0
       && NSApp.currentEvent?.type == .leftMouseUp
       && !NSApp.orderedWindows.contains { $0.isVisible && $0.isOnActiveSpace && $0.frame.contains(point) }
@@ -171,7 +173,10 @@ struct WorkspaceDropSurface: NSViewRepresentable {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
       guard accepts(sender) else { return false }
-      return place?(convert(sender.draggingLocation, from: nil).x < bounds.midX) ?? false
+      let before = convert(sender.draggingLocation, from: nil).x < bounds.midX
+      let result = place?(before) ?? false
+      NSLog("SightSplitProbe drop pane=%d before=%d placed=%d", marksEdge, before, result)
+      return result
     }
 
     override func draggingEnded(_ sender: NSDraggingInfo) { before = nil }
