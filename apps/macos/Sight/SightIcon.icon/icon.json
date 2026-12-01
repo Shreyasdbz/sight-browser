@@ -1,51 +1,83 @@
 {
-  "fill-specializations": [
+  "features" : [
+    "refractivity"
+  ],
+  "fill-specializations" : [
     {
-      "value": {
-        "solid": "srgb:0.95,0.965,0.99,1.0"
+      "value" : {
+        "solid" : "srgb:0.95000,0.96500,0.99000,1.00000"
       }
     },
     {
-      "appearance": "dark",
-      "value": {
-        "solid": "srgb:0.15,0.18,0.27,1.0"
+      "appearance" : "dark",
+      "value" : {
+        "solid" : "srgb:0.15000,0.18000,0.27000,1.00000"
       }
     }
   ],
-  "groups": [
+  "groups" : [
     {
-      "name": "Pupil",
-      "layers": [
+      "layers" : [
         {
-          "image-name": "InnerArc.png",
-          "name": "Pupil",
-          "glass": false
+          "glass" : true,
+          "image-name" : "InnerArc.png",
+          "name" : "Pupil"
         }
-      ]
+      ],
+      "name" : "Pupil",
+      "refractivity" : {
+        "depth" : 0,
+        "enabled" : true,
+        "strength" : 0.552578125
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.3
+      }
     },
     {
-      "name": "Blue iris",
-      "layers": [
+      "layers" : [
         {
-          "image-name": "BlueArc.png",
-          "name": "Blue iris",
-          "glass": false
+          "glass" : true,
+          "image-name" : "BlueArc.png",
+          "name" : "Blue iris"
         }
-      ]
+      ],
+      "name" : "Blue iris",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.3
+      }
     },
     {
-      "name": "Sun",
-      "layers": [
+      "layers" : [
         {
-          "image-name": "Solar.png",
-          "name": "Sun",
-          "glass": false
+          "glass" : true,
+          "image-name" : "Solar.png",
+          "name" : "Sun"
         }
-      ]
+      ],
+      "name" : "Sun",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.3
+      }
     }
   ],
-  "supported-platforms": {
-    "squares": [
+  "supported-platforms" : {
+    "squares" : [
       "macOS"
     ]
   }

@@ -45,7 +45,7 @@ While [hosted runners are unavailable](https://github.com/Shreyasdbz/sight-brows
 
 ## macOS app icon
 
-The [before-and-after preview](sight-icon-preview.png) shows the revised iris, pupil and yellow focus in default and dark appearances, including 64-, 32- and 16-pixel exports. On Apple silicon macOS 27.2.1 with Xcode 27.2, Icon Composer rendered Default, Dark, TintedLight and TintedDark. The unsigned Release build contained Aqua, Dark Aqua and Tintable stacks. NSWorkspace returned the revised dark artwork for the built app.
+The [before-and-after preview](sight-icon-preview.png) shows the final glass layers in default and dark appearances, including 64-, 32- and 16-pixel exports. On Apple silicon macOS 27.2.1 with Xcode 27.2, Icon Composer rendered Default, Dark, TintedLight and TintedDark. The unsigned Release build contained Aqua, Dark Aqua and Tintable stacks. NSWorkspace returned the revised dark artwork for the built app.
 
 The fallback ICNS decoded into all ten expected sizes (16 through 1024 pixels). The website PNG matched the decoded 64-pixel ICNS rendition pixel for pixel. A separate Release build with the legacy icon selection packaged the checked-in ICNS and declared `SightIcon` in `CFBundleIconFile`. Execution on Xcode 16.4 and macOS 15.4 remains open. [Regenerate the exports](release.md#macos-app-icon).
 
