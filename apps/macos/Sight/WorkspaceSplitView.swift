@@ -20,11 +20,14 @@ enum SidebarWidth {
 struct WorkspaceSplitView<Sidebar: View, Content: View>: View {
   let hasRail: Bool
   let autoHide: Bool
+  let frostedRail: Bool
   @Binding var revealed: Bool
   let keepsRailOpen: Bool
   let revealWithKeyboard: () -> Void
   @ViewBuilder let sidebar: Sidebar
   @ViewBuilder let content: Content
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.colorSchemeContrast) private var contrast
   @AppStorage("workspace-sidebar-width") private var preferredWidth = Double(SidebarWidth.standard)
   @State private var draggingWidth: CGFloat?
   @State private var pointerInRail = false
@@ -49,7 +52,13 @@ struct WorkspaceSplitView<Sidebar: View, Content: View>: View {
               }
               .frame(width: SidebarWidth.handle)
             }
-            .background(.background)
+            .background {
+              if frostedRail && !reduceTransparency && contrast != .increased {
+                Rectangle().fill(.thickMaterial)
+              } else {
+                Rectangle().fill(.background)
+              }
+            }
             .onHover { inside in
               pointerInRail = inside
               if autoHide && !inside && !keepsRailOpen { revealed = false }

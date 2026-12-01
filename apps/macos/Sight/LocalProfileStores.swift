@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
+#if DEBUG
+import CryptoKit
+#endif
 import Foundation
 import Observation
 import SightCore
@@ -55,10 +58,24 @@ final class DeviceProfileStorage {
     profiles = restored
   }
 
+  #if DEBUG
+  // Xcode launches the app host before individual tests can inject their fixture stores.
+  static let testSessionDirectory: URL? = {
+    let environment = ProcessInfo.processInfo.environment
+    if let path = environment["SIGHT_TEST_SESSION_PATH"] {
+      return URL(fileURLWithPath: path, isDirectory: true)
+    }
+    guard NSClassFromString("XCTestCase") != nil || environment["XCTestConfigurationFilePath"] != nil else { return nil }
+    return FileManager.default.temporaryDirectory.appendingPathComponent("SightTests-" + UUID().uuidString, isDirectory: true)
+  }()
+  #endif
+
   private static func defaultProfilePreferences(directory: URL) -> UserDefaults {
     #if DEBUG
-      if ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] != nil {
-        return UserDefaults(suiteName: "Sight.Tests.\(directory.lastPathComponent)") ?? .standard
+      if testSessionDirectory != nil {
+        let digest = SHA256.hash(data: Data(directory.standardizedFileURL.path.utf8))
+        let domain = "Sight.Tests." + digest.map { String(format: "%02x", $0) }.joined()
+        return UserDefaults(suiteName: domain)!
       }
     #endif
     return .standard

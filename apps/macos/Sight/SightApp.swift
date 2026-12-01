@@ -38,6 +38,7 @@ struct SightApp: App {
     WindowGroup(windowTitle, id: "sight-browser", for: UUID.self) { $id in
       if let browser = delegate.windows.controller(for: id) {
         BrowserView(browser: browser)
+          .defaultAppStorage(browser.deviceStorage.defaults)
           .frame(minWidth: 640, minHeight: 420)
           .focusedSceneValue(browser)
           .background(BrowserWindowObserver(onAttach: { window in
@@ -287,7 +288,7 @@ final class SightDelegate: NSObject, NSApplicationDelegate {
   lazy var workspace: WorkspaceSync = {
     let location: WorkspaceLocation
     #if DEBUG
-    if ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] != nil {
+    if DeviceProfileStorage.testSessionDirectory != nil {
       location = WorkspaceLocation(local: browser.sessionDirectory, cloud: { nil })
     } else {
       location = WorkspaceLocation(local: browser.sessionDirectory)

@@ -554,3 +554,32 @@ The app-hosted regression drives individual exchanges without a timer or filesys
 On physical Apple silicon macOS 27.2.1, VoiceOver traversed four WebKit tabs served from four different loopback ports in a 1280 × 840 window. Its caption panel reported each fixture title, origin and position in order. On the original build it called the dividers horizontal and collapsed. The corrected dividers were announced as vertical. Adjusting the middle divider changed the second pane from 25% to 26% and the third from 25% to 24%.
 
 At 640 × 840, VO+Space on the fourth pane moved focus to Elm’s web content. After removal, VoiceOver announced “Split View, Alder, pane 3 of 3.” Its keyboard-focus command identified Alder’s web content. The app-hosted regression checks native splitter semantics, neighboring content, direct value assignment, clamping, and increment and decrement. [Split View instructions](feature-2-spaces.md#side-by-side-tabs) · [Acceptance issue](https://github.com/Shreyasdbz/sight-browser/issues/85)
+
+## Full Vertical rail selection
+
+On physical Apple silicon macOS 27.2.1, Cmd+9 in a 48-tab Space opened the last page on `03e9d55`, but its tab row stayed 1,693 points below the top of an 840-point window. With the scroll fix, the last row appeared at y=735. Cmd+1 returned the first row to y=93. The new UI journey checks page content and row hittability in both directions. [Rail acceptance](https://github.com/Shreyasdbz/sight-browser/issues/204)
+
+The captures use the same synthetic loopback article, selected ordinary tab and expanded pin groups. The dark window uses the 190-point rail minimum. In both appearances the Zen overlay shows keyboard focus on Hide Tab Rail while the current tab keeps its selection.
+
+| Window | Main at `03e9d55` | Updated rail | Zen overlay |
+| --- | --- | --- | --- |
+| 1280 × 840, light | [Before](full-vertical-rail/main-light.jpg) | [After](full-vertical-rail/rail-light.jpg) | [Bright page](full-vertical-rail/overlay-light.jpg) |
+| 640 × 840, dark | [Before](full-vertical-rail/main-dark.jpg) | [After](full-vertical-rail/rail-dark.jpg) | [Dark page](full-vertical-rail/overlay-dark.jpg) |
+
+In an Apple silicon macOS 26.6.2 guest, Reduce Transparency exposed a white selected row on a white rail. The corrected row has a neutral outline with either Reduce Transparency or Increase Contrast enabled. With Reduce Motion enabled in System Settings, collapsing a group hid its children and expanding it restored them. VoiceOver announced the ordinary tab, confirmed selection after VO+Space, and announced the group’s expanded and collapsed states. A pointer drag reordered two ordinary rows while the selected article stayed open. On the physical Mac, enabling Reduce Motion in System Settings also preserved disclosure, collapse and keyboard selection of the next tab. The checks restored the original settings. [Reduced Transparency capture](full-vertical-rail/reduced-transparency.jpg)
+
+In the guest, the native click and keyboard journeys also reopened a selected pin’s collapsed ancestors in both directions, activated the top-edge page button, and appended to the same draft through all three layouts. In Zen, revealing the rail by keyboard and dismissing it with Escape returned typing to the draft.
+
+On macOS 27.2.1 with Xcode 27.2, all 182 app-hosted tests passed with an isolated test-session directory, and all 100 SightCore tests passed. The ordinary local serial run hit profile-creation assertions. The UI runner on main also reached address lookup with Sight frontmost and zero windows, then stalled opening a web archive. The candidate UI runner waited at a macOS security prompt. [Serial setup issue](https://github.com/Shreyasdbz/sight-browser/issues/205)
+
+### App-hosted test isolation
+
+Debug XCTest hosts use a temporary session directory. UI journeys can supply a fixture path for relaunch and recovery checks. Profile and rail preferences use a separate defaults domain for each complete fixture path. The regression test reproduces the former collision between two directories both named `profile` and checks that the host session stays outside Sight’s normal Application Support directory. On physical Apple silicon with Xcode 27.2, the ordinary app-hosted suite passed all 183 tests without a runner override.
+
+On the pinned Xcode 16.4 runner, three captured test-host crashes reached WebKit’s data-store registry from an XCTest teardown closure. Shared fixture cleanup now dispatches the WebKit removal on the main actor and retains the retry for a recently released view. [Crash observations](https://github.com/Shreyasdbz/sight-browser/actions/runs/46560883887/job/142347753955)
+
+The serial UI fixture also isolates AppKit’s saved window state. In a four-journey Xcode 16.4 comparison, the first launch created its browser and the next three became active with zero native windows. Requesting a presented SwiftUI scene produced the same result. With AppKit persistence isolated, all four launches created a visible key window and all four journeys passed, including the 48-tab regression. Sight’s session and multiwindow roster remain available to the relaunch tests. [Baseline window counts](https://github.com/Shreyasdbz/sight-browser/actions/runs/46560284468/job/142345707147) · [Isolated launches](https://github.com/Shreyasdbz/sight-browser/actions/runs/46561272071/job/142349267471)
+
+The native splitter fixture enables SwiftUI accessibility in its hosting view. On the macOS 15 runner, the disabled host exposed no accessibility children. With accessibility enabled, the host exposed the two SwiftUI button nodes and the native splitter between them. Its neighboring-content, orientation, value and adjustment assertions passed. [Native hierarchy comparison](https://github.com/Shreyasdbz/sight-browser/actions/runs/46562715285/job/142353970149)
+
+On macOS 15, the floating panel appeared in XCTest as a dialog with identifier `floating-video`. The shortcut-exclusion control exposed `palette-site-exception` beside its origin label. Matching the native identifiers preserved the panel lifecycle and origin-specific keyboard assertions. Both UI journeys passed on Xcode 16.4. [Control and playback observations](https://github.com/Shreyasdbz/sight-browser/actions/runs/46564361574/job/142359476525)
