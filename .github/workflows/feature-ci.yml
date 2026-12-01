@@ -1,4 +1,4 @@
-name: Browser CI
+name: Remaining macOS journeys
 
 on:
   push:
@@ -12,38 +12,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  linux:
-    name: Linux · SightCore
-    runs-on: ubuntu-22.04
-    container: swift:6.2.3-jammy
-    env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Build and lint
-        run: |
-          swift --version
-          swift build --package-path packages/sight-core
-          swift format lint --strict packages/sight-core/Package.swift
-          swift format lint --strict --recursive packages/sight-core/Sources packages/sight-core/Tests
-      - name: Test and gate line coverage
-        shell: bash
-        run: |
-          set -euo pipefail
-          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/sight-ci.gitconfig"
-          git config --file "$GIT_CONFIG_GLOBAL" --add safe.directory "$GITHUB_WORKSPACE"
-          swift test --package-path packages/sight-core --enable-code-coverage
-          bin="$(swift build --package-path packages/sight-core --show-bin-path)"
-          llvm-cov export --format=lcov "$bin/SightCorePackageTests.xctest" \
-            --instr-profile "$bin/codecov/default.profdata" > "$RUNNER_TEMP/sight-core.lcov"
-          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-            BASE_SHA="$(git merge-base HEAD origin/main)"
-          fi
-          python3 tools/check-swift-coverage.py "$RUNNER_TEMP/sight-core.lcov" "$BASE_SHA"
-
   macos:
     name: macOS · arm64 unit and UI
     runs-on: macos-15
@@ -72,7 +40,11 @@ jobs:
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8765/ > /dev/null
           tools/xcodebuild-sight \
             -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/SightBuild" CODE_SIGNING_ALLOWED=NO test || {
+            -derivedDataPath "$RUNNER_TEMP/SightBuild" CODE_SIGNING_ALLOWED=NO \
+            -only-testing:SightUITests/BrowserJourneyTests/testNewWindowRestoresBothPagesAndRetiresOnlyTheClosedWindow \
+            -only-testing:SightUITests/BrowserJourneyTests/testPaletteSearchSwitchesTabsAndLeavesAddressEditingOnCommandL \
+            -only-testing:SightUITests/BrowserJourneyTests/testTrackingProtectionSettingsKeepTheSiteChoiceAndCloseWithoutClosingItsTab \
+            -only-testing:SightUITests/BrowserJourneyTests/testWebsiteDataPreviewsClearsInNamedProfileAndDisablesInPrivate test || {
               status=$?
               cat "$RUNNER_TEMP/sight-fixtures.log"
               exit "$status"

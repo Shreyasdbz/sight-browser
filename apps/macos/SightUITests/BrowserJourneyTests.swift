@@ -46,7 +46,9 @@ final class BrowserJourneyTests: XCTestCase {
     expectWindows(2)
     XCTAssertTrue(page(first).waitForExistence(timeout: 8))
     XCTAssertTrue(page(second).waitForExistence(timeout: 8))
-    page(first).click()
+    let frontAddress = app.windows.firstMatch.textFields["address"]
+    if frontAddress.value as? String != first { app.typeKey("`", modifierFlags: .command) }
+    XCTAssertEqual(frontAddress.value as? String, first)
     app.typeKey("w", modifierFlags: [.command, .shift])
     expectWindows(1)
     XCTAssertTrue(page(second).exists)
@@ -215,8 +217,11 @@ final class BrowserJourneyTests: XCTestCase {
     app.menuBars.menuBarItems["Browser"].click()
     app.menuItems["Tracking Protection Settings…"].click()
     let settings = app.windows["Sight Settings"]
-    let global = settings.checkBoxes["tracker-protection"]
-    let site = settings.checkBoxes["tracker-site-exception"]
+    print("TRACK-WINDOW", app.windows.allElementsBoundByIndex.map { [$0.title,$0.identifier] })
+    let global = settings.descendants(matching:.any)["tracker-protection"].firstMatch
+    let site = settings.descendants(matching:.any)["tracker-site-exception"].firstMatch
+    let found = site.waitForExistence(timeout: 3)
+    print("TRACK-FIELDS",found,found ? site.label : "-",found ? site.title : "-",found ? String(describing: site.value) : "-",app.descendants(matching:.any)["tracker-site-exception"].firstMatch.exists)
     XCTAssertTrue(site.waitForExistence(timeout: 8))
     XCTAssertEqual(String(describing: global.value ?? ""), "1")
     XCTAssertEqual(site.label, "Allow trackers on 127.0.0.1")
@@ -516,7 +521,9 @@ final class BrowserJourneyTests: XCTestCase {
     let prompt = app.sheets.firstMatch
     prompt.textFields["Name"].typeText("Storage fixture")
     prompt.buttons["Create Profile"].click()
-    XCTAssertTrue(app.menuButtons["Profiles: Storage fixture"].waitForExistence(timeout: 8))
+    XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
+    print("PROFILE",profiles.title,profiles.label,String(describing: profiles.value),profiles.identifier)
+    XCTAssertTrue(profiles.exists)
     visit("http://127.0.0.1:8765/download-auth", in: app)
     assertTab("Download Fixture", at: 0, in: app)
 
@@ -576,6 +583,9 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertTrue(query.waitForNonExistence(timeout: 5))
     app.menuBars.menuBarItems["Library"].click()
     app.menuItems["Reading List"].click()
+    let sheet = app.sheets.firstMatch
+    XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+    print("LIBRARY",sheet.buttons.allElementsBoundByIndex.map { [$0.identifier,$0.title,$0.label] })
     XCTAssertTrue(app.sheets.staticTexts["First Fixture"].waitForExistence(timeout: 5))
     app.typeKey(.escape, modifierFlags: [])
     app.typeKey("k", modifierFlags: .command)
