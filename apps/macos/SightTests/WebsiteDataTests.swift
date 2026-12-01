@@ -132,7 +132,7 @@ final class WebsiteDataTests: XCTestCase {
   @MainActor
   func testStorageEstimateReadsLoadedRegularOriginAndExcludesPrivatePage() async throws {
     let profile = UUID()
-    removeStoreAfterTest(profile)
+    removeProfileAfterTest(profile)
     let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
     var regularFinished = false
     let regular = PageDriver(dataStore: WKWebsiteDataStore(forIdentifier: profile)) { change in
@@ -471,23 +471,8 @@ final class WebsiteDataTests: XCTestCase {
     await browser.createProfile(name)
     XCTAssertEqual(browser.profile.name, name)
     let id = try XCTUnwrap(browser.profile.id)
-    removeStoreAfterTest(id)
+    removeProfileAfterTest(id)
     return WKWebsiteDataStore(forIdentifier: id)
-  }
-
-  private func removeStoreAfterTest(_ id: UUID) {
-    addTeardownBlock {
-      // The synthetic origin can briefly retain its network process after the web view is released.
-      for attempt in 0...20 {
-        do {
-          try await WKWebsiteDataStore.remove(forIdentifier: id)
-          return
-        } catch {
-          if attempt == 20 { throw error }
-          try await Task.sleep(for: .milliseconds(200))
-        }
-      }
-    }
   }
 
   @MainActor

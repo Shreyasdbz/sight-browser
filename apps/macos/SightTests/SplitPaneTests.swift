@@ -554,17 +554,7 @@ final class SplitPaneTests: XCTestCase {
     await browser.start()
     await browser.createProfile("Split fixture")
     let profile = try XCTUnwrap(browser.profile.id)
-    addTeardownBlock {
-      for attempt in 0...20 {
-        do {
-          try await WKWebsiteDataStore.remove(forIdentifier: profile)
-          return
-        } catch {
-          if attempt == 20 { throw error }
-          try await Task.sleep(for: .milliseconds(200))
-        }
-      }
-    }
+    removeProfileAfterTest(profile)
     return (browser, directory, defaults)
   }
 

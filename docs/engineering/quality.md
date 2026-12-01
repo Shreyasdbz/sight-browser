@@ -573,3 +573,5 @@ On macOS 27.2.1 with Xcode 27.2, all 182 app-hosted tests passed with an isolate
 ### App-hosted test isolation
 
 Debug XCTest hosts use a temporary session directory. UI journeys can supply a fixture path for relaunch and recovery checks. Profile and rail preferences use a separate defaults domain for each complete fixture path. The regression test reproduces the former collision between two directories both named `profile` and checks that the host session stays outside Sight’s normal Application Support directory. On physical Apple silicon with Xcode 27.2, the ordinary app-hosted suite passed all 183 tests without a runner override.
+
+On the pinned Xcode 16.4 runner, three captured test-host crashes reached WebKit’s data-store registry from an XCTest teardown closure. Shared fixture cleanup now dispatches the WebKit removal on the main actor and retains the retry for a recently released view. [Crash observations](https://github.com/Shreyasdbz/sight-browser/actions/runs/46560883887/job/142347753955)

@@ -224,7 +224,7 @@ final class TrackerProtectionTests: XCTestCase {
 
     await browser.createProfile("Other tracker fixture")
     let other = try XCTUnwrap(browser.profile.id)
-    removeStoreOnTeardown(other)
+    removeProfileAfterTest(other)
     let otherProbe = Probe()
     try await visit(otherProbe, on: .a, in: browser)
     XCTAssertFalse(browser.trackerSiteExcepted)
@@ -457,23 +457,9 @@ final class TrackerProtectionTests: XCTestCase {
     await browser.start()
     if createProfile {
       await browser.createProfile("Tracker fixture")
-      removeStoreOnTeardown(try XCTUnwrap(browser.profile.id))
+      removeProfileAfterTest(try XCTUnwrap(browser.profile.id))
     }
     return browser
-  }
-
-  private func removeStoreOnTeardown(_ id: UUID) {
-    addTeardownBlock {
-      for attempt in 0...20 {
-        do {
-          try await WKWebsiteDataStore.remove(forIdentifier: id)
-          return
-        } catch {
-          if attempt == 20 { throw error }
-          try await Task.sleep(for: .milliseconds(200))
-        }
-      }
-    }
   }
 
   private enum FixtureError: Error { case timeout }

@@ -7,12 +7,17 @@ import XCTest
 
 @testable import Sight
 
-private extension XCTestCase {
+extension XCTestCase {
   func removeProfileAfterTest(_ id: UUID) {
-    addTeardownBlock {
+    addTeardownBlock { @MainActor in
+      // WebKit can retain the network process briefly after the last view closes.
       for attempt in 0...20 {
         do {
-          try await WKWebsiteDataStore.remove(forIdentifier: id)
+          try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
+            WKWebsiteDataStore.remove(forIdentifier: id) { error in
+              if let error { reply.resume(throwing: error) } else { reply.resume() }
+            }
+          }
           return
         } catch {
           if attempt == 20 { throw error }
@@ -21,7 +26,6 @@ private extension XCTestCase {
       }
     }
   }
-
 }
 
 final class BrowserControllerTests: XCTestCase {
@@ -3391,18 +3395,7 @@ final class BrowserControllerTests: XCTestCase {
     await browser.start()
     await browser.createProfile("Research")
     let profile = try XCTUnwrap(browser.profile.id)
-    addTeardownBlock {
-      // WebKit can retain the network process briefly after the last view closes.
-      for attempt in 0...20 {
-        do {
-          try await WKWebsiteDataStore.remove(forIdentifier: profile)
-          return
-        } catch {
-          if attempt == 20 { throw error }
-          try await Task.sleep(for: .milliseconds(200))
-        }
-      }
-    }
+    removeProfileAfterTest(profile)
     let blank = browser.session.selectedID
     let regularURL = URL(string: "http://127.0.0.1:8765/index.html")!
     let privateURL = URL(string: "http://127.0.0.1:8765/second.html")!
