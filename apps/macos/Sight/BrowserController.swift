@@ -1414,6 +1414,17 @@ final class BrowserController {
     }
   }
 
+  func addressIntent(for text: String) -> AddressIntent {
+    AddressIntent(text: text, searchEngine: sitePreferences.searchEngine)
+  }
+
+  func setSearchEngine(_ engine: SearchEngine) {
+    sitePreferences.setSearchEngine(engine)
+    for window in deviceStorage.windows.allObjects where window.sitePreferences === sitePreferences {
+      window.refreshPalette()
+    }
+  }
+
   var addressSuggestions: [BrowsingLibrary.Page] {
     guard ready, !isPrivateSelection else { return [] }
     return library.addressSuggestions(for: addressText)
@@ -1429,7 +1440,7 @@ final class BrowserController {
   @discardableResult
   func submitAddress() -> Bool {
     guard ready else { return false }
-    switch AddressIntent(text: addressText) {
+    switch addressIntent(for: addressText) {
     case .navigate(let url), .search(let url):
       let id = session.selectedID ?? session.open()
       if session.tab(id)?.isLocalDocument == true {

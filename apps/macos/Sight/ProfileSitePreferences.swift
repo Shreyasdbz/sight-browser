@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import Foundation
 import Observation
+import SightCore
 import WebKit
 
 /// Regular site settings and the compiled WebKit policy for windows presenting one profile.
@@ -15,6 +16,8 @@ final class ProfileSitePreferences {
   private let profile: UUID?
   private let protection: TrackerProtection
   private let rulesDidChange: () -> Void
+  private let searchEngineKey: String
+  private(set) var searchEngine: SearchEngine
   private let trackerKey: String
   private let paletteKey: String
   private(set) var tracker: TrackerPolicy
@@ -29,12 +32,19 @@ final class ProfileSitePreferences {
     self.protection = protection
     self.rulesDidChange = rulesDidChange
     let suffix = profile?.uuidString ?? "default"
+    searchEngineKey = "search-engine-" + suffix
+    searchEngine = defaults.string(forKey: searchEngineKey).flatMap(SearchEngine.init(rawValue:)) ?? .duckDuckGo
     trackerKey = "tracker-protection-" + suffix
     paletteKey = "palette-exceptions-" + suffix
     tracker = defaults.data(forKey: trackerKey).flatMap {
       try? JSONDecoder().decode(TrackerPolicy.self, from: $0)
     } ?? TrackerPolicy()
     paletteExceptions = Set(defaults.stringArray(forKey: paletteKey) ?? [])
+  }
+
+  func setSearchEngine(_ engine: SearchEngine) {
+    searchEngine = engine
+    defaults.set(engine.rawValue, forKey: searchEngineKey)
   }
 
   func setPaletteException(_ disabled: Bool, origin: String) {

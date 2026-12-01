@@ -3567,6 +3567,39 @@ final class BrowserControllerTests: XCTestCase {
   }
 
   @MainActor
+  func testSearchProviderFollowsTheProfileAcrossWindowsAndRelaunch() async throws {
+    let directory = temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let device = DeviceProfileStorage(directory: directory)
+    let browser = BrowserController(deviceStorage: device, windowID: nil)
+    await browser.start()
+    XCTAssertEqual(browser.sitePreferences.searchEngine, .duckDuckGo)
+    let id = try await device.stores(for: nil).session.createWindow(from: browser.session)
+    let peer = BrowserController(deviceStorage: device, windowID: id)
+    await peer.start()
+    browser.setSearchEngine(.bing)
+    XCTAssertEqual(peer.addressIntent(for: "field notes"), AddressIntent(text: "field notes", searchEngine: .bing))
+    await browser.createProfile("Fieldwork")
+    let profile = try XCTUnwrap(browser.profile.id)
+    removeProfileAfterTest(profile)
+    XCTAssertEqual(browser.sitePreferences.searchEngine, .duckDuckGo)
+    browser.setSearchEngine(.google)
+    browser.openPrivateTab()
+    browser.addressText = "unsent private query"
+    XCTAssertEqual(browser.addressIntent(for: browser.addressText), AddressIntent(text: browser.addressText, searchEngine: .google))
+    XCTAssertNil(browser.selectedPage)
+    XCTAssertTrue(browser.library.history.isEmpty)
+    let reopened = BrowserController(sessionDirectory: directory)
+    await reopened.start()
+    await reopened.selectProfile(profile)
+    XCTAssertEqual(reopened.sitePreferences.searchEngine, .google)
+    XCTAssertTrue(reopened.library.history.isEmpty)
+    await reopened.selectProfile(nil)
+    XCTAssertEqual(reopened.sitePreferences.searchEngine, .bing)
+    await browser.selectProfile(nil)
+  }
+
+  @MainActor
   func testUncommittedAddressDoesNotStartWebKit() async {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

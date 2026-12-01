@@ -151,6 +151,12 @@ struct BrowserAppearanceSettings: View {
 
   var body: some View {
     Form {
+      Picker("Search engine for " + browser.profile.name, selection: Binding(
+        get: { browser.sitePreferences.searchEngine }, set: browser.setSearchEngine
+      )) {
+        ForEach(SearchEngine.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+      }
+      .accessibilityIdentifier("search-engine")
       Picker("Browser layout", selection: $appearance.layout) {
         ForEach(BrowserLayout.allCases) { Text($0.title).tag($0) }
       }

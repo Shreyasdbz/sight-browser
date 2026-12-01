@@ -1,6 +1,25 @@
 // SPDX-License-Identifier: MPL-2.0
 import Foundation
 
+/// Built-in providers for explicitly submitted searches. Raw values identify saved profile choices.
+public enum SearchEngine: String, CaseIterable, Sendable {
+  case duckDuckGo = "DuckDuckGo"
+  case google = "Google"
+  case bing = "Bing"
+
+  fileprivate var endpoint: URLComponents {
+    var url = URLComponents()
+    url.scheme = "https"
+    switch self {
+    case .duckDuckGo: url.host = "duckduckgo.com"
+    case .google: url.host = "www.google.com"
+    case .bing: url.host = "www.bing.com"
+    }
+    url.path = self == .duckDuckGo ? "" : "/search"
+    return url
+  }
+}
+
 /// The result of explicitly submitting an address field; classification does no I/O.
 public enum AddressIntent: Equatable, Sendable {
   case navigate(URL)
@@ -10,6 +29,11 @@ public enum AddressIntent: Equatable, Sendable {
   /// Classifies HTTP(S) URLs, recognizable hostnames, and search text.
   /// Explicit unsupported schemes and URLs containing user info are not dispatched.
   public init(text: String) {
+    self.init(text: text, searchEngine: .duckDuckGo)
+  }
+
+  /// Applies the selected provider only to search terms, after ordinary URL validation.
+  public init(text: String, searchEngine: SearchEngine) {
     let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if input.isEmpty {
       self = .blocked
@@ -29,9 +53,7 @@ public enum AddressIntent: Equatable, Sendable {
     {
       self = .blocked
     } else {
-      var search = URLComponents()
-      search.scheme = "https"
-      search.host = "duckduckgo.com"
+      var search = searchEngine.endpoint
       search.queryItems = [URLQueryItem(name: "q", value: input)]
       search.percentEncodedQuery = search.percentEncodedQuery?.replacingOccurrences(
         of: "+", with: "%2B")
