@@ -1,6 +1,6 @@
 # Signing the Chromium storage qualification pair
 
-Use a fresh, dedicated macOS test account on the qualification host with synthetic data. The qualification bundle has Sight’s shipping identifier, `com.sightbrowser.Sight`. The regular three-argument build produces `org.sightbrowser.ChromiumStudy` with mock Safe Storage. [Embedded-tab build prerequisites](../../../docs/research/chromium.md)
+Use a fresh, dedicated macOS test account on the qualification host with synthetic data. The qualification bundle has Sight’s shipping identifier, `com.sightbrowser.mac`. The regular three-argument build produces `org.sightbrowser.ChromiumStudy` with mock Safe Storage. [Embedded-tab build prerequisites](../../../docs/research/chromium.md)
 
 From each reviewed source revision, assemble a candidate using the intended Apple Developer Team ID and a new output directory. The Team ID is public and pins the signing check in the bridge. Assembly uses local ad hoc signatures. Move the bundles to the authorized signing workflow before attempting the real-store test.
 

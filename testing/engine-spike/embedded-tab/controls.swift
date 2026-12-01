@@ -28,7 +28,7 @@ guard args.count >= 3, let pid = Int32(args[1]),
   let app = NSRunningApplication(processIdentifier: pid), AXIsProcessTrusted()
 else { exit(2) }
 if app.bundleIdentifier != "org.sightbrowser.ChromiumStudy" {
-  guard app.bundleIdentifier == "com.sightbrowser.Sight",
+  guard app.bundleIdentifier == "com.sightbrowser.mac",
     let chosen = ProcessInfo.processInfo.environment["SIGHT_CHROMIUM_QUALIFICATION_APP"],
     let actual = app.bundleURL?.resolvingSymlinksInPath(),
     actual.lastPathComponent == "StorageQualification.app",

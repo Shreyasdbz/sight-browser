@@ -2,11 +2,39 @@
 
 ## Desktop
 
-1. Target macOS 15.4+ and Apple silicon only. Choose a unique bundle ID and confirm distribution channels; do not promise Intel or App Store distribution. Arrange access to the corresponding [MPL-2.0](../adr/0008-license.md) source for distributed builds.
+1. Target macOS 15.4+ and Apple silicon only. The release bundle is `com.sightbrowser.mac`. Debug uses `com.sightbrowser.Sight`. Internal TestFlight is the beta channel. Arrange access to the corresponding [MPL-2.0](../adr/0008-license.md) source for distributed builds.
 2. On an approved macOS runner build the reviewed tagged commit with a pinned Xcode/Swift SDK. Keep dependency and build manifests and checksums. Keep Debug/test identities separate from the release. Qualify the signed app’s default workspace on two Macs using a dedicated QA iCloud Drive. Record the build, effective entitlements and the observed delivery in both directions.
-3. Once Apple Developer access is available, sign Developer ID artifacts with hardened runtime and reviewed entitlements, [notarize with Apple](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), staple, and verify Gatekeeper on a clean Mac. Keep signing credentials in protected GitHub environments/approved secret storage, not runtime Railway variables.
+3. Sign Developer ID artifacts with hardened runtime and reviewed entitlements, [notarize with Apple](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), staple, and verify Gatekeeper on a clean Mac. Keep signing credentials in protected GitHub environments/approved secret storage, not runtime Railway variables.
 4. Use signed, checksummed releases and a vetted verified update mechanism once selected. Canary first; test install, upgrade, rollback/recovery and data preservation. If the new schema is not backwards compatible, do not suggest installing an older binary over it; require export/recovery and a forward fix.
 5. Publish compatibility limits, release notes, update/support policy and an agreed vulnerability reporting channel before public release. Never give an update or service the power to revoke offline browser use.
+
+### Internal macOS TestFlight
+
+Use the maintainer’s personal Apple Developer team `8WH4G9YJ2J`. Xcode’s signed-in account can provision, archive and export on the release Mac. The signing private keys belong in the macOS Keychain. Hosted Linux and macOS CI build and test without access to release credentials.
+
+From a clean reviewed revision, set `BUILD_NUMBER` above the highest previously uploaded macOS build, across all marketing versions. Set `OUTPUT` to a new directory outside the checkout. These commands create a local package for inspection.
+
+```sh
+tools/xcodebuild-sight -configuration Release -destination 'generic/platform=macOS' \
+  -archivePath "${OUTPUT:?}/Sight.xcarchive" -allowProvisioningUpdates \
+  ARCHS=arm64 DEVELOPMENT_TEAM=8WH4G9YJ2J CURRENT_PROJECT_VERSION="${BUILD_NUMBER:?}" \
+  SIGHT_RELEASE_ENTITLEMENTS=Distribution/TestFlight.entitlements archive
+xcodebuild -exportArchive -allowProvisioningUpdates -archivePath "$OUTPUT/Sight.xcarchive" \
+  -exportPath "$OUTPUT/export" -exportOptionsPlist apps/macos/Distribution/ExportInternal.plist
+pkgutil --expand-full "$OUTPUT/export/Sight.pkg" "$OUTPUT/expanded"
+app="$OUTPUT/expanded/com.sightbrowser.mac.pkg/Payload/Sight.app"
+pkgutil --check-signature "$OUTPUT/export/Sight.pkg"
+codesign --verify --deep --strict "$app"
+codesign -dvv --entitlements :- "$app"
+security cms -D -i "$app/Contents/embedded.provisionprofile" \
+  | plutil -extract 'Entitlements.com\.apple\.application-identifier' raw -
+lipo -archs "$app/Contents/MacOS/Sight"
+shasum -a 256 "$OUTPUT/export/Sight.pkg"
+```
+
+Check for Apple Distribution, team `8WH4G9YJ2J`, profile application identifier `8WH4G9YJ2J.com.sightbrowser.mac`, arm64, the intended version/build, the app’s privacy manifest, and the entitlements in [the TestFlight configuration](../../apps/macos/Distribution/TestFlight.entitlements). The sandbox uses outgoing connections and user-selected files. Camera and microphone remain subject to system permission and Sight’s site controls. Exercise these paths and offline export/restore on a dedicated QA account. Record the selected workspace’s behavior after relaunch and the separate [two-Mac iCloud qualification](https://github.com/Shreyasdbz/sight-browser/issues/107).
+
+For delivery, copy the export plist to the output directory and set its `destination` to `upload`. Repeat the export with the same archive and that copy. The plist restricts the build to internal testing and preserves the selected build number. The App Store Connect record must match the macOS bundle ID. Record the source revision, package digest, Apple processing result, internal group availability and installed-build smoke in [the first checkpoint](https://github.com/Shreyasdbz/sight-browser/issues/211). Public Developer ID releases follow the Desktop gates above.
 
 ## Railway
 

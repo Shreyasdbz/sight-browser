@@ -92,7 +92,7 @@ fetch("/observed/{key}", {{method:"POST", body:JSON.stringify({{
 
 
 def bundle_metadata(app, real):
-    expected = ('StorageQualification.app', 'com.sightbrowser.Sight') if real else (
+    expected = ('StorageQualification.app', 'com.sightbrowser.mac') if real else (
         'ChromiumStudy.app', 'org.sightbrowser.ChromiumStudy')
     with (app / 'Contents/Info.plist').open('rb') as file:
         info = plistlib.load(file)
