@@ -998,6 +998,48 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertFalse(app.webViews.firstMatch.exists)
   }
 
+  func testAddressSuggestionsSwitchToAnOpenTabAndIdentifySavedBookmarksInBothLayouts() throws {
+    for layout in ["mixed", "vertical"] {
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let seed = """
+        {"version":1,"library":{"history":[],"bookmarks":[{"url":"\(second)","title":"Atlas bookmark"}]}}
+        """
+      try Data(seed.utf8).write(to: directory.appendingPathComponent("library.json"))
+      let app = application(in: directory)
+      app.launchArguments += ["-browser-layout", layout]
+      app.launch()
+      defer { if app.state != .notRunning { app.terminate() } }
+      let row = app.buttons.matching(identifier: "address-suggestion").firstMatch
+      app.typeKey("l", modifierFlags: .command)
+      app.typeText("Atlas book")
+      XCTAssertTrue(row.waitForExistence(timeout: 5))
+      XCTAssertTrue((row.label + row.title).contains("Bookmark"))
+      app.typeKey(.escape, modifierFlags: [])
+      XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+      app.typeKey("l", modifierFlags: .command)
+      app.typeKey("a", modifierFlags: .command)
+      app.typeText(first)
+      app.typeKey(.return, modifierFlags: [])
+      assertTab("First Fixture", at: 0, in: app)
+      app.typeKey("t", modifierFlags: .command)
+      app.typeKey("l", modifierFlags: .command)
+      app.typeText("First fixt")
+      XCTAssertTrue(row.waitForExistence(timeout: 5))
+      XCTAssertTrue((row.label + row.title).contains("Switch to tab"))
+      app.typeKey(.downArrow, modifierFlags: [])
+      app.typeKey(.return, modifierFlags: [])
+      XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(app.webViews.staticTexts["First fixture page"].waitForExistence(timeout: 5))
+      app.typeKey("w", modifierFlags: .command)
+      XCTAssertTrue(app.webViews.staticTexts["First fixture page"].waitForNonExistence(timeout: 5))
+      XCTAssertTrue(app.buttons["tab-0"].exists)
+      XCTAssertFalse(app.buttons["tab-1"].exists)
+      app.terminate()
+    }
+  }
+
   func testAddressCompletionWaitsForCommitAndStaysOutOfPrivateTabs() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

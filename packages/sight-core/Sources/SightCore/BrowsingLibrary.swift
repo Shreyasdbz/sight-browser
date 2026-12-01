@@ -54,13 +54,11 @@ public struct BrowsingLibrary: Codable, Equatable, Sendable {
     var addresses: [Page] = []
     var titles: [Page] = []
     for page in history {
-      let full = page.url.absoluteString.lowercased()
-      let authority = full.range(of: "://").map { full[$0.upperBound...] } ?? full[...]
-      let bare = authority.hasPrefix("www.") ? authority.dropFirst(4) : authority
-      if full.hasPrefix(prefix) || authority.hasPrefix(prefix) || bare.hasPrefix(prefix) {
+      guard let rank = LocalAddressMatch.prefixRank(prefix, url: page.url, title: page.title) else { continue }
+      if rank < 2 {
         addresses.append(page)
         if addresses.count == 5 { break }
-      } else if titles.count < 5, page.title?.lowercased().hasPrefix(prefix) == true {
+      } else if titles.count < 5 {
         titles.append(page)
       }
     }
