@@ -155,6 +155,7 @@ final class SplitPaneTests: XCTestCase {
       _ = try await view.evaluateJavaScript("""
         const field = document.createElement('input');
         field.id = 'splitFixture';
+        field.spellcheck = false; field.setAttribute('autocorrect', 'off');
         field.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;box-sizing:border-box';
         document.body.appendChild(field);
         field.addEventListener('mousedown', e => { if (e.isTrusted) field.dataset.clicked = 'yes'; });
@@ -271,7 +272,9 @@ final class SplitPaneTests: XCTestCase {
     for (id, page) in pages {
       _ = try await page.webView.callAsyncJavaScript("""
         const input = document.createElement('input');
-        input.id = 'groupFixture'; input.value = marker; document.body.append(input);
+        input.id = 'groupFixture'; input.value = marker;
+        input.spellcheck = false; input.setAttribute('autocorrect', 'off');
+        document.body.append(input);
         return true;
         """, arguments: ["marker": id.uuidString], in: nil, contentWorld: .page)
     }
