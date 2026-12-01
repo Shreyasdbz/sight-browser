@@ -531,6 +531,8 @@ The Linux core fixtures restore an ordinary name through close, archive and reop
 
 ## Find field keyboard navigation
 
+For [draft editing after Find](https://github.com/Shreyasdbz/sight-browser/issues/206), the local fixture places the caret between two characters, searches for text outside the input and sends the next key directly to the window after Escape or the Close button. The assertion checks the edited value and insertion position. An app-hosted WebKit test on Apple silicon also verified restoration of a selected range, disposal on cancellation and safe dismissal after the editor is removed.
+
 On physical Apple silicon macOS 27.2.1 at 1280 × 840, the WebKit and extension-disabled Chromium builds at `3a8f177` both missed the previous match on Shift+Return. A loopback page also received no test keystroke after closing Find with Escape or the Close button.
 
 With the fix, WebKit visibly moved from the second heading back to the first and wrapped to the third. Chromium reported the same ordinals. On both engines the fixture received the next keystroke after either dismissal, and opening Cmd+K from Find put keyboard focus in the palette. The Chromium viewport still stayed at its first heading. Its strict test continues to require scrolling. [Keyboard issue](https://github.com/Shreyasdbz/sight-browser/issues/188) · [Chromium scrolling issue](https://github.com/Shreyasdbz/sight-browser/issues/105)

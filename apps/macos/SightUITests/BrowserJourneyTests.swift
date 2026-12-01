@@ -737,6 +737,39 @@ final class BrowserJourneyTests: XCTestCase {
     assertTab("First Fixture", at: 0, in: app)
   }
 
+  func testClosingFindResumesTypingInTheDraft() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = application(in: directory)
+    app.launch()
+    app.activate()
+    defer { if app.state != .notRunning { app.terminate() } }
+
+    visit("http://127.0.0.1:8765/vertical-page-controls.html", in: app)
+    let draft = app.webViews.textFields["Page draft"]
+    XCTAssertTrue(draft.waitForExistence(timeout: 5))
+    draft.click()
+    app.typeText("ac")
+    app.typeKey(.leftArrow, modifierFlags: [])
+    let find = app.textFields["find-in-page"]
+    for (key, expected) in [("b", "abc"), ("x", "abxc")] {
+      app.typeKey("f", modifierFlags: .command)
+      XCTAssertTrue(find.waitForExistence(timeout: 5))
+      find.typeText("Top edge fixture")
+      let matched = XCTNSPredicateExpectation(
+        predicate: NSPredicate(format: "label == %@ OR value == %@", "Match found", "Match found"),
+        object: app.staticTexts["find-result"])
+      XCTAssertEqual(XCTWaiter.wait(for: [matched], timeout: 8), .completed)
+      if key == "b" {
+        app.typeKey(.escape, modifierFlags: [])
+      } else {
+        app.buttons["close-find"].click()
+      }
+      app.typeKey(key, modifierFlags: [])
+      XCTAssertEqual(draft.value as? String, expected)
+    }
+  }
+
   func testFullVerticalPageControlsStayClickableAndFocusedAcrossLayouts() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

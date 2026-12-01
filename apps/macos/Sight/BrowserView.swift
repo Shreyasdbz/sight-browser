@@ -59,6 +59,7 @@ struct BrowserView: View {
   @State private var suggestingAddresses = false
   @State private var highlightedAddress: URL?
   @FocusState private var findFocused: Bool
+  @State private var findEditingView: WKWebView?
   @State private var showFind = false
   @State private var findText = ""
   @State private var findMatchCase = false
@@ -211,7 +212,10 @@ struct BrowserView: View {
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.willBeginSheetNotification)) { _ in
       browser.cancelRecentTabSwitch()
     }
-    .onDisappear { browser.cancelRecentTabSwitch() }
+    .onDisappear {
+      browser.cancelRecentTabSwitch()
+      closeFind()
+    }
     .overlay(alignment: .top) {
       if let palette = browser.palette {
         CommandPaletteView(palette: palette) {
@@ -331,6 +335,11 @@ struct BrowserView: View {
       }
       .onChange(of: browser.findRequest) {
         if showAddressOverlay { closeAddressOverlay() }
+        if !showFind, let view = browser.selectedDisplayedView as? WKWebView,
+          let responder = view.window?.firstResponder as? NSView, responder.isDescendant(of: view) {
+          findEditingView = view
+          view.rememberFindEditor()
+        }
         showFind = true
         findFocused = true
       }
@@ -651,16 +660,19 @@ struct BrowserView: View {
   }
 
   private func dismissFind() {
-    closeFind()
-    if let page = browser.selectedDisplayedView { page.window?.makeFirstResponder(page) }
+    closeFind(returnFocusToPage: true)
   }
 
-  private func closeFind() {
+  private func closeFind(returnFocusToPage: Bool = false) {
     guard showFind else { return }
     resetFindSearch()
     showFind = false
     findText = ""
     findMatchCase = false
+    let page = browser.selectedDisplayedView
+    if returnFocusToPage, let page { page.window?.makeFirstResponder(page) }
+    findEditingView?.finishFindEditing(restore: returnFocusToPage && findEditingView === page)
+    findEditingView = nil
   }
 
   private func libraryView(_ panel: BrowserController.LibraryPanel) -> some View {
