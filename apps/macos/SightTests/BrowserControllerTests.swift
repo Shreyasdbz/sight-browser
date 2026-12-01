@@ -3116,7 +3116,7 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertEqual(browser.session.selectedID, original)
     await browser.selectProfile(named)
     XCTAssertEqual(browser.session.selectedID, second)
-    weak var observed = Mirror(reflecting: browser).children.first { $0.label == "regularDataStore" }?.value as? WKWebsiteDataStore
+    weak var observed = browser.storeForOwnershipProbe
     XCTAssertEqual(observed?.identifier, named)
     await browser.selectProfile(nil)
     print("Sight profile fixture holds named store at inline removal: \(observed != nil)")

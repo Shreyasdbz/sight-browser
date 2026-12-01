@@ -69,6 +69,7 @@ final class BrowserController {
   private let enableExtensions: Bool
   private let extensionControllerForProfile: ((UUID?) -> WKWebExtensionController?)?
   private var regularDataStore: WKWebsiteDataStore = .default()
+  var storeForOwnershipProbe: WKWebsiteDataStore { regularDataStore }
   private var regularExtensionController: WKWebExtensionController?
   let downloads: DownloadCenter
   private(set) var extensions: ExtensionManager?
