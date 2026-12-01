@@ -377,7 +377,7 @@ final class BrowserJourneyTests: XCTestCase {
       app.menuItems["Float Video"].click()
     }
     float()
-    let panel = app.windows["Floating Video"]
+    let panel = app.descendants(matching: .any)["floating-video"].firstMatch
     XCTAssertTrue(panel.waitForExistence(timeout: 10))
     let returnToTab = panel.buttons["return-to-video-tab"]
     XCTAssertTrue(returnToTab.exists)
@@ -656,10 +656,13 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertTrue(query.waitForExistence(timeout: 5))
     app.typeKey(.escape, modifierFlags: [])
     app.typeKey(",", modifierFlags: .command)
-    let toggle = app.checkBoxes["Let " + origin + " use ⌘K"]
+    let settings = app.windows.containing(.any, identifier: "palette-site-exception").firstMatch
+    let toggle = settings.descendants(matching: .any)["palette-site-exception"].firstMatch
     XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+    let expectedLabel = "Let " + origin + " use ⌘K"
+    XCTAssertTrue(toggle.label == expectedLabel || toggle.title == expectedLabel || settings.staticTexts[expectedLabel].exists)
     toggle.click()
-    app.windows.containing(.checkBox, identifier: "Let " + origin + " use ⌘K").firstMatch.buttons[XCUIIdentifierCloseWindow].click()
+    settings.buttons[XCUIIdentifierCloseWindow].click()
     pressInPage()
     assertTab("Page shortcut 1", at: 0, in: app)
     XCTAssertFalse(query.exists)
