@@ -378,7 +378,9 @@ final class BrowserJourneyTests: XCTestCase {
     }
     float()
     print("PANEL-PROBE", app.windows.allElementsBoundByIndex.map { [$0.identifier, $0.title] }, "return",app.buttons["return-to-video-tab"].exists, "unavailable",app.staticTexts["floating-video-unavailable"].exists)
-    let panel = app.windows["Floating Video"]
+    let ancestors = app.descendants(matching: .any).containing(.button, identifier: "return-to-video-tab").allElementsBoundByIndex
+    print("PARENTS",ancestors.prefix(10).map { [$0.identifier, $0.title, $0.label, String($0.elementType.rawValue)] })
+    let panel = app.descendants(matching: .any)["floating-video"].firstMatch
     XCTAssertTrue(panel.waitForExistence(timeout: 10))
     let returnToTab = panel.buttons["return-to-video-tab"]
     XCTAssertTrue(returnToTab.exists)
@@ -660,10 +662,11 @@ final class BrowserJourneyTests: XCTestCase {
     let found = app.descendants(matching: .any)["palette-site-exception"].firstMatch
     let available = found.waitForExistence(timeout: 4)
     print("TOGGLE-PROBE",app.windows.allElementsBoundByIndex.map { [$0.identifier, $0.title] }, "found",available,"type",available ? found.elementType.rawValue : 0,"label",available ? found.label : "-", "general",app.descendants(matching:.any)["layout-picker"].firstMatch.exists)
-    let toggle = app.checkBoxes["Let " + origin + " use ⌘K"]
+    let toggle = app.descendants(matching: .any)["palette-site-exception"].firstMatch
+    print("TOGGLE-SEMANTICS", toggle.title, toggle.label, app.staticTexts["Let " + origin + " use ⌘K"].exists)
     XCTAssertTrue(toggle.waitForExistence(timeout: 5))
     toggle.click()
-    app.windows.containing(.checkBox, identifier: "Let " + origin + " use ⌘K").firstMatch.buttons[XCUIIdentifierCloseWindow].click()
+    app.windows.containing(.any, identifier: "palette-site-exception").firstMatch.buttons[XCUIIdentifierCloseWindow].click()
     pressInPage()
     assertTab("Page shortcut 1", at: 0, in: app)
     XCTAssertFalse(query.exists)
