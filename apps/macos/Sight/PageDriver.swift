@@ -383,6 +383,12 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     let isWebAddress = AddressIntent.allowsNavigation(to: url)
     let scheme = url.scheme?.lowercased()
     let modifiers = navigationAction.modifierFlags.intersection([.command, .shift, .control, .option])
+    if navigationAction.navigationType == .linkActivated, modifiers == .shift,
+      navigationAction.request.httpMethod == "GET", isWebAddress, !navigationAction.shouldPerformDownload,
+      isSelected(), !isExtensionPage {
+      onLinkTab(url, false)
+      return .cancel
+    }
     if navigationAction.navigationType == .linkActivated, modifiers == .command || modifiers == [.command, .shift],
       !navigationAction.shouldPerformDownload, !isExtensionPage {
       if isSelected(), isWebAddress, navigationAction.request.httpMethod == "GET" {

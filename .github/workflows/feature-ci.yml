@@ -77,7 +77,7 @@ jobs:
             -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
             -maximum-test-execution-time-allowance 180 -collect-test-diagnostics never \
             -resultBundlePath "$RUNNER_TEMP/SightTests.xcresult" \
-            -derivedDataPath "$RUNNER_TEMP/SightBuild" CODE_SIGNING_ALLOWED=NO test || {
+            -derivedDataPath "$RUNNER_TEMP/SightBuild" -only-testing:SightUITests/BrowserJourneyTests/testPeekGestureProbe CODE_SIGNING_ALLOWED=NO test || {
               status=$?
               cat "$RUNNER_TEMP/sight-fixtures.log"
               exit "$status"

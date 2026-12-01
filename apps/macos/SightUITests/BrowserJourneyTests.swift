@@ -60,6 +60,31 @@ final class BrowserJourneyTests: XCTestCase {
     expectWindows(1)
   }
 
+  func testPeekGestureProbe() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = application(in: directory)
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+    let source = "http://127.0.0.1:8765/peek-gesture.html"
+    visit(source, in: app)
+    let link = app.webViews.links["Probe link"]
+    XCTAssertTrue(link.waitForExistence(timeout: 8))
+    XCUIElement.perform(withKeyModifiers: .shift) { link.click() }
+    assertTab("Second Fixture", at: 1, in: app)
+    assertAddress(source, in: app)
+    let focusLink = app.webViews.buttons["Focus the link"]
+    XCTAssertTrue(focusLink.exists)
+    focusLink.click()
+    XCTAssertTrue(app.webViews.staticTexts["Link focused"].waitForExistence(timeout: 5))
+    app.typeKey(.return, modifierFlags: .shift)
+    assertTab("Second Fixture", at: 2, in: app)
+    assertAddress(source, in: app)
+    focusLink.click()
+    app.typeKey(.return, modifierFlags: [])
+    assertAddress(second, in: app)
+  }
+
   func testModifiedLinksPreserveSourceSelectionAndPrivateMode() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
