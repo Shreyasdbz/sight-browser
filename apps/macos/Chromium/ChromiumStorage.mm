@@ -11,7 +11,7 @@ static constexpr char kProvider[] = "system/" SIGHT_CEF_TEAM_ID;
 
 // Check the actual running executable before CEF can initialize OSCrypt.
 static bool signedForQualification() {
-  NSString *policy = @"anchor apple generic and identifier \"com.sightbrowser.Sight\" and "
+  NSString *policy = @"anchor apple generic and identifier \"com.sightbrowser.mac\" and "
                        "certificate leaf[field.1.2.840.113635.100.6.1.13] exists and "
                        "certificate leaf[subject.OU] = \"" SIGHT_CEF_TEAM_ID "\"";
   SecRequirementRef requirement = nullptr;

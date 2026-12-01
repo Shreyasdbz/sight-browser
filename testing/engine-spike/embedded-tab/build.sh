@@ -68,7 +68,7 @@ ditto "$study/DerivedData/Build/Products/Debug/Sight.app" "$app"
 if [ -n "$team_id" ]; then
   # Xcode registers its build product with LaunchServices. Give only the assembled
   # qualification copy the shipping identity, before sealing it for external signing.
-  plutil -replace CFBundleIdentifier -string com.sightbrowser.Sight "$app/Contents/Info.plist"
+  plutil -replace CFBundleIdentifier -string com.sightbrowser.mac "$app/Contents/Info.plist"
 fi
 ditto "$client/Contents/Frameworks" "$app/Contents/Frameworks"
 notices="$app/Contents/Resources/Chromium Notices"
