@@ -45,7 +45,9 @@ While [hosted runners are unavailable](https://github.com/Shreyasdbz/sight-brows
 
 ## macOS app icon
 
-The three Pixelmator layer exports recombined within one 8-bit channel level of the full 1024-pixel artwork at every pixel. Icon Composer rendered the default, dark and both tinted appearances. The default icon was also inspected at 32 points. On macOS 27.2.1 the built app returned the Sight artwork through NSWorkspace’s file-icon API. The compiled catalog contained Aqua, Dark Aqua and Tintable stacks, and a separate Release build exercising the legacy resource selection packaged the ten-size ICNS with the correct Info.plist key. Actual Xcode 16.4 and macOS 15.4 execution remain open. [Source and fallback regeneration](release.md#macos-app-icon).
+The [before-and-after preview](sight-icon-preview.png) shows the final glass layers in default and dark appearances, including 64-, 32- and 16-pixel exports. On Apple silicon macOS 27.2.1 with Xcode 27.2, Icon Composer rendered Default, Dark, TintedLight and TintedDark. The unsigned Release build contained Aqua, Dark Aqua and Tintable stacks. NSWorkspace returned the revised dark artwork for the built app.
+
+The fallback ICNS decoded into all ten expected sizes (16 through 1024 pixels). The website PNG matched the decoded 64-pixel ICNS rendition pixel for pixel. A separate Release build with the legacy icon selection packaged the checked-in ICNS and declared `SightIcon` in `CFBundleIconFile`. Execution on Xcode 16.4 and macOS 15.4 remains open. [Regenerate the exports](release.md#macos-app-icon).
 
 ## Feature 1 regression evidence
 
