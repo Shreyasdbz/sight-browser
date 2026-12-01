@@ -377,6 +377,7 @@ final class BrowserJourneyTests: XCTestCase {
       app.menuItems["Float Video"].click()
     }
     float()
+    print("PANEL-PROBE", app.windows.allElementsBoundByIndex.map { [$0.identifier, $0.title] }, "return",app.buttons["return-to-video-tab"].exists, "unavailable",app.staticTexts["floating-video-unavailable"].exists)
     let panel = app.windows["Floating Video"]
     XCTAssertTrue(panel.waitForExistence(timeout: 10))
     let returnToTab = panel.buttons["return-to-video-tab"]
@@ -656,6 +657,9 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertTrue(query.waitForExistence(timeout: 5))
     app.typeKey(.escape, modifierFlags: [])
     app.typeKey(",", modifierFlags: .command)
+    let found = app.descendants(matching: .any)["palette-site-exception"].firstMatch
+    let available = found.waitForExistence(timeout: 4)
+    print("TOGGLE-PROBE",app.windows.allElementsBoundByIndex.map { [$0.identifier, $0.title] }, "found",available,"type",available ? found.elementType.rawValue : 0,"label",available ? found.label : "-", "general",app.descendants(matching:.any)["layout-picker"].firstMatch.exists)
     let toggle = app.checkBoxes["Let " + origin + " use ⌘K"]
     XCTAssertTrue(toggle.waitForExistence(timeout: 5))
     toggle.click()

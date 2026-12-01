@@ -2088,6 +2088,13 @@ extension BrowserController {
   }
 
   func floatVideo() async {
+    func observe(_ line: String) {
+      guard ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] != nil else { return }
+      let file = URL(fileURLWithPath: "/tmp/sight-ci-playback-\(ProcessInfo.processInfo.processIdentifier).txt")
+      if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path,contents: nil) }
+      if let out = try? FileHandle(forWritingTo: file) { _ = try? out.seekToEnd(); try? out.write(contentsOf:Data((line + "\n").utf8)); try? out.close() }
+    }
+    observe("entry canFloat=\(canFloatVideo)")
     guard canFloatVideo, let id = session.selectedID, let page = selectedPage else { return }
     let generation = page.documentGeneration
     preparingVideoIn = id
@@ -2098,7 +2105,10 @@ extension BrowserController {
       guard let self, let page, pages[id] === page else { return }
       stopFloatingVideo(for: id)
     }
+    let state = try? await page.webView.evaluateJavaScript("JSON.stringify([document.querySelector('video')?.paused,document.querySelector('video')?.readyState,document.querySelector('video')?.videoWidth,innerWidth,innerHeight,!!document.querySelector('video')?.error])")
+    observe("fixture player state " + (state as? String ?? "-"))
     let prepared = await page.prepareFloatingVideo()
+    observe("prepared=\(prepared) valid=\(videoRequestValid)")
     guard videoRequestValid, !Task.isCancelled, ready, id == session.selectedID,
       pages[id] === page, page.documentGeneration == generation else {
       page.onFloatingVideoEnded = nil
@@ -2117,6 +2127,7 @@ extension BrowserController {
       onClose: { [weak self] in self?.endFloatingVideo() })
     videoPanel = panel
     panel.show()
+    observe("panel shown")
   }
 
   func endFloatingVideo(returnToSource: Bool = false) {
