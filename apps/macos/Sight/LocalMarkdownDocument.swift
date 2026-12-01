@@ -253,6 +253,7 @@ final class LocalMarkdownDocument: NSObject, LocalDocument, WKNavigationDelegate
       view.navigationDelegate = self
       view.loadHTMLString(Self.shell(title: ""), baseURL: nil)
     } catch {
+      print("MARKDOWN-PROBE text fallback", (error as NSError).domain, (error as NSError).code)
       showSource()
     }
   }

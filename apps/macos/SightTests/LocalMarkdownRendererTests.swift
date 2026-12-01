@@ -84,6 +84,7 @@ final class LocalMarkdownRendererTests: XCTestCase {
       document.querySelector('h1')?.textContent === 'Release summary' &&
       document.querySelector('figure img')?.naturalWidth > 0
       """)
+    print("MARKDOWN-PROBE", try await document.webView.evaluateJavaScript("JSON.stringify([document.querySelectorAll('p').length,document.querySelectorAll('h1').length,document.querySelectorAll('figure').length,document.querySelector('figure img')?.naturalWidth,!!document.querySelector('pre')])"))
     XCTAssertEqual(rendered as? Bool, true)
   }
 

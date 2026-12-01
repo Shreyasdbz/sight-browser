@@ -1,4 +1,4 @@
-name: Browser CI
+name: Hosted fixture diagnosis
 
 on:
   push:
@@ -12,40 +12,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  linux:
-    name: Linux · SightCore
-    runs-on: ubuntu-22.04
-    container: swift:6.2.3-jammy
-    env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Build and lint
-        run: |
-          swift --version
-          swift build --package-path packages/sight-core
-          swift format lint --strict packages/sight-core/Package.swift
-          swift format lint --strict --recursive packages/sight-core/Sources packages/sight-core/Tests
-      - name: Test and gate line coverage
-        shell: bash
-        run: |
-          set -euo pipefail
-          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/sight-ci.gitconfig"
-          git config --file "$GIT_CONFIG_GLOBAL" --add safe.directory "$GITHUB_WORKSPACE"
-          swift test --package-path packages/sight-core --enable-code-coverage
-          bin="$(swift build --package-path packages/sight-core --show-bin-path)"
-          llvm-cov export --format=lcov "$bin/SightCorePackageTests.xctest" \
-            --instr-profile "$bin/codecov/default.profdata" > "$RUNNER_TEMP/sight-core.lcov"
-          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-            BASE_SHA="$(git merge-base HEAD origin/main)"
-          fi
-          python3 tools/check-swift-coverage.py "$RUNNER_TEMP/sight-core.lcov" "$BASE_SHA"
-
   macos:
-    name: macOS · arm64 unit and UI
+    name: Xcode 16 fixture observations
     runs-on: macos-15
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
@@ -72,15 +40,35 @@ jobs:
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8765/ > /dev/null
           tools/xcodebuild-sight \
             -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/SightBuild" CODE_SIGNING_ALLOWED=NO test || {
+            -derivedDataPath "$RUNNER_TEMP/SightBuild" CODE_SIGNING_ALLOWED=NO -resultBundlePath "$RUNNER_TEMP/diag.xcresult" \
+            -only-testing:SightTests/BrowserControllerTests/testDragRequiresTheLiveSourceRowAndAnEligibleDestinationAtDrop \
+            -only-testing:SightTests/BrowserControllerTests/testSharePageRejectsBlankPrivateAndRetiredPaletteChoices \
+            -only-testing:SightTests/WebsiteDataTests/testWebsiteDataPaletteActionWorksFromRegularBlankAndIsUnavailableInPrivate \
+            -only-testing:SightTests/LocalMarkdownRendererTests/testLargeProseDocumentRetainsLateHeadingAndDiagram \
+            -only-testing:SightTests/SplitPaneTests/testHostedDividerExposesANativeAdjustableVerticalSplitter test || {
               status=$?
               cat "$RUNNER_TEMP/sight-fixtures.log"
               exit "$status"
             }
-      - name: Verify Xcode 16 app icon packaging
-        shell: bash
+      - name: Read test crash frame names
+        if: always()
         run: |
-          contents="$RUNNER_TEMP/SightBuild/Build/Products/Debug/Sight.app/Contents"
-          test "$(plutil -extract CFBundleIconFile raw "$contents/Info.plist")" = SightIcon
-          cmp apps/macos/Sight/SightIcon.icns "$contents/Resources/SightIcon.icns"
-          test ! -e "$contents/Resources/SightIcon.icon"
+          xcrun xcresulttool export diagnostics --path "$RUNNER_TEMP/diag.xcresult" --output-path "$RUNNER_TEMP/test-diagnostics" || true
+          python3 - <<'PYTHON'
+          import json, os, zipfile, pathlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'test-diagnostics'
+          files=list(root.rglob('*.ips'))+list((pathlib.Path.home()/'Library/Logs/DiagnosticReports').glob('Sight*.ips'))
+          def report(name,raw):
+              try:
+                  x=json.loads(raw.split('\n',1)[-1])
+                  if x.get('procName')!='Sight': return
+                  stack=next((t for t in x['threads'] if t.get('triggered')),None)
+                  if stack is None: return
+                  print('Crash',name,x.get('exception',{}).get('type'),[(x['usedImages'][f['imageIndex']].get('name'),f.get('symbol'),f.get('symbolLocation')) for f in stack['frames'][:22]])
+              except (KeyError,ValueError,IndexError): pass
+          for p in files: report(p.name,p.read_text(errors='replace'))
+          for p in root.rglob('*.zip'):
+              with zipfile.ZipFile(p) as z:
+                  for n in z.namelist():
+                      if n.endswith('.ips'): report(pathlib.Path(n).name,z.read(n).decode(errors='replace'))
+          PYTHON

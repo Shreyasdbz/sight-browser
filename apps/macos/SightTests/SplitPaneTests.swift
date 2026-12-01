@@ -33,6 +33,12 @@ final class SplitPaneTests: XCTestCase {
     XCTAssertEqual(handle.accessibilityRole(), .splitter)
     XCTAssertEqual(handle.accessibilityOrientation(), .vertical)
     XCTAssertEqual(handle.accessibilityValueDescription(), "Pane 2 25 percent")
+    var cursor: Any? = handle
+    for _ in 0..<6 {
+      guard let element = cursor as? NSAccessibilityProtocol else { break }
+      print("SPLIT-PROBE", type(of: element), element.accessibilityRole()?.rawValue ?? "-", (element.accessibilityChildren() ?? []).map { String(describing: type(of: $0)) }, (element.accessibilityChildren() ?? []).map { ($0 as AnyObject) === handle })
+      cursor = element.accessibilityParent()
+    }
     XCTAssertEqual(handle.accessibilityPreviousContents()?.count, 1)
     XCTAssertEqual(handle.accessibilityNextContents()?.count, 1)
     handle.setAccessibilityValue(26)
