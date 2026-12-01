@@ -483,6 +483,8 @@ The app-hosted tests also move an active pin to a new Space, group it, rename th
 
 ## Profile switcher and appearance across windows
 
+The profile-switch, folder-exchange and two-window fixtures register each synthetic WebKit store for removal as soon as its identifier is available. XCTest performs the removal after the test returns, reports a persistent WebKit failure, and checks that WebKit no longer lists the identifier. The hosted failure occurred during fixture cleanup after both tab identities had been restored. [Original run and qualification](https://github.com/Shreyasdbz/sight-browser/issues/216)
+
 On Apple silicon macOS 27.2.1, Cmd+Shift+D in the second 1280 × 840 qualification window changed bookmark bar visibility in both browser windows. Each kept its selected loopback page. After immediate quit and relaunch, both windows restored with the bar hidden and their original tab counts.
 
 The Mac integration test creates, renames and reorders a profile from a secondary window while the primary browses a different profile. It checks the primary window’s live profile list, the saved name and ordering in a temporary workspace folder, and the appearance restored from device preferences. When both windows select the named profile, a rename in one updates the other’s profile label and preserves its selected tab. [Multiwindow gate](https://github.com/Shreyasdbz/sight-browser/issues/169)
