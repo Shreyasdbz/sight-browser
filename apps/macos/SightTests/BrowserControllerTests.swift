@@ -935,7 +935,7 @@ final class BrowserControllerTests: XCTestCase {
     window.isReleasedWhenClosed = false
     defer { window.close() }
     let sourceURL = URL(string: "http://127.0.0.1:8765/index.html")!
-    let privateURL = URL(string: "http://127.0.0.1:8765/second.html?peek=private-fixture")!
+    let privateURL = URL(string: "http://127.0.0.1:8765/article.html?peek=private-fixture")!
     for isPrivate in [false, true] {
       if isPrivate { browser.openPrivateTab() }
       browser.addressText = sourceURL.absoluteString
@@ -955,7 +955,13 @@ final class BrowserControllerTests: XCTestCase {
       XCTAssertEqual(preview.page.webView.configuration.websiteDataStore.isPersistent, !isPrivate)
       XCTAssertEqual(browser.session.tabs.map(\.id), initialTabs)
       XCTAssertEqual(browser.library.history, visits)
-      if isPrivate { preview.end(.promote(url)) } else { preview.end(.dismiss) }
+      if isPrivate {
+        _ = try await preview.page.webView.evaluateJavaScript("""
+          document.querySelector('#notes').value = 'Unsent private fixture';
+          localStorage.setItem('peek-draft', document.querySelector('#notes').value);
+          """)
+        preview.end(.promote(url))
+      } else { preview.end(.dismiss) }
       let ended = await waitUntil { browser.peek == nil }
       XCTAssertTrue(ended)
       if isPrivate {
@@ -973,6 +979,12 @@ final class BrowserControllerTests: XCTestCase {
     await reopened.selectProfile(browser.profile.id)
     XCTAssertFalse(reopened.session.tabs.contains { $0.isPrivate || $0.url == privateURL })
     XCTAssertFalse(reopened.library.history.contains { $0.url == privateURL })
+    reopened.addressText = sourceURL.absoluteString
+    XCTAssertTrue(reopened.submitAddress())
+    let restored = await waitUntil { reopened.selectedPage?.settledWebURL == sourceURL }
+    XCTAssertTrue(restored)
+    let leaked = try await reopened.selectedPage?.webView.evaluateJavaScript("localStorage.getItem('peek-draft') !== null")
+    XCTAssertEqual(leaked as? Bool, false)
     await browser.selectProfile(nil)
     await reopened.selectProfile(nil)
   }

@@ -538,7 +538,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   private func canAuthorizeMedia(_ origin: WebOrigin) -> Bool {
-    isSelected() && requested == nil && !isMainFrameProvisional && origin.canRequestMedia
+    isSelected() && webView.window?.attachedSheet == nil && requested == nil && !isMainFrameProvisional && origin.canRequestMedia
       && committedURL.flatMap(WebOrigin.init) == origin
       && webView.url.flatMap(WebOrigin.init) == origin
   }

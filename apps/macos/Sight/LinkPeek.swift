@@ -120,10 +120,11 @@ final class LinkPeek: NSObject {
     identity.orientation = .vertical
     identity.alignment = .leading
     identity.spacing = 2
-    let chrome = NSStackView(views: [close, identity, promote])
-    chrome.spacing = 12
-    identity.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    chrome.setHuggingPriority(.required, for: .vertical)
+    let chrome = NSView()
+    for child in [close, identity, promote] {
+      child.translatesAutoresizingMaskIntoConstraints = false
+      chrome.addSubview(child)
+    }
     let divider = NSBox()
     divider.boxType = .separator
     guard let content = panel.contentView else { return }
@@ -133,6 +134,13 @@ final class LinkPeek: NSObject {
       content.addSubview(view)
     }
     NSLayoutConstraint.activate([
+      close.leadingAnchor.constraint(equalTo: chrome.leadingAnchor),
+      close.centerYAnchor.constraint(equalTo: chrome.centerYAnchor),
+      identity.leadingAnchor.constraint(equalTo: close.trailingAnchor, constant: 10),
+      identity.centerYAnchor.constraint(equalTo: chrome.centerYAnchor),
+      identity.trailingAnchor.constraint(lessThanOrEqualTo: promote.leadingAnchor, constant: -12),
+      promote.trailingAnchor.constraint(equalTo: chrome.trailingAnchor),
+      promote.centerYAnchor.constraint(equalTo: chrome.centerYAnchor),
       chrome.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
       chrome.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
       chrome.topAnchor.constraint(equalTo: content.topAnchor), chrome.heightAnchor.constraint(equalToConstant: 54),
@@ -146,6 +154,7 @@ final class LinkPeek: NSObject {
     promote.nextKeyView = web
     web.nextKeyView = close
     parent.beginSheet(panel) { [self] _ in
+      if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
       panel.orderOut(nil)
       onEnd(self, exit ?? .invalidate)
     }
@@ -164,7 +173,7 @@ final class LinkPeek: NSObject {
     switch change {
     case .started:
       destination = nil
-      origin.stringValue = "Loading…"
+      origin.toolTip = nil
     case .committed(let url, _, _), .sameDocument(let url, _), .finished(let url, _):
       destination = url
       origin.stringValue = WebOrigin(url)?.displayName ?? ""
@@ -172,6 +181,7 @@ final class LinkPeek: NSObject {
     case .terminated, .failed:
       destination = nil
       origin.stringValue = "Page unavailable"
+      origin.toolTip = nil
     default: break
     }
     promote.isEnabled = destination != nil
@@ -185,8 +195,10 @@ final class LinkPeek: NSObject {
   func end(_ action: Exit) {
     guard exit == nil else { return }
     exit = action
-    if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
-    if case .dismiss = action {} else { finishFocus(apply: false) }
+    switch action {
+    case .dismiss: break
+    case .invalidate, .promote: finishFocus(apply: false)
+    }
     page.webView.stopLoading()
     panel.sheetParent?.endSheet(panel)
   }
