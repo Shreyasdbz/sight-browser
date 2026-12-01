@@ -601,3 +601,9 @@ The cancelled cross-window move test now changes the document title in WebKit wh
 ### Internal macOS package
 
 Xcode 27.2 archived the WebKit shell for arm64 and exported a local internal-testing package at version 0.1 (1). Verification of the expanded package found an Apple Distribution signature, a Mac Team Store provisioning profile for `8WH4G9YJ2J.com.sightbrowser.mac`, the hardened runtime, sandbox, outgoing network, user-selected file access, and camera and audio-input entitlements. The package includes the app’s required-reason privacy manifest alongside the dependency manifests. The Debug UI target still launches the development bundle. App Store Connect processing, tester availability and install validation are recorded separately in [the TestFlight issue](https://github.com/Shreyasdbz/sight-browser/issues/211). [Repeat the package checks](release.md#internal-macos-testflight)
+
+## Link Peek
+
+Shift-click or focus a link and press Shift-Return to peek into another HTTP(S) page. With WebKit’s default keyboard traversal, Option-Tab reaches links. The sheet shows the destination origin. Escape and Close Peek return to the source. Open in Tab opens the current preview address in the same profile and privacy mode.
+
+The app-hosted regression opens a preview in a named profile and in its private context, checks WebKit store identity, then reopens the profile from disk after private promotion. The native UI journey exercises a scrolled notebook, a caret between two characters, both dismissal controls and keyboard promotion in private browsing. [Acceptance and platform evidence](https://github.com/Shreyasdbz/sight-browser/issues/218)

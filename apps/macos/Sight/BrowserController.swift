@@ -86,6 +86,7 @@ final class BrowserController {
   private(set) var floatingVideoMessage: String?
   private var preparingVideoIn: UUID?
   private var videoRequestValid = false
+  private(set) var peek: LinkPeek?
   private var videoPanel: FloatingVideoPanel?
   private weak var videoSourceWindow: NSWindow?
   @ObservationIgnored private weak var pendingPaneFocus: NSView?
@@ -223,6 +224,7 @@ final class BrowserController {
   }
 
   func refreshTrackerProtection() {
+    peek?.page.setTrackerRules(trackerRuleList(isPrivate: isPrivateSelection))
     for (id, page) in pages {
       (page as? PageDriver)?.setTrackerRules(trackerRuleList(isPrivate: session.tab(id)?.isPrivate == true))
     }
@@ -544,6 +546,7 @@ final class BrowserController {
 
   private func switchToProfile(_ target: Profile) async {
     defer { switchingProfile = nil }
+    dismissPeek()
     let id = target.id
     endFloatingVideo()
     dismissPalette()
@@ -975,6 +978,7 @@ final class BrowserController {
   }
 
   func closePages() {
+    dismissPeek()
     for page in pages.values { page.close() }
     pages.removeAll()
     #if DEBUG && SIGHT_CHROMIUM_STUDY
@@ -1662,6 +1666,7 @@ final class BrowserController {
   }
 
   private func revealSelection(navigatingTo destination: URL? = nil) {
+    if peek?.source !== selectedPage { dismissPeek() }
     cancelRecentTabSwitch()
     if let id = session.selectedID, recentTabIDs.first != id {
       recentTabIDs.removeAll { $0 == id }
@@ -1721,6 +1726,35 @@ final class BrowserController {
     }
   }
 
+  /// The preview borrows the source store. Its navigation never enters the workspace or library.
+  private func openPeek(_ url: URL, from owner: PageOwner) {
+    guard owner.isSelected(), peek == nil, let source = selectedPage,
+      source.windowOwner === owner, source.displayedView === source.webView,
+      let window = source.webView.window, window.attachedSheet == nil else { return }
+    let isPrivate = isPrivateSelection
+    let preview = LinkPeek(source: source, url: url, rules: trackerRuleList(isPrivate: isPrivate),
+      awaitRules: { [weak self] in
+        if !isPrivate { await self?.sitePreferences.waitForRules() }
+      }, onEnd: { [weak self] preview, action in
+        guard let self, self.peek === preview else { return }
+        self.peek = nil
+        guard owner.isSelected(), self.selectedPage === preview.source else { return }
+        switch action {
+        case .dismiss:
+          window.makeFirstResponder(source.webView)
+          preview.restoreSourceFocus()
+        case .promote(let destination):
+          owner.openLink(destination, foreground: true)
+          self.focusSelectedPaneContent()
+        case .invalidate: break
+        }
+      })
+    peek = preview
+    preview.present(in: window)
+  }
+
+  private func dismissPeek() { peek?.end(.invalidate) }
+
   private func openLinkTab(_ url: URL, foreground: Bool, source: UUID, instance: UUID) {
     guard ready, pages[source]?.instanceID == instance, session.selectedID == source,
       let tab = session.tab(source), AddressIntent.allowsNavigation(to: url) else { return }
@@ -1767,6 +1801,8 @@ final class BrowserController {
         browser.receive(change, for: id)
       }
     }
+
+    func peekLink(_ url: URL) { current?.openPeek(url, from: self) }
 
     func openLink(_ url: URL, foreground: Bool) {
       current?.openLinkTab(url, foreground: foreground, source: id, instance: instance)
@@ -1863,7 +1899,7 @@ final class BrowserController {
         if !isPrivate { await owner.current?.sitePreferences.waitForRules() }
       },
       isSelected: owner.isSelected,
-      onLinkTab: owner.openLink,
+      onPeek: owner.peekLink, onLinkTab: owner.openLink,
       onDownload: { download, window in
         guard let browser = owner.current, let tab = browser.session.tab(id) else {
           download.cancel(nil)
@@ -1910,6 +1946,7 @@ final class BrowserController {
       if pages[id]?.paletteText != nil { paletteTextRevision += 1 }
       pages[id]?.invalidatePaletteText()
       if id == session.selectedID {
+        dismissPeek()
         clearPageFind()
         findDocumentRevision += 1
         dismissPalette()

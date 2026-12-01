@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Field notebook</title>
+<style>body { font: 18px system-ui; margin: 0 32px; padding: 720px 0 100vh } input, a { margin: 8px }</style>
+<h1>Field notebook</h1>
+<label>Draft <input id="draft"></label><a href="second.html">Field reference</a>
+<output aria-live="off"></output>
+<script>
+  const report = () => document.querySelector('output').textContent = 'Scroll ' + window.scrollY;
+  addEventListener('scroll', report);
+  addEventListener('load', () => { scrollTo(0, 650); report(); });
+</script>
+</html>

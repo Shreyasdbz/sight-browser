@@ -97,6 +97,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
   private let isSelected: () -> Bool
   private let awaitTrackerRules: () async -> Void
   private var attachedTrackerRules: WKContentRuleList?
+  private let onPeek: ((URL) -> Void)?
   private let onLinkTab: (URL, Bool) -> Void
   private let onDownload: (WKDownload, NSWindow?) -> Void
   private weak var extensionContext: WKWebExtensionContext?
@@ -228,12 +229,14 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     trackerRules: WKContentRuleList? = nil,
     awaitTrackerRules: @escaping () async -> Void = {},
     isSelected: @escaping () -> Bool = { false },
+    onPeek: ((URL) -> Void)? = nil,
     onLinkTab: @escaping (URL, Bool) -> Void = { _, _ in },
     onDownload: @escaping (WKDownload, NSWindow?) -> Void = { download, _ in download.cancel(nil) },
     publish: @escaping (NavigationChange) -> Void
   ) {
     self.publish = publish
     self.instanceID = instanceID
+    self.onPeek = onPeek
     self.onLinkTab = onLinkTab
     self.isSelected = isSelected
     self.onDownload = onDownload
@@ -242,6 +245,7 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     isExtensionPage = extensionConfiguration != nil
     let configuration = extensionConfiguration ?? WKWebViewConfiguration()
     if extensionConfiguration == nil {
+      if onPeek != nil { LinkPeek.installFocusCapture(in: configuration) }
       configuration.applicationNameForUserAgent = BrowserUserAgent.applicationName
       configuration.websiteDataStore = dataStore
       configuration.webExtensionController = extensionController
@@ -383,6 +387,12 @@ final class PageDriver: NSObject, WKNavigationDelegate, WKUIDelegate {
     let isWebAddress = AddressIntent.allowsNavigation(to: url)
     let scheme = url.scheme?.lowercased()
     let modifiers = navigationAction.modifierFlags.intersection([.command, .shift, .control, .option])
+    if let onPeek, navigationAction.navigationType == .linkActivated, modifiers == .shift,
+      navigationAction.sourceFrame.isMainFrame, !navigationAction.shouldPerformDownload, !isExtensionPage,
+      isSelected(), isWebAddress, navigationAction.request.httpMethod == "GET" {
+      onPeek(url)
+      return .cancel
+    }
     if navigationAction.navigationType == .linkActivated, modifiers == .command || modifiers == [.command, .shift],
       !navigationAction.shouldPerformDownload, !isExtensionPage {
       if isSelected(), isWebAddress, navigationAction.request.httpMethod == "GET" {
