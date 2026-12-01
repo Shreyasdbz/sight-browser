@@ -248,7 +248,7 @@ struct BrowserView: View {
               action: closeAddressOverlay)
               .keyboardShortcut(.cancelAction)
           }
-          if !addressMatches.isEmpty { addressMatchList }
+          if showSearchAction || !addressMatches.isEmpty { addressMatchList }
           HStack {
             privateBadge
             originLabel
@@ -435,7 +435,7 @@ struct BrowserView: View {
       if browser.appearance.layout == .horizontal { horizontalTabs }
       if browser.appearance.layout != .vertical {
         navigationBar
-        if !addressMatches.isEmpty { addressMatchList }
+        if showSearchAction || !addressMatches.isEmpty { addressMatchList }
         if browser.appearance.showsBookmarks && !browser.isPrivateSelection {
           WorkspaceBookmarks(browser: browser, inRail: false)
         }
@@ -1205,8 +1205,24 @@ struct BrowserView: View {
     return browser.addressSuggestions
   }
 
+  private var showSearchAction: Bool {
+    guard (addressFocused || showAddressOverlay) && suggestingAddresses else { return false }
+    if case .search = browser.addressIntent(for: browser.addressText) { return true }
+    return false
+  }
+
   private var addressMatchList: some View {
     VStack(alignment: .leading, spacing: 1) {
+      if showSearchAction {
+        Button { commitAddress(nil) } label: {
+          Label("Search with " + browser.sitePreferences.searchEngine.rawValue, systemImage: "magnifyingglass")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("address-search-action")
+      }
       ForEach(addressMatches) { page in
         Button { commitAddress(page.url) } label: {
           HStack {
@@ -1431,7 +1447,7 @@ struct BrowserView: View {
   }
 
   @ViewBuilder private var suggestionKeys: some View {
-    if showAddressOverlay || !addressMatches.isEmpty {
+    if showAddressOverlay || showSearchAction || !addressMatches.isEmpty {
       AddressSuggestionKeys { key in
         switch key {
         case .next:

@@ -217,8 +217,8 @@ final class CommandPalette {
       }
       visible.append(contentsOf: actions)
       if !term.isEmpty {
-        let intent = AddressIntent(text: term)
-        if let row = addressRow(for: term, intent: intent) {
+        let intent = browser.addressIntent(for: term)
+        if let row = addressRow(for: term, intent: intent, engine: browser.sitePreferences.searchEngine) {
           if case .navigate = intent {
             visible.insert(row, at: 0)
           } else {
@@ -230,12 +230,12 @@ final class CommandPalette {
     }
   }
 
-  private func addressRow(for term: String, intent: AddressIntent) -> Row? {
+  private func addressRow(for term: String, intent: AddressIntent, engine: SearchEngine) -> Row? {
     switch intent {
     case .navigate:
       Row(id: .address(term), title: term, detail: "Go to address", symbol: "arrow.right")
     case .search:
-      Row(id: .address(term), title: term, detail: "Search the web", symbol: "magnifyingglass")
+      Row(id: .address(term), title: term, detail: "Search with " + engine.rawValue, symbol: "magnifyingglass")
     case .blocked:
       nil
     }

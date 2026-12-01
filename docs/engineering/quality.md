@@ -609,3 +609,9 @@ Shift-click or focus a link and press Shift-Return to peek into another HTTP(S) 
 The app-hosted regression opens a preview in a named profile and in its private context, checks WebKit store identity, then reopens the profile from disk after private promotion. The native UI journey exercises a scrolled notebook, a caret between two characters, both dismissal controls and keyboard promotion in private browsing. [Acceptance and platform evidence](https://github.com/Shreyasdbz/sight-browser/issues/218)
 
 In an Apple silicon macOS 26.6.2 guest, the notebook stayed at scroll offset 650. With the caret between the two letters in `ac`, Escape followed by typing produced `abc`. A second Peek closed with the pointer, and the next key produced `abdc`. VoiceOver announced “Close Peek, button” and “Open in Tab, button.” VO+Space on Close returned keyboard focus to the notebook web content. VO+Space on Open in Tab selected a new tab, and VoiceOver reported that the destination web content had keyboard focus.
+
+## Search engine selection
+
+General settings stores the selected engine for the current profile. Existing profiles default to DuckDuckGo. Google and Bing use the same address classification as DuckDuckGo. The address field and command palette name the chosen provider while editing. Submitting the search is the first network action. Private tabs inherit the profile’s choice.
+
+The portable fixtures check destination host, path, encoded text, direct addresses and blocked credential URLs for all three providers. The native regression covers a second window, a named profile, a private draft and reopening the profile. [Search provider acceptance](https://github.com/Shreyasdbz/sight-browser/issues/220)

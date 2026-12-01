@@ -964,6 +964,40 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertEqual(board.string(forType: .string), second)
   }
 
+  func testChoosingASearchEngineUpdatesTheAddressAndPaletteBeforeSubmitting() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let app = application(in: directory)
+    app.launch()
+    defer { if app.state != .notRunning { app.terminate() } }
+    app.typeKey(",", modifierFlags: .command)
+    let settings = app.windows["Sight Settings"]
+    let picker = settings.descendants(matching: .any)["search-engine"].firstMatch
+    XCTAssertTrue(picker.waitForExistence(timeout: 6))
+    picker.click()
+    app.menuItems["Google"].click()
+    settings.buttons[XCUIIdentifierCloseWindow].click()
+    app.typeKey("l", modifierFlags: .command)
+    app.typeText("field notebook")
+    let action = app.buttons["address-search-action"]
+    XCTAssertTrue(action.waitForExistence(timeout: 5))
+    XCTAssertTrue(action.label.contains("Google") || action.title.contains("Google"))
+    XCTAssertFalse(app.webViews.firstMatch.exists)
+    app.typeKey(.escape, modifierFlags: [])
+    app.typeKey("k", modifierFlags: .command)
+    let query = app.textFields["palette-query"]
+    XCTAssertTrue(query.waitForExistence(timeout: 5))
+    query.typeText("field notebook")
+    let row = app.buttons.matching(identifier: "palette-result").firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    let provider = NSPredicate { _, _ in
+      row.label.contains("Search with Google") || row.title.contains("Search with Google")
+        || row.staticTexts["Search with Google"].exists
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: provider, object: row)], timeout: 5), .completed)
+    XCTAssertFalse(app.webViews.firstMatch.exists)
+  }
+
   func testAddressCompletionWaitsForCommitAndStaysOutOfPrivateTabs() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
