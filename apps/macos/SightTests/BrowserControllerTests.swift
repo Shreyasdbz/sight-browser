@@ -260,7 +260,9 @@ final class BrowserControllerTests: XCTestCase {
     let url = try XCTUnwrap(URL(string: "http://127.0.0.1:8765/index.html"))
     source.addressText = url.absoluteString
     XCTAssertTrue(source.submitAddress())
-    let loaded = await waitUntil { source.status.committedURL == url && !source.status.isLoading }
+    let loaded = await waitUntil {
+      source.status.committedURL == url && !source.status.isLoading && source.session.tab(tab)?.title == "First Fixture"
+    }
     XCTAssertTrue(loaded)
     let page = try XCTUnwrap(source.selectedPage)
     let opened = await roster.open(from: source)
@@ -272,7 +274,10 @@ final class BrowserControllerTests: XCTestCase {
     let move = Task { await roster.moveTab(tab, from: source, to: target) }
     let waiting = await waitUntil { !source.ready }
     XCTAssertTrue(waiting)
-    page.windowOwner?.publish(.titleChanged(url, "Updated while saving"))
+    _ = try await page.webView.evaluateJavaScript("document.title = 'Updated while saving'")
+    let rendererUpdated = await waitUntil { page.webView.title == "Updated while saving" }
+    XCTAssertTrue(rendererUpdated)
+    XCTAssertEqual(source.session.tab(tab)?.title, "First Fixture")
     roster.close(target)
     XCTAssertNil(roster.controller(for: target))
     XCTAssertTrue(roster.records.contains { $0.id == target })
