@@ -18,6 +18,8 @@ extension XCTestCase {
               if let error { reply.resume(throwing: error) } else { reply.resume() }
             }
           }
+          let remaining = await WKWebsiteDataStore.allDataStoreIdentifiers
+          XCTAssertFalse(remaining.contains(id), "WebKit still lists the fixture’s named data store after removal")
           return
         } catch {
           if attempt == 20 { throw error }
@@ -3072,6 +3074,7 @@ final class BrowserControllerTests: XCTestCase {
     await other.start()
     await primary.createProfile("Work")
     let named = try XCTUnwrap(primary.profile.id)
+    removeProfileAfterTest(named)
     var imported = BookmarkImport()
     let url = URL(string: "https://window-bookmark.test/")!
     imported.append(address: url.absoluteString, title: "Window bookmark", folderPath: [])
@@ -3096,7 +3099,6 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertTrue(primary.library.bookmarks.isEmpty)
     await primary.selectProfile(nil)
     XCTAssertEqual(primary.library, other.library)
-    try await WKWebsiteDataStore.remove(forIdentifier: named)
   }
 
   @MainActor
@@ -3111,13 +3113,14 @@ final class BrowserControllerTests: XCTestCase {
     let original = try XCTUnwrap(browser.session.selectedID)
     await browser.createProfile("Research")
     let named = try XCTUnwrap(browser.profile.id)
+    removeProfileAfterTest(named)
     let second = try XCTUnwrap(browser.session.selectedID)
     await browser.selectProfile(nil)
     XCTAssertEqual(browser.session.selectedID, original)
     await browser.selectProfile(named)
     XCTAssertEqual(browser.session.selectedID, second)
     await browser.selectProfile(nil)
-    try await WKWebsiteDataStore.remove(forIdentifier: named)
+    XCTAssertNil(browser.profile.id)
   }
 
   @MainActor
@@ -3136,6 +3139,7 @@ final class BrowserControllerTests: XCTestCase {
     await first.createProfile("Work")
     let work = first.profile
     let workID = try XCTUnwrap(work.id)
+    removeProfileAfterTest(workID)
     first.createSpace("Research")
     first.openRegularTab()
     let workSpace = first.session.selectedSpaceID
@@ -3199,7 +3203,6 @@ final class BrowserControllerTests: XCTestCase {
     XCTAssertFalse(b.session.tabs.contains(where: \.isPrivate))
     await a.flush()
     await b.flush()
-    try await WKWebsiteDataStore.remove(forIdentifier: workID)
   }
 
   @MainActor
