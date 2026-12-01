@@ -260,7 +260,7 @@ struct BrowserView: View {
     }
   }
 
-  private var focusedWindow: some View {
+  private var workspaceWindow: some View {
     layoutContent
       .overlay {
         if let windows = browser.windowRoster, let item = windows.draggedTab,
@@ -317,6 +317,10 @@ struct BrowserView: View {
       }
       .onChange(of: browser.appearance.autoHidesRail) { railRevealed = false }
       .onChange(of: railRevealed) { if !railRevealed { keyboardRail = false } }
+  }
+
+  private var focusedWindow: some View {
+    workspaceWindow
       .onChange(of: browser.addressSubmission) {
         showAddressOverlay = false
         addressFocused = false
