@@ -107,14 +107,40 @@ final class SplitPaneTests: XCTestCase {
     await browser.flush()
   }
 
+  /// XCTest's timeout spindump can be empty when WebKit is waiting. Sample only the test host.
+  private func scheduleSplitSample() -> DispatchWorkItem? {
+    guard let path = ProcessInfo.processInfo.environment["SIGHT_SPLIT_SAMPLE_PATH"] else { return nil }
+    let item = DispatchWorkItem {
+      let sample = Process()
+      sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+      sample.arguments = [String(ProcessInfo.processInfo.processIdentifier), "1", "10", "-file", path]
+      do {
+        try sample.run()
+        sample.waitUntilExit()
+      } catch {
+        print("Could not start the split-pane test host sample: \(error.localizedDescription)")
+      }
+    }
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 60, execute: item)
+    return item
+  }
+
   func testClickDeliversTypingToEitherPaneAndPaletteMovesKeyboardFocus() async throws {
+    func checkpoint(_ name: String) {
+      XCTContext.runActivity(named: name) { _ in }
+    }
+    let sampler = scheduleSplitSample()
+    defer { sampler?.cancel() }
+    checkpoint("Create the split window")
     let (browser, _, _) = try await makeBrowser()
     let window = host(browser)
     defer { window.orderOut(nil); window.contentView = nil; window.close() }
     try await waitFor { window.isKeyWindow }
+    checkpoint("Load the first pane")
     let (left, leftURL) = try await navigate("index.html", in: browser)
     let leftView = try XCTUnwrap(browser.selectedPage?.webView)
     browser.openRegularTab()
+    checkpoint("Load the second pane")
     let (right, rightURL) = try await navigate("second.html", in: browser)
     let rightView = try XCTUnwrap(browser.selectedPage?.webView)
     browser.selectTab(left)
@@ -124,10 +150,12 @@ final class SplitPaneTests: XCTestCase {
         && leftView.convert(leftView.bounds, to: nil).maxX <= rightView.convert(rightView.bounds, to: nil).minX + 1
         && leftView.bounds.width > 100 && rightView.bounds.width > 100
     }
+    checkpoint("Install input fields in both panes")
     for view in [leftView, rightView] {
       _ = try await view.evaluateJavaScript("""
         const field = document.createElement('input');
         field.id = 'splitFixture';
+        field.spellcheck = false; field.setAttribute('autocorrect', 'off');
         field.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;box-sizing:border-box';
         document.body.appendChild(field);
         field.addEventListener('mousedown', e => { if (e.isTrusted) field.dataset.clicked = 'yes'; });
@@ -135,6 +163,7 @@ final class SplitPaneTests: XCTestCase {
         """)
     }
     for (target, id, url, character) in [(rightView, right, rightURL, "r"), (leftView, left, leftURL, "l")] {
+      checkpoint("Click the \(character) input")
       window.makeKeyAndOrderFront(nil)
       var inputAtCenter = false
       var hitTarget = false
@@ -161,6 +190,7 @@ final class SplitPaneTests: XCTestCase {
         with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
         windowNumber: window.windowNumber, context: nil, characters: character,
         charactersIgnoringModifiers: character, isARepeat: false, keyCode: character == "r" ? 15 : 37))
+      checkpoint("Type into the \(character) input")
       NSApp.postEvent(event, atStart: false)
       try await waitFor { try await target.evaluateJavaScript("splitFixture.value") as? String == character }
     }
@@ -169,6 +199,7 @@ final class SplitPaneTests: XCTestCase {
 
     // Accessibility can move the native responder to a page without delivering a mouse click.
     XCTAssertEqual(browser.session.selectedID, left)
+    checkpoint("Move the native responder to the right pane")
     XCTAssertTrue(window.makeFirstResponder(rightView))
     _ = try await rightView.evaluateJavaScript("splitFixture.focus(); splitFixture.setSelectionRange(1, 1); true")
     let edit = try XCTUnwrap(NSEvent.keyEvent(
@@ -184,6 +215,7 @@ final class SplitPaneTests: XCTestCase {
     browser.focusSplitPaneFromMenu(left)
 
     func choose(_ id: UUID, query: String, target: WKWebView) async throws {
+      checkpoint("Choose \(query) from the palette")
       browser.togglePalette()
       let palette = try XCTUnwrap(browser.palette)
       palette.query = query
@@ -211,12 +243,14 @@ final class SplitPaneTests: XCTestCase {
 
     browser.selectTab(third)
     try await waitFor { leftView.window == nil && rightView.window == nil }
+    checkpoint("Return focus to the address field")
     browser.selectTab(left, focusPane: true)
     browser.focusAddress()
     try await waitFor {
       let editor = window.firstResponder as? NSTextView
       return leftView.window === window && editor?.isFieldEditor == true && editor?.string == leftURL.absoluteString
     }
+    checkpoint("Flush the split session")
     await browser.flush()
   }
 
@@ -238,7 +272,9 @@ final class SplitPaneTests: XCTestCase {
     for (id, page) in pages {
       _ = try await page.webView.callAsyncJavaScript("""
         const input = document.createElement('input');
-        input.id = 'groupFixture'; input.value = marker; document.body.append(input);
+        input.id = 'groupFixture'; input.value = marker;
+        input.spellcheck = false; input.setAttribute('autocorrect', 'off');
+        document.body.append(input);
         return true;
         """, arguments: ["marker": id.uuidString], in: nil, contentWorld: .page)
     }

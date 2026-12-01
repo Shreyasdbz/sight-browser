@@ -59,6 +59,7 @@ jobs:
             packages/sight-core/Package.resolved \
             apps/macos/Sight.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       - name: Build and test unsigned arm64 app
+        id: browser-tests
         shell: bash
         run: |
           set -euo pipefail
@@ -70,13 +71,33 @@ jobs:
             --tls-key "$RUNNER_TEMP/sight-fixture.key" > "$RUNNER_TEMP/sight-fixtures.log" 2>&1 &
           trap 'kill "$!" 2>/dev/null || true' EXIT
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8765/ > /dev/null
+          export TEST_RUNNER_SIGHT_SPLIT_SAMPLE_PATH="$RUNNER_TEMP/split-test-host.sample.txt"
           tools/xcodebuild-sight \
             -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
+            -maximum-test-execution-time-allowance 180 -collect-test-diagnostics never \
+            -resultBundlePath "$RUNNER_TEMP/SightTests.xcresult" \
             -derivedDataPath "$RUNNER_TEMP/SightBuild" CODE_SIGNING_ALLOWED=NO test || {
               status=$?
               cat "$RUNNER_TEMP/sight-fixtures.log"
               exit "$status"
             }
+      - name: Package the failed XCTest result
+        if: failure() && steps.browser-tests.outcome == 'failure'
+        run: |
+          if test -f "$RUNNER_TEMP/SightTests.xcresult/Info.plist"; then
+            ditto -c -k --keepParent "$RUNNER_TEMP/SightTests.xcresult" "$RUNNER_TEMP/SightTests.xcresult.zip"
+          fi
+      - name: Keep the failed XCTest result
+        if: failure() && steps.browser-tests.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos-test-result-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/SightTests.xcresult.zip
+            ${{ runner.temp }}/split-test-host.sample.txt
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Verify Xcode 16 app icon packaging
         shell: bash
         run: |

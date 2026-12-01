@@ -555,6 +555,12 @@ On physical Apple silicon macOS 27.2.1, VoiceOver traversed four WebKit tabs ser
 
 At 640 × 840, VO+Space on the fourth pane moved focus to Elm’s web content. After removal, VoiceOver announced “Split View, Alder, pane 3 of 3.” Its keyboard-focus command identified Alder’s web content. The app-hosted regression checks native splitter semantics, neighboring content, direct value assignment, clamping, and increment and decrement. [Split View instructions](feature-2-spaces.md#side-by-side-tabs) · [Acceptance issue](https://github.com/Shreyasdbz/sight-browser/issues/85)
 
+## Diagnosing a stalled split-pane test
+
+Hosted XCTest allows two minutes per test, with a three-minute maximum for a test that requests more time. The split-pane typing journey records its last interaction in XCTest. After one minute in that journey, the hosted runner samples the Sight test process for one second. Failed runs retain the zipped XCTest result and any host sample for three days. Open the result in Xcode and compare the last named activity with the sample’s call graph.
+
+On an Apple silicon Mac with Xcode 27.2, a temporary suspended test failed at the two-minute allowance. The result preserved its last activity, and the separate sample contained the Sight main thread and worker stacks. XCTest’s native spindump alone had contained zero samples in an earlier probe. Both probes used synthetic delays. A later Xcode 16.4 run bounded a real four-pane typing stall. All 499 samples of the Sight main thread showed WebKit presenting the AppKit spelling correction panel and waiting for an event. The synthetic inputs now disable spelling and autocorrection so the tests exercise keyboard routing. The original two-pane run supplied no stack. [Hosted failure and follow-up](https://github.com/Shreyasdbz/sight-browser/issues/213)
+
 ## Full Vertical rail selection
 
 On physical Apple silicon macOS 27.2.1, Cmd+9 in a 48-tab Space opened the last page on `03e9d55`, but its tab row stayed 1,693 points below the top of an 840-point window. With the scroll fix, the last row appeared at y=735. Cmd+1 returned the first row to y=93. The new UI journey checks page content and row hittability in both directions. [Rail acceptance](https://github.com/Shreyasdbz/sight-browser/issues/204)
