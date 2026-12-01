@@ -26,6 +26,24 @@ private extension XCTestCase {
 
 final class BrowserControllerTests: XCTestCase {
   @MainActor
+  func testHostedSessionAndProfilePreferencesStayInTheirFixture() throws {
+    let systemSession = URL.applicationSupportDirectory.appendingPathComponent("Sight/LocalSession", isDirectory: true)
+    XCTAssertNotEqual(BrowserController.defaultSessionDirectory().standardizedFileURL, systemSession.standardizedFileURL)
+    let root = temporaryDirectory()
+    let first = root.appendingPathComponent("first/profile")
+    let second = root.appendingPathComponent("second/profile")
+    let a = DeviceProfileStorage(directory: first)
+    let b = DeviceProfileStorage(directory: second)
+    XCTAssertFalse(a.defaults === UserDefaults.standard)
+    guard a.defaults !== UserDefaults.standard else { return }
+    let key = UUID().uuidString
+    defer { a.defaults.removeObject(forKey: key) }
+    a.defaults.set(true, forKey: key)
+    XCTAssertTrue(DeviceProfileStorage(directory: first).defaults.bool(forKey: key))
+    XCTAssertFalse(b.defaults.bool(forKey: key))
+  }
+
+  @MainActor
   func testPaletteUpdatesPeerTabsAndRejectsStaleWindowChoices() async throws {
     let directory = temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

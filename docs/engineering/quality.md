@@ -569,3 +569,7 @@ In an Apple silicon macOS 26.6.2 guest, Reduce Transparency exposed a white sele
 In the guest, the native click and keyboard journeys also reopened a selected pin’s collapsed ancestors in both directions, activated the top-edge page button, and appended to the same draft through all three layouts. In Zen, revealing the rail by keyboard and dismissing it with Escape returned typing to the draft.
 
 On macOS 27.2.1 with Xcode 27.2, all 182 app-hosted tests passed with an isolated test-session directory, and all 100 SightCore tests passed. The ordinary local serial run hit profile-creation assertions. The UI runner on main also reached address lookup with Sight frontmost and zero windows, then stalled opening a web archive. The candidate UI runner waited at a macOS security prompt. [Serial setup issue](https://github.com/Shreyasdbz/sight-browser/issues/205)
+
+### App-hosted test isolation
+
+Debug XCTest hosts use a temporary session directory. UI journeys can supply a fixture path for relaunch and recovery checks. Profile and rail preferences use a separate defaults domain for each complete fixture path. The regression test reproduces the former collision between two directories both named `profile` and checks that the host session stays outside Sight’s normal Application Support directory. On physical Apple silicon with Xcode 27.2, the ordinary app-hosted suite passed all 183 tests without a runner override.
