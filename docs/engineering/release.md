@@ -32,6 +32,6 @@ In the Railway staging service, set **Root Directory** to `/apps/web-site` and *
 
 ## macOS app icon
 
-Edit the [Sight Icon Composer document](../../apps/macos/Sight/SightIcon.icon) to change the app mark. Based on the director’s original `SightLogo.pxd`, the revised artwork uses three independent 1024-pixel layers. The navy pupil sits in front of the grained blue iris. The yellow disc fades to amber across the opening. The exposed background is pearl in the default appearance and slate in dark mode. Icon Composer supplies the tinted appearances.
+Edit the [Sight Icon Composer document](../../apps/macos/Sight/SightIcon.icon) to change the app mark. Based on the director’s original `SightLogo.pxd`, the revised artwork uses three independent 1024-pixel layers. The navy pupil sits in front of the grained blue iris. The yellow disc fades from translucent pale lemon to amber with fine grain. The exposed background is pearl in the default appearance and slate in dark mode. Icon Composer supplies the tinted appearances.
 
 After editing the document, run `tools/render-macos-icon` on a Mac with Icon Composer in the selected Xcode. Commit the document, `SightIcon.icns` for builds using the macOS 15 SDK, and `apps/web-site/public/sight-icon.png` for the masthead and favicon. The script exports the website image from the same 32-point, 2× rendition used by the ICNS.
