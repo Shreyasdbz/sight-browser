@@ -43,6 +43,16 @@ globalThis.sightMarkdown = (() => {
     }
   }
 
+  // A single line of prose followed by a blank line cannot start a multiline block.
+  // Give Marked that line so its block rules do not repeatedly scan the remaining article.
+  function plainParagraph(source, tokens) {
+    if (!this.lexer.state.top || (tokens.length && tokens[tokens.length - 1].type !== "space")) return;
+    if (!/^[A-Za-z]$/.test(source.charAt(0))) return;
+    const end = source.indexOf("\n");
+    if (end < 0 || source[end + 1] !== "\n") return;
+    return this.lexer.tokenizer.paragraph(source.slice(0, end));
+  }
+
   function render(source) {
     validateTableBudget(source);
     const root = document.querySelector("main");
@@ -177,7 +187,7 @@ globalThis.sightMarkdown = (() => {
       }
     }
     const fragment = document.createDocumentFragment();
-    append(fragment, marked.lexer(source, {gfm: true}));
+    append(fragment, marked.lexer(source, {gfm: true, extensions: {block: [plainParagraph]}}));
     root.replaceChildren(fragment);
     return {images, diagrams, documents};
   }

@@ -2063,9 +2063,7 @@ final class BrowserController {
 
   static func defaultSessionDirectory() -> URL {
     #if DEBUG
-      if let path = ProcessInfo.processInfo.environment["SIGHT_TEST_SESSION_PATH"] {
-        return URL(fileURLWithPath: path, isDirectory: true)
-      }
+      if let directory = DeviceProfileStorage.testSessionDirectory { return directory }
     #endif
     return URL.applicationSupportDirectory.appendingPathComponent(
       "Sight/LocalSession", isDirectory: true)

@@ -313,17 +313,7 @@ final class MemoryCleanupTests: XCTestCase {
     await browser.createProfile(name)
     XCTAssertEqual(browser.profile.name, name)
     let id = try XCTUnwrap(browser.profile.id)
-    addTeardownBlock {
-      for attempt in 0...20 {
-        do {
-          try await WKWebsiteDataStore.remove(forIdentifier: id)
-          return
-        } catch {
-          if attempt == 20 { throw error }
-          try await Task.sleep(for: .milliseconds(200))
-        }
-      }
-    }
+    removeProfileAfterTest(id)
   }
 
   private func waitFor(_ predicate: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {

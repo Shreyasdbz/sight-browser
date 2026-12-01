@@ -7,12 +7,17 @@ import XCTest
 
 @testable import Sight
 
-private extension XCTestCase {
+extension XCTestCase {
   func removeProfileAfterTest(_ id: UUID) {
-    addTeardownBlock {
+    addTeardownBlock { @MainActor in
+      // WebKit can retain the network process briefly after the last view closes.
       for attempt in 0...20 {
         do {
-          try await WKWebsiteDataStore.remove(forIdentifier: id)
+          try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
+            WKWebsiteDataStore.remove(forIdentifier: id) { error in
+              if let error { reply.resume(throwing: error) } else { reply.resume() }
+            }
+          }
           return
         } catch {
           if attempt == 20 { throw error }
@@ -21,10 +26,27 @@ private extension XCTestCase {
       }
     }
   }
-
 }
 
 final class BrowserControllerTests: XCTestCase {
+  @MainActor
+  func testHostedSessionAndProfilePreferencesStayInTheirFixture() throws {
+    let systemSession = URL.applicationSupportDirectory.appendingPathComponent("Sight/LocalSession", isDirectory: true)
+    XCTAssertNotEqual(BrowserController.defaultSessionDirectory().standardizedFileURL, systemSession.standardizedFileURL)
+    let root = temporaryDirectory()
+    let first = root.appendingPathComponent("first/profile")
+    let second = root.appendingPathComponent("second/profile")
+    let a = DeviceProfileStorage(directory: first)
+    let b = DeviceProfileStorage(directory: second)
+    XCTAssertFalse(a.defaults === UserDefaults.standard)
+    guard a.defaults !== UserDefaults.standard else { return }
+    let key = UUID().uuidString
+    defer { a.defaults.removeObject(forKey: key) }
+    a.defaults.set(true, forKey: key)
+    XCTAssertTrue(DeviceProfileStorage(directory: first).defaults.bool(forKey: key))
+    XCTAssertFalse(b.defaults.bool(forKey: key))
+  }
+
   @MainActor
   func testPaletteUpdatesPeerTabsAndRejectsStaleWindowChoices() async throws {
     let directory = temporaryDirectory()
@@ -3373,18 +3395,7 @@ final class BrowserControllerTests: XCTestCase {
     await browser.start()
     await browser.createProfile("Research")
     let profile = try XCTUnwrap(browser.profile.id)
-    addTeardownBlock {
-      // WebKit can retain the network process briefly after the last view closes.
-      for attempt in 0...20 {
-        do {
-          try await WKWebsiteDataStore.remove(forIdentifier: profile)
-          return
-        } catch {
-          if attempt == 20 { throw error }
-          try await Task.sleep(for: .milliseconds(200))
-        }
-      }
-    }
+    removeProfileAfterTest(profile)
     let blank = browser.session.selectedID
     let regularURL = URL(string: "http://127.0.0.1:8765/index.html")!
     let privateURL = URL(string: "http://127.0.0.1:8765/second.html")!
