@@ -1425,15 +1425,42 @@ final class BrowserController {
     }
   }
 
-  var addressSuggestions: [BrowsingLibrary.Page] {
-    guard ready, !isPrivateSelection else { return [] }
-    return library.addressSuggestions(for: addressText)
+  struct AddressRequest: Equatable, Sendable {
+    let text: String
+    let profile: UUID?
+    let library: BrowsingLibrary
+    let windows: [LocalAddressMatch.Window]
+
+    func matches() -> [LocalAddressMatch] {
+      LocalAddressMatch.matches(text, library: library, windows: windows)
+    }
   }
 
-  func submitAddressSuggestion(_ destination: URL) -> Bool {
-    guard addressSuggestions.contains(where: { $0.url == destination }) else { return false }
-    addressText = destination.absoluteString
-    return submitAddress()
+  var addressRequest: AddressRequest? {
+    guard ready, !isPrivateSelection, !addressText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    return AddressRequest(text: addressText, profile: profile.id, library: library,
+                          windows: [.init(id: nil, session: session)] + (windowRoster?.addressWindows(from: self) ?? []))
+  }
+
+  @discardableResult
+  func submitAddressSuggestion(_ match: LocalAddressMatch, from request: AddressRequest) -> Bool {
+    guard request == addressRequest, AddressIntent.allowsNavigation(to: match.url) else { return false }
+    switch match.source {
+    case .tab(let id, let window, _):
+      if let window {
+        guard windowRoster?.activateTab(id, in: window, from: self) == true else { return false }
+        addressText = status.committedURL?.absoluteString ?? ""
+      } else {
+        guard let tab = session.tab(id), tab.isSearchableFromAnotherWindow, tab.url == match.url else { return false }
+        selectTab(id, focusPane: true)
+        focusSelectedPaneContent()
+      }
+      addressSubmission += 1
+      return true
+    case .bookmark, .history:
+      addressText = match.url.absoluteString
+      return submitAddress()
+    }
   }
 
   /// Only a committed field submission may start a search or navigation.

@@ -819,9 +819,10 @@ final class BrowserControllerTests: XCTestCase {
     let browser = BrowserController(sessionDirectory: directory)
     await browser.start()
     browser.addressText = "Draft"
-    let suggestion = try XCTUnwrap(browser.addressSuggestions.first)
-    browser.removeLibraryPage(suggestion, from: .history)
-    XCTAssertFalse(browser.submitAddressSuggestion(url))
+    let request = try XCTUnwrap(browser.addressRequest)
+    let suggestion = try XCTUnwrap(request.matches().first)
+    browser.removeLibraryPage(try XCTUnwrap(browser.library.history.first), from: .history)
+    XCTAssertFalse(browser.submitAddressSuggestion(suggestion, from: request))
     XCTAssertEqual(browser.addressText, "Draft")
     XCTAssertNil(browser.selectedPage)
     await browser.flush()

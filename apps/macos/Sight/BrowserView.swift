@@ -57,7 +57,9 @@ struct BrowserView: View {
   @State private var showWorkspace = false
   @FocusState private var addressFocused: Bool
   @State private var suggestingAddresses = false
-  @State private var highlightedAddress: URL?
+  @State private var highlightedAddress: LocalAddressMatch?
+  @State private var completedAddressRequest: BrowserController.AddressRequest?
+  @State private var completedAddressMatches: [LocalAddressMatch] = []
   @FocusState private var findFocused: Bool
   @State private var findEditingView: WKWebView?
   @State private var showFind = false
@@ -324,7 +326,20 @@ struct BrowserView: View {
   }
 
   private var focusedWindow: some View {
-    workspaceWindow
+    let request = addressRequest
+    return workspaceWindow
+      .task(id: request) {
+        guard let request else {
+          completedAddressRequest = nil
+          completedAddressMatches = []
+          return
+        }
+        let worker = Task.detached(priority: .userInitiated) { request.matches() }
+        let matches = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        guard !Task.isCancelled else { return }
+        completedAddressMatches = matches
+        completedAddressRequest = request
+      }
       .onChange(of: browser.addressSubmission) {
         showAddressOverlay = false
         addressFocused = false
@@ -1200,9 +1215,14 @@ struct BrowserView: View {
     }
   }
 
-  private var addressMatches: [BrowsingLibrary.Page] {
-    guard addressFocused || showAddressOverlay, suggestingAddresses else { return [] }
-    return browser.addressSuggestions
+  private var addressRequest: BrowserController.AddressRequest? {
+    guard addressFocused || showAddressOverlay, suggestingAddresses else { return nil }
+    return browser.addressRequest
+  }
+
+  private var addressMatches: [LocalAddressMatch] {
+    guard let request = completedAddressRequest, request == addressRequest else { return [] }
+    return completedAddressMatches
   }
 
   private var showSearchAction: Bool {
@@ -1223,39 +1243,56 @@ struct BrowserView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("address-search-action")
       }
-      ForEach(addressMatches) { page in
-        Button { commitAddress(page.url) } label: {
-          HStack {
-            if let title = page.title, !title.isEmpty {
-              Text(title).lineLimit(1)
+      ForEach(addressMatches) { match in
+        let detail = suggestionDetail(match)
+        Button { commitAddress(match) } label: {
+          HStack(spacing: 8) {
+            Image(systemName: detail.icon).foregroundStyle(.secondary).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+              Text(match.title ?? match.url.host ?? match.url.absoluteString).lineLimit(1)
+              Text(match.url.absoluteString).font(.caption).lineLimit(1).truncationMode(.middle)
+                .foregroundStyle(.secondary)
             }
-            Text(page.url.absoluteString).lineLimit(1).truncationMode(.middle)
-              .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            Text(detail.label).font(.caption).lineLimit(1).foregroundStyle(.secondary)
           }
           .padding(.horizontal, 8).padding(.vertical, 3)
-          .background(highlightedAddress == page.url ? Color.accentColor.opacity(0.2) : .clear)
+          .background(highlightedAddress == match ? Color.accentColor.opacity(0.2) : .clear)
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(highlightedAddress == page.url ? .isSelected : [])
+        .accessibilityLabel(suggestionAnnouncement(match))
+        .accessibilityAddTraits(highlightedAddress == match ? .isSelected : [])
         .accessibilityIdentifier("address-suggestion")
       }
     }
     .padding(.horizontal, 6).padding(.bottom, 4)
   }
 
+  private func suggestionDetail(_ match: LocalAddressMatch) -> (label: String, icon: String) {
+    switch match.source {
+    case .tab(_, let window, let space):
+      return (window == nil ? "Switch to tab · " + space : "Switch window · " + space, "rectangle.on.rectangle")
+    case .bookmark: return ("Bookmark", "bookmark")
+    case .history: return ("History", "clock")
+    }
+  }
+
+  private func suggestionAnnouncement(_ match: LocalAddressMatch) -> String {
+    [suggestionDetail(match).label, match.title, match.url.absoluteString].compactMap { $0 }.joined(separator: ", ")
+  }
+
   private func stepAddressSuggestion(_ direction: Int) {
     let matches = addressMatches
     guard !matches.isEmpty else { return }
-    if let index = matches.firstIndex(where: { $0.url == highlightedAddress }) {
-      highlightedAddress = matches[min(max(index + direction, 0), matches.count - 1)].url
+    if let index = matches.firstIndex(where: { $0 == highlightedAddress }) {
+      highlightedAddress = matches[min(max(index + direction, 0), matches.count - 1)]
     } else {
-      highlightedAddress = direction > 0 ? matches.first?.url : matches.last?.url
+      highlightedAddress = direction > 0 ? matches.first : matches.last
     }
-    if NSWorkspace.shared.isVoiceOverEnabled, let url = highlightedAddress, let window = NSApp.keyWindow {
+    if NSWorkspace.shared.isVoiceOverEnabled, let match = highlightedAddress, let window = NSApp.keyWindow {
       NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
-        .announcement: url.absoluteString,
+        .announcement: suggestionAnnouncement(match),
         .priority: NSAccessibilityPriorityLevel.medium.rawValue,
       ])
     }
@@ -1266,9 +1303,14 @@ struct BrowserView: View {
     highlightedAddress = nil
   }
 
-  private func commitAddress(_ destination: URL?) {
+  private func commitAddress(_ match: LocalAddressMatch?) {
+    if let match {
+      guard let request = completedAddressRequest, addressMatches.contains(match) else { return }
+      browser.submitAddressSuggestion(match, from: request)
+    } else {
+      _ = browser.submitAddress()
+    }
     dismissAddressSuggestions()
-    _ = destination.map(browser.submitAddressSuggestion) ?? browser.submitAddress()
   }
 
   private func revealRail() {
