@@ -2,43 +2,43 @@
   "fill-specializations": [
     {
       "value": {
-        "solid": "srgb:0.91,0.93,0.97,1.0"
+        "solid": "srgb:0.95,0.965,0.99,1.0"
       }
     },
     {
       "appearance": "dark",
       "value": {
-        "solid": "srgb:0.105,0.115,0.19,1.0"
+        "solid": "srgb:0.15,0.18,0.27,1.0"
       }
     }
   ],
   "groups": [
     {
-      "name": "Blue arc",
-      "layers": [
-        {
-          "image-name": "BlueArc.png",
-          "name": "Blue arc",
-          "glass": false
-        }
-      ]
-    },
-    {
-      "name": "Inner arc",
+      "name": "Pupil",
       "layers": [
         {
           "image-name": "InnerArc.png",
-          "name": "Inner arc",
+          "name": "Pupil",
           "glass": false
         }
       ]
     },
     {
-      "name": "Gold orbit",
+      "name": "Blue iris",
+      "layers": [
+        {
+          "image-name": "BlueArc.png",
+          "name": "Blue iris",
+          "glass": false
+        }
+      ]
+    },
+    {
+      "name": "Sun",
       "layers": [
         {
           "image-name": "Solar.png",
-          "name": "Gold orbit",
+          "name": "Sun",
           "glass": false
         }
       ]

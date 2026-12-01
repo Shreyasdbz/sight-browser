@@ -1,9 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Regenerate the static app icon used by Xcode 16 from Sight's Icon Composer document.
+# Export the Xcode 16 fallback and website mark from the native Icon Composer document.
 set -eu
 
-resources=$(CDPATH='' cd -- "$(dirname -- "$0")/../apps/macos/Sight" && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+resources="$root/apps/macos/Sight"
 developer=$(xcode-select -p)
 composer="$developer/../Applications/Icon Composer.app/Contents/Executables/ictool"
 scratch=$(mktemp -d)
@@ -24,3 +25,4 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$scratch/SightIcon.icns"
 cp "$scratch/SightIcon.icns" "$resources/SightIcon.icns"
+cp "$iconset/icon_32x32@2x.png" "$root/apps/web-site/public/sight-icon.png"
