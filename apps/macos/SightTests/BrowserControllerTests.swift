@@ -940,7 +940,10 @@ final class BrowserControllerTests: XCTestCase {
       if isPrivate { browser.openPrivateTab() }
       browser.addressText = sourceURL.absoluteString
       XCTAssertTrue(browser.submitAddress())
-      let loaded = await waitUntil { browser.selectedPage?.settledWebURL == sourceURL }
+      let loaded = await waitUntil {
+        browser.selectedPage?.settledWebURL == sourceURL
+          && browser.library.history.first?.title == "First Fixture"
+      }
       XCTAssertTrue(loaded)
       let source = try XCTUnwrap(browser.selectedPage)
       window.contentView = source.webView
@@ -3075,10 +3078,13 @@ final class BrowserControllerTests: XCTestCase {
     await second.start()
     let a = URL(string: "http://127.0.0.1:8765/index.html")!
     let b = URL(string: "http://127.0.0.1:8765/second.html")!
-    for (browser, url) in [(first, a), (second, b)] {
+    for (browser, url, title) in [(first, a, "First Fixture"), (second, b, "Second Fixture")] {
       browser.addressText = url.absoluteString
       XCTAssertTrue(browser.submitAddress())
-      let loaded = await waitUntil { browser.status.committedURL == url && !browser.status.isLoading }
+      let loaded = await waitUntil {
+        browser.status.committedURL == url && !browser.status.isLoading
+          && browser.library.history.first?.url == url && browser.library.history.first?.title == title
+      }
       XCTAssertTrue(loaded)
       browser.bookmarkSelected()
     }
