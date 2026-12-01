@@ -38,6 +38,8 @@ private enum SightMain {
 struct SightApp: App {
   @NSApplicationDelegateAdaptor(SightDelegate.self) private var delegate
   @Environment(\.openWindow) private var openWindow
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var handledInitialActivation = false
   @State private var settingsPage = SettingsPage.general
 
   private var windowTitle: LocalizedStringKey {
@@ -76,6 +78,15 @@ struct SightApp: App {
     }
     .defaultSize(BrowserWindowSize.standard)
     .restorationBehavior(.disabled)
+    .onChange(of: scenePhase, initial: true) { _, phase in
+      traceWindow("scene-\(String(describing: phase))")
+      guard phase == .active, !handledInitialActivation else { return }
+      handledInitialActivation = true
+      guard !delegate.windows.quitting, !delegate.windows.lastWindowClosed,
+        NSApp.windows.allSatisfy({ !$0.isVisible && !$0.isMiniaturized }) else { return }
+      traceWindow("opening-scene")
+      openWindow(id: "sight-browser", value: delegate.windows.first)
+    }
     .commands {
       BrowserCommands(primaryBrowser: delegate.browser, settingsPage: $settingsPage) { focused in
         let source = focused ?? delegate.windows.device.lastKeyBrowser ?? delegate.browser

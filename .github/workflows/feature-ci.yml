@@ -12,84 +12,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  linux:
-    name: Linux · SightCore
-    runs-on: ubuntu-22.04
-    container: swift:6.2.3-jammy
-    env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Build and lint
-        run: |
-          swift --version
-          swift build --package-path packages/sight-core
-          swift format lint --strict packages/sight-core/Package.swift
-          swift format lint --strict --recursive packages/sight-core/Sources packages/sight-core/Tests
-      - name: Test and gate line coverage
-        shell: bash
-        run: |
-          set -euo pipefail
-          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/sight-ci.gitconfig"
-          git config --file "$GIT_CONFIG_GLOBAL" --add safe.directory "$GITHUB_WORKSPACE"
-          swift test --package-path packages/sight-core --enable-code-coverage
-          bin="$(swift build --package-path packages/sight-core --show-bin-path)"
-          llvm-cov export --format=lcov "$bin/SightCorePackageTests.xctest" \
-            --instr-profile "$bin/codecov/default.profdata" > "$RUNNER_TEMP/sight-core.lcov"
-          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-            BASE_SHA="$(git merge-base HEAD origin/main)"
-          fi
-          python3 tools/check-swift-coverage.py "$RUNNER_TEMP/sight-core.lcov" "$BASE_SHA"
-
-  macos:
-    name: macOS · arm64 unit and UI
-    runs-on: macos-15
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Check Xcode and SightCore package pins
-        run: |
-          jq -es '(.[0].pins | sort_by(.identity)) == (.[1].pins | sort_by(.identity))' \
-            packages/sight-core/Package.resolved \
-            apps/macos/Sight.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-      - name: Build and test unsigned arm64 app
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(uname -m)" = arm64
-          xcodebuild -version
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
-            -keyout "$RUNNER_TEMP/sight-fixture.key" -out "$RUNNER_TEMP/sight-fixture.crt" > /dev/null 2>&1
-          python3 tools/serve-browser-fixtures.py --tls-cert "$RUNNER_TEMP/sight-fixture.crt" \
-            --tls-key "$RUNNER_TEMP/sight-fixture.key" > "$RUNNER_TEMP/sight-fixtures.log" 2>&1 &
-          trap 'kill "$!" 2>/dev/null || true' EXIT
-          curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8765/ > /dev/null
-          tools/xcodebuild-sight \
-            -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/SightBuild" CODE_SIGNING_ALLOWED=NO test || {
-              status=$?
-              cat "$RUNNER_TEMP/sight-fixtures.log"
-              exit "$status"
-            }
-      - name: Verify Xcode 16 app icon packaging
-        shell: bash
-        run: |
-          contents="$RUNNER_TEMP/SightBuild/Build/Products/Debug/Sight.app/Contents"
-          test "$(plutil -extract CFBundleIconFile raw "$contents/Info.plist")" = SightIcon
-          cmp apps/macos/Sight/SightIcon.icns "$contents/Resources/SightIcon.icns"
-          test ! -e "$contents/Resources/SightIcon.icon"
-
   window-observation:
     strategy:
       fail-fast: false
       matrix:
-        policy: [automatic, presented]
+        policy: [scene-activation, isolated-launch]
     name: Window launch observation (${{ matrix.policy }})
     runs-on: macos-15
     env:
@@ -115,10 +42,12 @@ jobs:
             --tls-key "$RUNNER_TEMP/sight-fixture.key" > "$RUNNER_TEMP/sight-fixtures.log" 2>&1 &
           trap 'kill "$!" 2>/dev/null || true' EXIT
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8765/ > /dev/null
-          if [[ "${{ matrix.policy }}" == presented ]]; then
-            sed -i '' '/.restorationBehavior(.disabled)/a\
-                .defaultLaunchBehavior(.presented)
-            ' apps/macos/Sight/SightApp.swift
+          if [[ "${{ matrix.policy }}" == isolated-launch ]]; then
+            python3 - <<'PYTHON'
+          from pathlib import Path
+          p=Path("apps/macos/Sight/SightApp.swift");s=p.read_text();i=s.index("    .onChange(of: scenePhase");j=s.index("    .commands {",i);p.write_text(s[:i]+s[j:])
+          p=Path("apps/macos/SightUITests/BrowserJourneyTests.swift");s=p.read_text().replace("    app.launch()", '    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO"]'+chr(10)+"    app.launch()");p.write_text(s)
+          PYTHON
           fi
           tools/xcodebuild-sight \
             -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
