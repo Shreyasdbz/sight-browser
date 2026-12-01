@@ -16,11 +16,12 @@ final class SplitPaneTests: XCTestCase {
     ) { width, commit in
       if commit { requested = width }
     }
+    // SwiftUI on macOS 15 publishes its virtual buttons when accessibility is enabled.
     let host = NSHostingView(rootView: HStack(spacing: 0) {
       Button("Maple") {}.frame(width: 120)
       divider.frame(width: 9, height: 360)
       Button("Alder") {}.frame(width: 120)
-    })
+    }.environment(\.accessibilityEnabled, true))
     let window = NSPanel(contentRect: NSRect(x: 80, y: 80, width: 249, height: 360),
       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
