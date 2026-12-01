@@ -68,19 +68,37 @@ final class BrowserJourneyTests: XCTestCase {
     defer { if app.state != .notRunning { app.terminate() } }
     let source = "http://127.0.0.1:8765/peek-gesture.html"
     visit(source, in: app)
-    let link = app.webViews.links["Probe link"]
-    XCTAssertTrue(link.waitForExistence(timeout: 8))
-    XCUIElement.perform(withKeyModifiers: .shift) { link.click() }
+    let editor = app.webViews.textFields["Draft"]
+    let focused = app.webViews.staticTexts["Link focused"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    editor.click()
+    app.typeText("Saved for later")
+    XCTAssertEqual(editor.value as? String, "Saved for later")
+    func focusLinkFromEditor() -> Bool {
+      app.typeKey(.tab, modifierFlags: [])
+      if focused.waitForExistence(timeout: 2) {
+        print("Link traversal: Tab")
+        return true
+      }
+      editor.click()
+      app.typeKey(.tab, modifierFlags: .option)
+      if focused.waitForExistence(timeout: 2) {
+        print("Link traversal: Option-Tab")
+        return true
+      }
+      return false
+    }
+    XCTAssertTrue(focusLinkFromEditor())
+    app.typeKey(.return, modifierFlags: .shift)
     assertTab("Second Fixture", at: 1, in: app)
     assertAddress(source, in: app)
-    let focusLink = app.webViews.buttons["Focus the link"]
-    XCTAssertTrue(focusLink.exists)
-    focusLink.click()
-    XCTAssertTrue(app.webViews.staticTexts["Link focused"].waitForExistence(timeout: 5))
-    app.typeKey(.return, modifierFlags: .shift)
+    XCTAssertEqual(editor.value as? String, "Saved for later")
+    let link = app.webViews.links["Probe link"]
+    XCUIElement.perform(withKeyModifiers: .shift) { link.click() }
     assertTab("Second Fixture", at: 2, in: app)
     assertAddress(source, in: app)
-    focusLink.click()
+    editor.click()
+    XCTAssertTrue(focusLinkFromEditor())
     app.typeKey(.return, modifierFlags: [])
     assertAddress(second, in: app)
   }
