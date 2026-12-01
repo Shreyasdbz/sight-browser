@@ -72,3 +72,10 @@ jobs:
                   for n in z.namelist():
                       if n.endswith('.ips'): report(pathlib.Path(n).name,z.read(n).decode(errors='replace'))
           PYTHON
+
+  lexer:
+    name: Profile the existing article fixture
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: swift tools/probe-article.swift
