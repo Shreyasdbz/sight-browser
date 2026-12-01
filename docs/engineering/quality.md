@@ -552,3 +552,16 @@ The app-hosted regression drives individual exchanges without a timer or filesys
 On physical Apple silicon macOS 27.2.1, VoiceOver traversed four WebKit tabs served from four different loopback ports in a 1280 × 840 window. Its caption panel reported each fixture title, origin and position in order. On the original build it called the dividers horizontal and collapsed. The corrected dividers were announced as vertical. Adjusting the middle divider changed the second pane from 25% to 26% and the third from 25% to 24%.
 
 At 640 × 840, VO+Space on the fourth pane moved focus to Elm’s web content. After removal, VoiceOver announced “Split View, Alder, pane 3 of 3.” Its keyboard-focus command identified Alder’s web content. The app-hosted regression checks native splitter semantics, neighboring content, direct value assignment, clamping, and increment and decrement. [Split View instructions](feature-2-spaces.md#side-by-side-tabs) · [Acceptance issue](https://github.com/Shreyasdbz/sight-browser/issues/85)
+
+## Full Vertical rail selection
+
+On physical Apple silicon macOS 27.2.1, Cmd+9 in a 48-tab Space opened the last page on `03e9d55`, but its tab row stayed 1,693 points below the top of an 840-point window. With the scroll fix, the last row appeared at y=735. Cmd+1 returned the first row to y=93. The new UI journey checks page content and row hittability in both directions. [Rail acceptance](https://github.com/Shreyasdbz/sight-browser/issues/204)
+
+The captures use the same synthetic loopback article, selected ordinary tab and expanded pin groups. The dark window uses the 190-point rail minimum. In both appearances the Zen overlay shows keyboard focus on Hide Tab Rail while the current tab keeps its selection.
+
+| Window | Main at `03e9d55` | Updated rail | Zen overlay |
+| --- | --- | --- | --- |
+| 1280 × 840, light | [Before](full-vertical-rail/main-light.jpg) | [After](full-vertical-rail/rail-light.jpg) | [Bright page](full-vertical-rail/overlay-light.jpg) |
+| 640 × 840, dark | [Before](full-vertical-rail/main-dark.jpg) | [After](full-vertical-rail/rail-dark.jpg) | [Dark page](full-vertical-rail/overlay-dark.jpg) |
+
+In an Apple silicon macOS 26.6.2 guest, Reduce Transparency exposed a white selected row on a white rail. The corrected row has a neutral outline with either Reduce Transparency or Increase Contrast enabled. With Reduce Motion enabled in System Settings, collapsing a group hid its children and expanding it restored them. VoiceOver announced the ordinary tab, confirmed selection after VO+Space, and announced the group’s expanded and collapsed states. A pointer drag reordered two ordinary rows while the selected article stayed open. Each system setting returned to its original value. The enabled Reduce Motion check used the guest. [Reduced Transparency capture](full-vertical-rail/reduced-transparency.jpg)
