@@ -103,6 +103,8 @@ The regular address field shows up to five local destinations from open tabs acr
 
 The portable fixtures cover aliases, ordering, private exclusion and a late exact-host match among 10,001 bookmarks. The native journeys cover bookmark dismissal, switching an open tab in both address-field layouts, and fixture request counts before and after submission. Earlier physical checks for history-only completion included keypad Enter and unselected Return.
 
+The December 1 checkpoint for [#221](https://github.com/Shreyasdbz/sight-browser/issues/221) is a draft. The local macOS build-for-testing succeeded during development. The targeted app-hosted check did not produce a test result: one invocation selected no tests and another encountered a locked Xcode build database. The first Linux run stopped at formatting; the checkpoint includes the formatting correction. Full test results, large-library timing and spoken VoiceOver verification for the new rows are pending. TestFlight build 4 predates this feature.
+
 The portable regression covers ranking, case folding, scheme and www prefixes, result limits and deletion. The native journey seeds a synthetic history file and checks the fixture’s request counter before and after Return. It also exercises pointer activation, Escape, private tabs and a second profile. A separate native run on arm64 macOS 27.2.1 highlighted the second of two results with zero fixture requests, then observed exactly one request for that result after Return. Keypad Enter selected the first result in another run. With no highlight, Return loaded the typed address. The tab-switch chord continued to work while matches were open. Spoken VoiceOver output and IME behavior were outside the native run.
 
 ## Website data cleanup

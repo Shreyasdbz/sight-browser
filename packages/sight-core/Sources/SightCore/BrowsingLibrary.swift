@@ -54,7 +54,9 @@ public struct BrowsingLibrary: Codable, Equatable, Sendable {
     var addresses: [Page] = []
     var titles: [Page] = []
     for page in history {
-      guard let rank = LocalAddressMatch.prefixRank(prefix, url: page.url, title: page.title) else { continue }
+      guard let rank = LocalAddressMatch.prefixRank(prefix, url: page.url, title: page.title) else {
+        continue
+      }
       if rank < 2 {
         addresses.append(page)
         if addresses.count == 5 { break }
