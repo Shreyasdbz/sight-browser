@@ -46,7 +46,10 @@ final class BrowserJourneyTests: XCTestCase {
     expectWindows(2)
     XCTAssertTrue(page(first).waitForExistence(timeout: 8))
     XCTAssertTrue(page(second).waitForExistence(timeout: 8))
-    page(first).click()
+    let frontAddress = app.windows.firstMatch.textFields["address"]
+    if frontAddress.value as? String != first { app.typeKey("`", modifierFlags: .command) }
+    let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", first), object: frontAddress)
+    XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 5), .completed)
     app.typeKey("w", modifierFlags: [.command, .shift])
     expectWindows(1)
     XCTAssertTrue(page(second).exists)
@@ -215,8 +218,8 @@ final class BrowserJourneyTests: XCTestCase {
     app.menuBars.menuBarItems["Browser"].click()
     app.menuItems["Tracking Protection Settings…"].click()
     let settings = app.windows["Sight Settings"]
-    let global = settings.checkBoxes["tracker-protection"]
-    let site = settings.checkBoxes["tracker-site-exception"]
+    let global = settings.descendants(matching: .any)["tracker-protection"].firstMatch
+    let site = settings.descendants(matching: .any)["tracker-site-exception"].firstMatch
     XCTAssertTrue(site.waitForExistence(timeout: 8))
     XCTAssertEqual(String(describing: global.value ?? ""), "1")
     XCTAssertEqual(site.label, "Allow trackers on 127.0.0.1")
@@ -516,7 +519,9 @@ final class BrowserJourneyTests: XCTestCase {
     let prompt = app.sheets.firstMatch
     prompt.textFields["Name"].typeText("Storage fixture")
     prompt.buttons["Create Profile"].click()
-    XCTAssertTrue(app.menuButtons["Profiles: Storage fixture"].waitForExistence(timeout: 8))
+    let namedProfile = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label == %@ OR title == %@", "Profiles: Storage fixture", "Storage fixture"), object: profiles)
+    XCTAssertEqual(XCTWaiter.wait(for: [namedProfile], timeout: 8), .completed)
     visit("http://127.0.0.1:8765/download-auth", in: app)
     assertTab("Download Fixture", at: 0, in: app)
 
@@ -576,7 +581,9 @@ final class BrowserJourneyTests: XCTestCase {
     XCTAssertTrue(query.waitForNonExistence(timeout: 5))
     app.menuBars.menuBarItems["Library"].click()
     app.menuItems["Reading List"].click()
-    XCTAssertTrue(app.sheets.staticTexts["First Fixture"].waitForExistence(timeout: 5))
+    let savedPage = app.sheets.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "First Fixture", first)).firstMatch
+    XCTAssertTrue(savedPage.waitForExistence(timeout: 5))
     app.typeKey(.escape, modifierFlags: [])
     app.typeKey("k", modifierFlags: .command)
     XCTAssertTrue(query.waitForExistence(timeout: 5))
